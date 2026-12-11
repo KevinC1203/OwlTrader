@@ -54,11 +54,11 @@ public sealed class BacktestEngine : IBacktestEngine
                 eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}"),
             OnSimulatedBrokerAccepted = orderId =>
             {
+                eventLog.Add($"ACCEPTED {orderId.Value}");
                 var accepted = kernelRef!.Execution.GetOrder(orderId);
                 if (accepted is not null)
                 {
                     venue.RegisterAcceptedOrder(accepted, currentBarIndex);
-                    eventLog.Add($"ACCEPTED {orderId.Value}");
                 }
             },
         });
@@ -146,6 +146,7 @@ public sealed class BacktestEngine : IBacktestEngine
             await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         kernel.DetachStrategy();
         await kernel.StopAsync(cancellationToken).ConfigureAwait(false);

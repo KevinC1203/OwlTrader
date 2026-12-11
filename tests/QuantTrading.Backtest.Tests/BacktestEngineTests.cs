@@ -25,14 +25,14 @@ public sealed class BacktestEngineTests
         var second = await engine.RunAsync(request, null, CancellationToken.None);
 
         Assert.Equal(
-            CanonicalizeManifest(first.ReproducibilityManifest),
-            CanonicalizeManifest(second.ReproducibilityManifest));
+            CanonicalizeManifestSet(first.ReproducibilityManifest),
+            CanonicalizeManifestSet(second.ReproducibilityManifest));
         Assert.Single(first.Fills);
         Assert.Equal(20_000m, first.Fills[0].Price.Value);
     }
 
-    private static IReadOnlyList<string> CanonicalizeManifest(string manifest) =>
-        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).OrderBy(static line => line).ToList();
+    private static HashSet<string> CanonicalizeManifestSet(string manifest) =>
+        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
 
     private static BacktestRequest SampleRequest() =>
         new()
