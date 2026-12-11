@@ -34,11 +34,28 @@ Apply the relevant skill(s) before implementing or reviewing code in that area:
 
 Skills summarize workflows; they do not override `docs/` or accepted ADRs.
 
+## Hard limits (AI agents)
+
+These restrictions apply to all code, config, tests, and documentation changes unless a human explicitly approves a documented exception.
+
+| Rule | Restriction |
+| --- | --- |
+| Architecture | Do not change module/project dependency direction or boundaries on your own (see `docs/ARCHITECTURE.md` §6). |
+| Domain | Do not reference broker SDKs or vendor-specific types from `QuantTrading.Domain` (or any project that must stay broker-neutral). |
+| Financial math | Do not use `double` for money, prices, fees, margin, or realized/unrealized PnL; use `decimal` or domain fixed-point types at accounting boundaries (`ADR-003`). |
+| Events | Do not mutate authoritative core state (orders, fills, positions, account, strategy state) directly from broker or I/O callbacks; normalize and enqueue to the Trading Core ingress only (`ADR-002`, REQ-002 §4.1). |
+| Packages | Do not upgrade, add, or swap NuGet packages arbitrarily; pin versions and get approval for dependency changes. |
+| Database | Do not change persistence schema (tables, columns, event journal layout, migrations) on your own; follow `ADR-006` and agreed schema versions. |
+| Tests | Do not delete tests, skip tests, or weaken assertions to make CI pass. |
+| Specifications | Do not change existing trading rules, acceptance criteria, ADRs (Accepted), or REQ documents on your own. |
+
+**Test expectations:** Do not change test expected values to match a wrong implementation. Fix the implementation, or if the spec truly must change, **state the reason**, propose the spec/test update, and **wait for human confirmation** before editing requirements, ADRs, or assertions.
+
 ## Non-negotiable rules (from `docs/README.md`)
 
 1. Undefined trading behavior: **stop and ask** — do not assume defaults.
 2. `[TBD]` items: **no placeholder values** in code or config; missing required settings → **refuse to start**.
-3. **Do not weaken acceptance criteria or tests** to make CI green.
+3. **Do not weaken acceptance criteria or tests** to make CI green (see **Hard limits** above).
 4. Test names include requirement AC ids, e.g. `REQ002_AC07_...`.
 5. Do not violate **Accepted** ADRs; to change an accepted decision, add a new ADR. **Proposed** ADRs need human approval before treating them as binding.
 
