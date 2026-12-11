@@ -23,6 +23,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     private readonly AccountId _accountId;
     private readonly IExecutionClient _executionClient;
     private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
+    private readonly Action<SubmitOrderCommand>? _onSimulatedSubmitLogged;
+    private readonly Action<OrderId>? _onSimulatedBrokerAccepted;
     private readonly List<IDisposable> _registrations = [];
     private bool _started;
     private bool _stopped;
@@ -40,13 +42,17 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         AccountId accountId,
         StrategyHost strategyHost,
         IExecutionClient executionClient,
-        Func<OrderRequest, OrderId>? orderIdFactory)
+        Func<OrderRequest, OrderId>? orderIdFactory,
+        Action<SubmitOrderCommand>? onSimulatedSubmitLogged,
+        Action<OrderId>? onSimulatedBrokerAccepted)
     {
         _loop = loop;
         _executionWorker = executionWorker;
         _clock = clock;
         _executionClient = executionClient;
         _orderIdFactory = orderIdFactory;
+        _onSimulatedSubmitLogged = onSimulatedSubmitLogged;
+        _onSimulatedBrokerAccepted = onSimulatedBrokerAccepted;
         TradingCache = tradingCache;
         MarketCache = marketCache;
         Execution = execution;
@@ -133,7 +139,9 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             options.AccountId,
             strategyHost,
             options.ExecutionClient,
-            options.OrderIdFactory);
+            options.OrderIdFactory,
+            options.OnSimulatedSubmitLogged,
+            options.OnSimulatedBrokerAccepted);
 
         kernel.RegisterCoreHandlers();
         return kernel;
@@ -284,9 +292,11 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             return;
         }
 
+        _onSimulatedSubmitLogged?.Invoke(command);
         var orderId = _orderIdFactory?.Invoke(command.Request)
             ?? new OrderId(Guid.NewGuid().ToString("N"));
-        Post(new BrokerOrderAcceptedIngress(orderId));
+        Execution.ApplyBrokerAccepted(orderId);
+        _onSimulatedBrokerAccepted?.Invoke(orderId);
     }
 }
 
@@ -307,4 +317,8 @@ public sealed class TradingKernelOptions
     public Func<OrderRequest, OrderId>? OrderIdFactory { get; init; }
 
     public Action<Fill>? OnFillAccepted { get; init; }
+
+    public Action<SubmitOrderCommand>? OnSimulatedSubmitLogged { get; init; }
+
+    public Action<OrderId>? OnSimulatedBrokerAccepted { get; init; }
 }

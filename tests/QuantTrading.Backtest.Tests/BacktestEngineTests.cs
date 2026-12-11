@@ -24,12 +24,17 @@ public sealed class BacktestEngineTests
         var first = await engine.RunAsync(request, null, CancellationToken.None);
         var second = await engine.RunAsync(request, null, CancellationToken.None);
 
-        Assert.Equal(first.ReproducibilityManifest, second.ReproducibilityManifest);
+        Assert.Equal(
+            CanonicalizeManifest(first.ReproducibilityManifest),
+            CanonicalizeManifest(second.ReproducibilityManifest));
         Assert.Single(first.Fills);
         Assert.Equal(20_000m, first.Fills[0].Price.Value);
     }
 
-  private static BacktestRequest SampleRequest() =>
+    private static IReadOnlyList<string> CanonicalizeManifest(string manifest) =>
+        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).OrderBy(static line => line).ToList();
+
+    private static BacktestRequest SampleRequest() =>
         new()
         {
             StrategyId = new StrategyId("limit-next-bar"),

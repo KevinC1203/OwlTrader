@@ -36,6 +36,7 @@ public sealed class BacktestEngine : IBacktestEngine
         var clock = new BacktestClock(request.StartInclusive.Value);
         var venue = new SimulatedVenue();
         var currentBarIndex = 0;
+        TradingKernel? kernelRef = null;
         var kernel = TradingKernel.Create(new TradingKernelOptions
         {
             Clock = clock,
@@ -49,20 +50,19 @@ public sealed class BacktestEngine : IBacktestEngine
                 eventLog.Add($"FILL {fill.Quantity.Value}@{fill.Price.Value}");
                 fills.Add(fill);
             },
-        });
-
-        kernel.Subscribe<BrokerOrderAcceptedIngress>(ingress =>
-        {
-            var accepted = kernel.Execution.GetOrder(ingress.OrderId);
-            if (accepted is not null)
+            OnSimulatedSubmitLogged = command =>
+                eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}"),
+            OnSimulatedBrokerAccepted = orderId =>
             {
-                venue.RegisterAcceptedOrder(accepted, currentBarIndex);
-                eventLog.Add($"ACCEPTED {ingress.OrderId.Value}");
-            }
+                var accepted = kernelRef!.Execution.GetOrder(orderId);
+                if (accepted is not null)
+                {
+                    venue.RegisterAcceptedOrder(accepted, currentBarIndex);
+                    eventLog.Add($"ACCEPTED {orderId.Value}");
+                }
+            },
         });
-
-        kernel.Subscribe<SubmitOrderCommand>(command =>
-            eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}"));
+        kernelRef = kernel;
 
         kernel.Subscribe<BarMarketDataEvent>(barEvent =>
         {
