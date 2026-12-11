@@ -38,5 +38,17 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 台灣期貨單式契約、單一帳號、富邦新一代 API（C#）。不含選擇權、價差單、改單。
 可交易商品由商品規格設定決定（REQ-000），程式不得寫死商品代號或規格值。
 
+## 測試與決策文件
+
+| 類型 | 路徑 |
+| --- | --- |
+| ADR 索引 | `docs/decisions/README.md` |
+| 測試規格索引 | `docs/testing/README.md` |
+| 狀態機矩陣 | `docs/requirements/REQ-008-order-state-test-matrix.md` |
+| 不變量測試 | `docs/requirements/REQ-009-trading-invariants-tests.md` |
+| Golden fixture | `docs/requirements/REQ-010-golden-tests-and-fixtures.md`、`tests/fixtures/golden/` |
+
 ## 建議實作順序
 ADR 核准 → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006
+
+工程品質文件（REQ-007～010）可與 Execution／Backtest 實作並行，但**自動化測試實作**須在對應 REQ-002／005 核准後依矩陣與不變量補齊。

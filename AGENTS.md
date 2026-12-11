@@ -14,7 +14,9 @@ Read this first, then the spec and trading-rule documents under `docs/`.
 | [docs/EVENT_SPECIFICATION.md](docs/EVENT_SPECIFICATION.md) | Commands/events, ordering, state transitions, replay |
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Test pyramid, invariants, performance gates |
 | [docs/requirements/REQ-*.md](docs/requirements/) | Acceptance criteria (especially REQ-002 orders) |
+| [docs/decisions/README.md](docs/decisions/README.md) | ADR index, lifecycle, template (REQ-007) |
 | [docs/decisions/ADR-*.md](docs/decisions/) | Architecture decisions (check **Status**: Accepted vs Proposed) |
+| [docs/testing/README.md](docs/testing/README.md) | Order state matrix, invariants, golden tests (REQ-008–010) |
 | [docs/config/instruments.taifex.json](docs/config/instruments.taifex.json) | Tradable instruments and limits (REQ-000) |
 
 Do not invent behavior that these files do not define. If something is missing, stop and ask.
