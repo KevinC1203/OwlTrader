@@ -1,0 +1,425 @@
+{
+  "version": "2026-12-10.1",
+  "exchange": "TAIFEX",
+  "timezone": "Asia/Taipei",
+  "contractCalendar": [
+    {
+      "expiry": "202612",
+      "lastTradingDay": "2026-12-16",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202701",
+      "lastTradingDay": "2027-01-20",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202702",
+      "lastTradingDay": "2027-02-17",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202703",
+      "lastTradingDay": "2027-03-17",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202704",
+      "lastTradingDay": "2027-04-21",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202706",
+      "lastTradingDay": "2027-06-16",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202709",
+      "lastTradingDay": "2027-09-15",
+      "lastDayClose": "13:30",
+      "verified": false
+    },
+    {
+      "expiry": "202712",
+      "lastTradingDay": "2027-12-15",
+      "lastDayClose": "13:30",
+      "verified": false
+    }
+  ],
+  "products": [
+    {
+      "productCode": "TX",
+      "name": "臺股期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 200,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 1
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": "FITX",
+        "marketData": "TXF",
+        "position": "FITX"
+      }
+    },
+    {
+      "productCode": "MTX",
+      "name": "小型臺指期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 50,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 1
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    },
+    {
+      "productCode": "TMF",
+      "name": "微型臺指期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 10,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 1
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    },
+    {
+      "productCode": "TE",
+      "name": "電子期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 4000,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 0.05
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    },
+    {
+      "productCode": "ZEF",
+      "name": "小型電子期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 500,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 0.05
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    },
+    {
+      "productCode": "TF",
+      "name": "金融期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 1000,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 0.2
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": [
+          "15:00",
+          "05:00"
+        ]
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    },
+    {
+      "productCode": "ZFF",
+      "name": "小型金融期貨",
+      "verified": false,
+      "effectiveDate": "2026-12-10",
+      "multiplier": 250,
+      "currency": "TWD",
+      "tickTable": [
+        {
+          "fromPrice": 0,
+          "tick": 0.2
+        }
+      ],
+      "sessions": {
+        "day": [
+          "08:45",
+          "13:45"
+        ],
+        "night": null
+      },
+      "maxOrderQty": {
+        "market": {
+          "day": 10,
+          "night": 5
+        },
+        "limit": {
+          "day": 100,
+          "night": 100
+        },
+        "marketWithProtection": {
+          "day": 100,
+          "night": 100
+        }
+      },
+      "priceLimits": {
+        "source": "daily",
+        "referencePct": 10
+      },
+      "fees": {
+        "commissionPerLot": null
+      },
+      "taxRate": "0.00002",
+      "rolloverRule": null,
+      "brokerSymbols": {
+        "order": null,
+        "report": null,
+        "marketData": null,
+        "position": null
+      }
+    }
+  ]
+}
