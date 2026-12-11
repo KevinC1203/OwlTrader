@@ -19,9 +19,8 @@ public sealed class TradingKernelTests
             RiskLimits = new RiskLimits { MaxNetPosition = 10, MaxOrderQuantity = 10 },
             ShutdownToken = CancellationToken.None,
             ExecutionClient = new SimulatedExecutionClient(),
+            OnSimulatedSubmitLogged = _ => coreFlags.Add(CoreThreadContext.IsCoreThread),
         });
-
-        kernel.Subscribe<SubmitOrderCommand>(_ => coreFlags.Add(CoreThreadContext.IsCoreThread));
         await kernel.StartAsync(CancellationToken.None).ConfigureAwait(true);
         kernel.Post(new SubmitOrderCommand
         {

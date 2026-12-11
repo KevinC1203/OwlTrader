@@ -41,7 +41,19 @@ public sealed class FubonFixtureExecutionIngressTests
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = kernel.Clock.UtcNowNs,
         });
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            var accepted = kernel.Execution.GetOrder(orderId);
+            if (accepted?.Status is OrderStatus.Accepted or OrderStatus.PartiallyFilled or OrderStatus.Filled)
+            {
+                break;
+            }
+
+            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        Assert.NotNull(kernel.Execution.GetOrder(orderId));
 
         var fill = new Fill
         {
