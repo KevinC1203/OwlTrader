@@ -47,6 +47,9 @@ public sealed record TradeTick
     public long? SourceSequence { get; init; }
 
     public long CoreSequence { get; init; }
+
+    /// <summary>REQ-001: trial auctions must not affect bars or reference prices.</summary>
+    public bool IsTrial { get; init; }
 }
 
 public sealed record Bar
