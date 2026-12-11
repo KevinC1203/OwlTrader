@@ -14,6 +14,7 @@ public sealed class ExecutionEngine : IExecutionEngine
     private readonly Action<OrderEvent>? _publishOrderEvent;
     private readonly Action<Fill>? _onFillAccepted;
     private readonly Action _assertCoreThread;
+    private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
 
     public ExecutionEngine(
         TradingCache cache,
@@ -22,7 +23,8 @@ public sealed class ExecutionEngine : IExecutionEngine
         Action<OrderEvent>? publishOrderEvent = null,
         Action<Fill>? onFillAccepted = null,
         IExecutionClient? executionClient = null,
-        Action? assertCoreThread = null)
+        Action? assertCoreThread = null,
+        Func<OrderRequest, OrderId>? orderIdFactory = null)
     {
         _assertCoreThread = assertCoreThread ?? (() => { });
         _cache = cache;
@@ -31,6 +33,7 @@ public sealed class ExecutionEngine : IExecutionEngine
         _publishOrderEvent = publishOrderEvent;
         _onFillAccepted = onFillAccepted;
         _executionClient = executionClient;
+        _orderIdFactory = orderIdFactory;
     }
 
     public void SubmitOrder(SubmitOrderCommand command)
@@ -204,11 +207,11 @@ public sealed class ExecutionEngine : IExecutionEngine
         });
     }
 
-    private static Order CreateInitializedOrder(OrderRequest request, UtcNanoseconds now)
+    private Order CreateInitializedOrder(OrderRequest request, UtcNanoseconds now)
     {
         return new Order
         {
-            OrderId = new OrderId(Guid.NewGuid().ToString("N")),
+            OrderId = _orderIdFactory?.Invoke(request) ?? new OrderId(Guid.NewGuid().ToString("N")),
             ClientOrderId = request.ClientOrderId,
             InstrumentId = request.InstrumentId,
             Side = request.Side,
