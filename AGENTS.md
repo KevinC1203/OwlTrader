@@ -71,18 +71,75 @@ Suggested build order (`docs/README.md`):
 
 `ADR approval → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`
 
+## Design principles (must follow)
+
+### 1. Time and trading calendar
+
+Taiwan futures time is **not** plain calendar dates. Before implementing session logic, rollover, or bar alignment, ensure the spec defines (or ask the user to define):
+
+- **Trading day vs calendar day** (e.g. night session belongs to which trading date).
+- **Day vs night session** membership and boundaries.
+- **Exchange holidays and special trading days** (not only weekends).
+- **DST** when overseas markets affect instruments or data feeds.
+- **Bar timestamp convention** — open-stamped vs close-stamped; one convention system-wide (`DOMAIN_MODEL.md` §4.4).
+- **Rollover offset** — how many **trading days** before expiry to roll (not calendar days alone; `REQ-006`, `DOMAIN_MODEL.md` §10).
+
+Use a dedicated **`TradingCalendar`** component (see `docs/ARCHITECTURE.md` §4.15). **Do not** reimplement trading-day or session math inside Strategy, Risk, Execution, Backtest, or adapters.
+
+### 2. Financial numeric precision
+
+Use a **single** domain type system for prices, quantities, fees, and PnL. Example shapes (see `DOMAIN_MODEL.md` §2):
+
+```csharp
+public readonly record struct Price(decimal Value);
+public readonly record struct Money(decimal Value);
+public readonly record struct Quantity(decimal Value);
+```
+
+Modules must not choose `double` vs `decimal` ad hoc for accounting. Indicators may use `double` only at documented boundaries (`csharp-engineering` skill). See **Hard limits → Financial math**.
+
+### 3. Market data quality
+
+Bad backtests often reflect **bad data**, not a bad strategy. Validate historical data before trusting results. At minimum check for:
+
+- Duplicate bars
+- Missing bars
+- Out-of-order timestamps
+- Zero or absurd prices / spikes
+- Abnormal volume
+- Wrong contract expiry metadata
+- Rollover / continuous-series misalignment
+
+Use a dedicated **`DataValidation`** module (see `docs/ARCHITECTURE.md` §4.16); catalog import and backtest startup should surface validation reports, not silent fixes.
+
+### 4. Live vs Backtest consistency (shared core, not identical fills)
+
+This is a **primary** architectural rule:
+
+```text
+Backtest / Simulation / Live
+        → Shared Trading Core (Strategy, Order, Risk, Portfolio, event processing)
+        → Execution & data adapters (mode-specific)
+```
+
+**Share:** trading rules, order state machine, risk checks, portfolio accounting, event semantics, and deterministic core processing.
+
+**Do not assume shared:** fill outcomes, latency, queue position, slippage, partial-fill behavior, or broker-specific microstructure. Those differ by **fill model** (backtest), **simulated venue**, or **live broker** — only the **adapters and execution models** change.
+
+Simulation and Live still use the same core paths as Backtest; they must not fork duplicate order/position logic in adapters or UI.
+
 ## Architecture essentials
 
 - **Single process**; **Trading Core thread** is the single writer for authoritative order, fill, position, account, and strategy state.
 - Background workers normalize external input and post to **core ingress** (`System.Threading.Channels`). They must not mutate core state. Broker callbacks: convert and enqueue only (see REQ-002 §4.1).
-- **Backtest, Simulation, Live** share the same domain rules, risk, portfolio accounting, and order state machine; only adapters and clock differ.
+- **Backtest, Simulation, Live** share the **Trading Core** (strategy, order/risk/portfolio rules, events); **adapters, clock, and fill/slippage models** differ — see **Design principles §4**.
 - **Continuous** synthetic instruments are for research/signals only — orders map to **actual expiry contracts** at execution time (no back-adjust in MVP per ADR-004).
 - **Desktop/UI** calls Application services; UI must not call broker SDKs or engine caches directly.
-- **Decimal** for financial accounting at domain boundaries (`ADR-003`); adapter may receive `double` but converts at the edge.
+- **Decimal** / domain value types for financial accounting at domain boundaries (`ADR-003`); adapter may receive `double` but converts at the edge.
 
 ## Repository layout (target — see `ARCHITECTURE.md` §5)
 
-Solution and projects are not all present yet; new code should follow the documented layout under `src/QuantTrading.*` and `tests/QuantTrading.*`.
+Solution and projects are not all present yet; new code should follow the documented layout under `src/QuantTrading.*` and `tests/QuantTrading.*`, including `TradingCalendar` and `DataValidation` when those concerns arise.
 
 ## Before claiming work complete
 

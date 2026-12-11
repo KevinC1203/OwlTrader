@@ -205,6 +205,34 @@ Application exposes use-case services and read models. Desktop is a
 WPF/MVVM client. UI commands call Application services; UI never calls
 broker SDKs or mutates engine caches.
 
+### 4.15 TradingCalendar
+
+Authoritative **trading-day and session** logic for Taiwan futures (and
+configured overseas feeds where applicable). Responsibilities include:
+
+- Trading day vs calendar day and **which trading date** owns night
+  session bars and orders.
+- Exchange holidays, special sessions, and session open/close boundaries.
+- DST rules only where overseas instruments or data sources require them.
+- Inputs to rollover rules (trading days before expiry, not calendar
+  days alone).
+
+Risk, Execution, DataEngine, Backtest, Strategy, and adapters **consume**
+`ITradingCalendar` (or equivalent port). They must not embed independent
+trading-day calculations. Calendar data sources and update policy are
+versioned configuration; unresolved `[TBD]` calendar sources block start.
+
+### 4.16 DataValidation
+
+Validates historical and imported market data **before** backtests and
+research runs treat data as authoritative. Minimum checks include
+duplicate bars, gaps, timestamp ordering, invalid prices, volume
+anomalies, contract expiry consistency, and rollover/continuous-series
+alignment. Produces structured reports (errors/warnings); does not silently
+repair data without an explicit, documented policy. Used by DataCatalog
+import and Backtest startup; live adapters may use a subset for sanity
+checks at the edge.
+
 ## 5. Solution layout
 
 ``` text
@@ -223,6 +251,8 @@ QuantTrading.sln
 │   ├── QuantTrading.Live/
 │   ├── QuantTrading.Adapters.Fubon/
 │   ├── QuantTrading.DataCatalog/
+│   ├── QuantTrading.DataValidation/
+│   ├── QuantTrading.TradingCalendar/
 │   ├── QuantTrading.Persistence/
 │   ├── QuantTrading.Application/
 │   └── QuantTrading.Desktop/
@@ -231,6 +261,8 @@ QuantTrading.sln
 │   ├── QuantTrading.Core.Tests/
 │   ├── QuantTrading.Execution.Tests/
 │   ├── QuantTrading.Risk.Tests/
+│   ├── QuantTrading.TradingCalendar.Tests/
+│   ├── QuantTrading.DataValidation.Tests/
 │   ├── QuantTrading.Backtest.Tests/
 │   ├── QuantTrading.Integration.Tests/
 │   └── QuantTrading.Performance.Tests/
@@ -259,6 +291,10 @@ core contracts.
     abstractions/cache views.
 -   Portfolio references Domain and Cache.
 -   Strategy references Domain and Abstractions.
+-   TradingCalendar references Domain and Abstractions; exposes calendar
+    ports only (no broker SDKs).
+-   DataValidation references Domain; DataCatalog and Backtest depend on
+    DataValidation for import/run gates, not the reverse.
 -   Backtest and Live compose shared engines and depend on their
     contracts.
 -   Broker adapters reference Domain and Abstractions, never Backtest or
