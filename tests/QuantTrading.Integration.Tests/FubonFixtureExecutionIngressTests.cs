@@ -36,24 +36,27 @@ public sealed class FubonFixtureExecutionIngressTests
                 Quantity = new Quantity(1),
                 LimitPrice = new Price(100),
                 StrategyId = new StrategyId("integration"),
+                AccountId = new AccountId("integration"),
                 ClientOrderId = new ClientOrderId("manual1"),
             },
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = kernel.Clock.UtcNowNs,
         });
-        for (var attempt = 0; attempt < 50; attempt++)
+        Order? order = null;
+        for (var attempt = 0; attempt < 200; attempt++)
         {
             await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
-            var accepted = kernel.Execution.GetOrder(orderId);
-            if (accepted?.Status is OrderStatus.Accepted or OrderStatus.PartiallyFilled or OrderStatus.Filled)
+            order = kernel.Execution.GetOrder(orderId);
+            if (order?.Status is OrderStatus.Accepted or OrderStatus.PartiallyFilled or OrderStatus.Filled)
             {
                 break;
             }
 
-            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+            await Task.Delay(20, CancellationToken.None).ConfigureAwait(true);
         }
 
-        Assert.NotNull(kernel.Execution.GetOrder(orderId));
+        Assert.NotNull(order);
+        Assert.Equal(OrderStatus.Accepted, order!.Status);
 
         var fill = new Fill
         {
@@ -69,7 +72,17 @@ public sealed class FubonFixtureExecutionIngressTests
             ReceiveTimestamp = new UtcNanoseconds(2),
         };
         kernel.Post(new BrokerFillReceivedIngress(fill, fill.FillId.Value));
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            var positionProbe = kernel.Portfolio.GetPosition(new AccountId("integration"), new InstrumentId("TX"));
+            if (positionProbe is not null)
+            {
+                break;
+            }
+
+            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+        }
 
         var position = kernel.Portfolio.GetPosition(new AccountId("integration"), new InstrumentId("TX"));
         Assert.NotNull(position);
