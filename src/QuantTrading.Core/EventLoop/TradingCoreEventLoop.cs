@@ -37,6 +37,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
     public bool IsFaulted => Volatile.Read(ref _faulted) == 1;
 
+    public int IngressPendingCount => _ingress.Reader.CanCount ? _ingress.Reader.Count : 0;
+
     public void Post<T>(T message)
         where T : notnull
     {

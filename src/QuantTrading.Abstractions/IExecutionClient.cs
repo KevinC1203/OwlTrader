@@ -2,6 +2,9 @@ using QuantTrading.Domain;
 
 namespace QuantTrading.Abstractions;
 
+/// <summary>Marker: worker posts BrokerOrderAcceptedIngress immediately after SubmitOrderAsync.</summary>
+public interface ISimulatedExecutionClient : IExecutionClient;
+
 public interface IExecutionClient
 {
     Task ConnectAsync(CancellationToken cancellationToken);

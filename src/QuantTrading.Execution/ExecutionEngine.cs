@@ -9,6 +9,7 @@ public sealed class ExecutionEngine : IExecutionEngine
     private readonly TradingCache _cache;
     private readonly IRiskEngine _riskEngine;
     private readonly IExecutionClient? _executionClient;
+    private readonly IOutboundExecutionSink? _outboundSink;
     private readonly FillDeduplicator _fillDeduplicator = new();
     private readonly Func<UtcNanoseconds> _clock;
     private readonly Action<OrderEvent>? _publishOrderEvent;
@@ -24,7 +25,8 @@ public sealed class ExecutionEngine : IExecutionEngine
         Action<Fill>? onFillAccepted = null,
         IExecutionClient? executionClient = null,
         Action? assertCoreThread = null,
-        Func<OrderRequest, OrderId>? orderIdFactory = null)
+        Func<OrderRequest, OrderId>? orderIdFactory = null,
+        IOutboundExecutionSink? outboundSink = null)
     {
         _assertCoreThread = assertCoreThread ?? (() => { });
         _cache = cache;
@@ -33,6 +35,7 @@ public sealed class ExecutionEngine : IExecutionEngine
         _publishOrderEvent = publishOrderEvent;
         _onFillAccepted = onFillAccepted;
         _executionClient = executionClient;
+        _outboundSink = outboundSink;
         _orderIdFactory = orderIdFactory;
     }
 
@@ -67,7 +70,7 @@ public sealed class ExecutionEngine : IExecutionEngine
             return;
         }
 
-        _ = _executionClient?.SubmitOrderAsync(pending.Order, CancellationToken.None);
+        DispatchOutboundSubmit(pending.Order);
     }
 
     public void CancelOrder(CancelOrderCommand command)
@@ -83,7 +86,29 @@ public sealed class ExecutionEngine : IExecutionEngine
 
         var now = _clock();
         ApplyTransition(order, OrderStimulus.CancelRequested, now, null);
-        _ = _executionClient?.CancelOrderAsync(command.OrderId, CancellationToken.None);
+        DispatchOutboundCancel(command.OrderId);
+    }
+
+    private void DispatchOutboundSubmit(Order order)
+    {
+        if (_outboundSink is not null)
+        {
+            _outboundSink.EnqueueSubmit(order);
+            return;
+        }
+
+        _ = _executionClient?.SubmitOrderAsync(order, CancellationToken.None);
+    }
+
+    private void DispatchOutboundCancel(OrderId orderId)
+    {
+        if (_outboundSink is not null)
+        {
+            _outboundSink.EnqueueCancel(orderId);
+            return;
+        }
+
+        _ = _executionClient?.CancelOrderAsync(orderId, CancellationToken.None);
     }
 
     public void ModifyOrder(ModifyOrderCommand command)

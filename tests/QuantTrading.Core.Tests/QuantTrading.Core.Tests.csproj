@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\QuantTrading.Core\QuantTrading.Core.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
   </ItemGroup>
 
 </Project>

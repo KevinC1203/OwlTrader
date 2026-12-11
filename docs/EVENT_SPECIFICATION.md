@@ -53,6 +53,17 @@ processing order.
 
 A handler must not mutate authoritative state from a background thread.
 
+### 3.1 Core ingress message types (MVP)
+
+| Ingress type | Handler responsibility |
+| --- | --- |
+| `SubmitOrderCommand` / `CancelOrderCommand` | `ExecutionEngine` |
+| `MarketDataEvent` (`Quote` / `Trade` / `Bar`) | `DataEngine` → strategy callbacks |
+| `AdvanceCoreTimeCommand` | `BacktestClock.AdvanceTo` when applicable |
+| `BacktestMatchBarIngress` | Backtest venue match → `BrokerFillReceivedIngress` posts |
+| `BrokerOrderAcceptedIngress` etc. | `ExecutionEngine.Apply*` |
+| Outbound | `IOutboundExecutionSink` → `ExecutionIoWorker` → broker adapter → ingress |
+
 ## 4. Ordering guarantees
 
 -   Events accepted by the core are processed in sequence-number order.

@@ -1,14 +1,10 @@
 namespace QuantTrading.Backtest;
 
 using QuantTrading.Abstractions;
-using QuantTrading.Cache;
 using QuantTrading.Core.Clock;
-using QuantTrading.DataEngine;
+using QuantTrading.Core.Kernel;
 using QuantTrading.Domain;
-using QuantTrading.Execution;
-using QuantTrading.Portfolio;
 using QuantTrading.Risk;
-using QuantTrading.Strategy;
 
 public sealed class BacktestEngine : IBacktestEngine
 {
@@ -34,52 +30,84 @@ public sealed class BacktestEngine : IBacktestEngine
         ArgumentNullException.ThrowIfNull(request);
         Interlocked.Exchange(ref _stopRequested, 0);
 
-        var fillOptions = BacktestFillOptions.FromRequest(request.FillModelConfiguration);
         var eventLog = new BacktestEventLog();
         var fills = new List<Fill>();
-        var cache = new TradingCache();
-        var marketCache = new MarketDataCache();
         var accountId = new AccountId("backtest");
         var clock = new BacktestClock(request.StartInclusive.Value);
-        var currentBarIndex = 0;
         var venue = new SimulatedVenue();
-        var risk = new RiskEngine(
-            cache,
-            new RiskLimits { MaxNetPosition = 10_000, MaxOrderQuantity = 10_000 },
-            () => new UtcNanoseconds(clock.UtcNowNs));
-        var portfolioEngine = new PortfolioEngine(cache, 1);
-        var portfolioView = new PortfolioView(cache);
-        var execution = CreateExecution(clock, cache, risk, portfolioEngine, accountId, request.AccountCurrency, eventLog, fills, venue, () => currentBarIndex);
-        var dataEngine = new DataEngine(marketCache);
+        var currentBarIndex = 0;
+        var kernel = TradingKernel.Create(new TradingKernelOptions
+        {
+            Clock = clock,
+            AccountId = accountId,
+            RiskLimits = new RiskLimits { MaxNetPosition = 10_000, MaxOrderQuantity = 10_000 },
+            ShutdownToken = cancellationToken,
+            ExecutionClient = new SimulatedExecutionClient(),
+            OrderIdFactory = req => new OrderId($"bt-{req.ClientOrderId.Value}"),
+            OnFillAccepted = fill =>
+            {
+                eventLog.Add($"FILL {fill.Quantity.Value}@{fill.Price.Value}");
+                fills.Add(fill);
+            },
+        });
+
+        kernel.Subscribe<BrokerOrderAcceptedIngress>(ingress =>
+        {
+            var accepted = kernel.Execution.GetOrder(ingress.OrderId);
+            if (accepted is not null)
+            {
+                venue.RegisterAcceptedOrder(accepted, currentBarIndex);
+                eventLog.Add($"ACCEPTED {ingress.OrderId.Value}");
+            }
+        });
+
+        kernel.Subscribe<SubmitOrderCommand>(command =>
+            eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}"));
+
+        kernel.Subscribe<BarMarketDataEvent>(barEvent =>
+        {
+            if (barEvent.Kind == MarketDataEventKind.BarClosed)
+            {
+                eventLog.Add($"BAR {barEvent.Bar.StartTimestamp.Value} C={barEvent.Bar.Close.Value}");
+            }
+        });
+
+        kernel.Subscribe<BacktestMatchBarIngress>(ingress =>
+        {
+            var fillOptions = BacktestFillOptions.FromRequest(ingress.FillModelConfiguration);
+            foreach (var simulated in venue.MatchBar(ingress.BarIndex, ingress.Bar, fillOptions))
+            {
+                var order = kernel.Execution.GetOrder(simulated.OrderId);
+                if (order is null)
+                {
+                    continue;
+                }
+
+                var fill = new Fill
+                {
+                    FillId = new FillId($"{simulated.OrderId.Value}-b{ingress.BarIndex}"),
+                    OrderId = simulated.OrderId,
+                    InstrumentId = order.InstrumentId,
+                    Price = new Price(simulated.Price),
+                    Quantity = new Quantity(simulated.Quantity),
+                    Side = order.Side,
+                    Commission = Money.Zero,
+                    Currency = request.AccountCurrency,
+                    EventTimestamp = ingress.Bar.StartTimestamp,
+                    ReceiveTimestamp = ingress.Bar.EndTimestamp,
+                };
+                kernel.Post(new BrokerFillReceivedIngress(fill, fill.FillId.Value));
+            }
+        });
+
+        await kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         foreach (var instrument in request.Instruments)
         {
-            dataEngine.Subscribe(instrument, MarketDataType.Bar);
+            kernel.DataEngine.Subscribe(instrument, MarketDataType.Bar);
         }
 
         var strategy = _strategyFactory(request);
-        var context = new StrategyContext(
-            clock,
-            new MarketDataView(marketCache),
-            portfolioView,
-            dataEngine.Subscribe,
-            orderRequest =>
-            {
-                eventLog.Add($"SUBMIT {orderRequest.OrderType} {orderRequest.Quantity.Value}");
-                execution.SubmitOrder(new SubmitOrderCommand
-                {
-                    Request = orderRequest,
-                    CorrelationId = Guid.NewGuid(),
-                    CommandTimestampNs = clock.UtcNowNs,
-                });
-            },
-            orderId => execution.CancelOrder(new CancelOrderCommand
-            {
-                OrderId = orderId,
-                CorrelationId = Guid.NewGuid(),
-                CommandTimestampNs = clock.UtcNowNs,
-            }));
-
-        strategy.OnStart(context);
+        kernel.AttachStrategy(strategy);
         var bars = await _barSource(request, cancellationToken).ConfigureAwait(false);
         for (var i = 0; i < bars.Count; i++)
         {
@@ -91,33 +119,14 @@ public sealed class BacktestEngine : IBacktestEngine
 
             currentBarIndex = i;
             var bar = bars[i];
-            clock.AdvanceTo(bar.EndTimestamp.Value);
-
-            foreach (var simulated in venue.MatchBar(i, bar, fillOptions))
+            kernel.Post(new AdvanceCoreTimeCommand { UtcNanoseconds = bar.EndTimestamp.Value });
+            kernel.Post(new BacktestMatchBarIngress
             {
-                var order = execution.GetOrder(simulated.OrderId);
-                if (order is null)
-                {
-                    continue;
-                }
-
-                var fill = new Fill
-                {
-                    FillId = new FillId($"{simulated.OrderId.Value}-b{i}"),
-                    OrderId = simulated.OrderId,
-                    InstrumentId = order.InstrumentId,
-                    Price = new Price(simulated.Price),
-                    Quantity = new Quantity(simulated.Quantity),
-                    Side = order.Side,
-                    Commission = Money.Zero,
-                    Currency = request.AccountCurrency,
-                    EventTimestamp = bar.StartTimestamp,
-                    ReceiveTimestamp = bar.EndTimestamp,
-                };
-                execution.TryApplyFill(fill, fill.FillId.Value);
-            }
-
-            dataEngine.Process(new BarMarketDataEvent
+                BarIndex = i,
+                Bar = bar,
+                FillModelConfiguration = request.FillModelConfiguration,
+            });
+            kernel.Post(new BarMarketDataEvent
             {
                 Envelope = new EventEnvelope
                 {
@@ -129,20 +138,23 @@ public sealed class BacktestEngine : IBacktestEngine
                 Kind = MarketDataEventKind.BarClosed,
                 Bar = bar,
             });
-            strategy.OnBar(bar);
-            eventLog.Add($"BAR {bar.StartTimestamp.Value} C={bar.Close.Value}");
             progress?.Report(new BacktestProgress
             {
                 CurrentEventTime = bar.EndTimestamp,
                 FractionComplete = (i + 1) / (double)bars.Count,
             });
+            await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        strategy.OnStop();
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+        kernel.DetachStrategy();
+        await kernel.StopAsync(cancellationToken).ConfigureAwait(false);
+
+        var portfolioView = kernel.Portfolio;
         return new BacktestResult
         {
             Request = request,
-            Orders = cache.GetAllOrders().ToList(),
+            Orders = kernel.TradingCache.GetAllOrders().ToList(),
             Fills = fills,
             TotalFees = Money.Zero,
             RealizedPnL = new Money(portfolioView.GetRealizedPnL(accountId)),
@@ -150,41 +162,4 @@ public sealed class BacktestEngine : IBacktestEngine
         };
     }
 
-    private static ExecutionEngine CreateExecution(
-        BacktestClock clock,
-        TradingCache cache,
-        RiskEngine risk,
-        PortfolioEngine portfolioEngine,
-        AccountId accountId,
-        string currency,
-        BacktestEventLog eventLog,
-        List<Fill> fills,
-        SimulatedVenue venue,
-        Func<int> currentBarIndex)
-    {
-        ExecutionEngine? engine = null;
-        var client = new SimulatedExecutionClient(order =>
-        {
-            engine!.ApplyBrokerAccepted(order.OrderId);
-            var accepted = engine.GetOrder(order.OrderId);
-            if (accepted is not null)
-            {
-                venue.RegisterAcceptedOrder(accepted, currentBarIndex());
-                eventLog.Add($"ACCEPTED {order.OrderId.Value}");
-            }
-        });
-        engine = new ExecutionEngine(
-            cache,
-            risk,
-            () => new UtcNanoseconds(clock.UtcNowNs),
-            onFillAccepted: fill =>
-            {
-                eventLog.Add($"FILL {fill.Quantity.Value}@{fill.Price.Value}");
-                portfolioEngine.ApplyFill(accountId, fill);
-                fills.Add(fill);
-            },
-            executionClient: client,
-            orderIdFactory: request => new OrderId($"bt-{request.ClientOrderId.Value}"));
-        return engine;
-    }
 }
