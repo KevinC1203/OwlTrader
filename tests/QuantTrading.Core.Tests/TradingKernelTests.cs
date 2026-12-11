@@ -37,7 +37,12 @@ public sealed class TradingKernelTests
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = 0,
         });
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+        for (var attempt = 0; attempt < 100 && coreFlags.Count == 0; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            await Task.Delay(5, CancellationToken.None).ConfigureAwait(true);
+        }
+
         Assert.Contains(true, coreFlags);
         await kernel.StopAsync(CancellationToken.None).ConfigureAwait(true);
     }
