@@ -1,0 +1,55 @@
+namespace QuantTrading.Portfolio.Tests;
+
+using QuantTrading.Cache;
+using QuantTrading.Domain;
+using QuantTrading.Portfolio;
+
+public sealed class PortfolioEngineTests
+{
+    private static readonly AccountId Account = new("acc1");
+    private static readonly InstrumentId Instrument = new("TX-202612");
+
+    [Fact]
+    public void REQ003_AC01_Fifo_realized_pnl_on_partial_close()
+    {
+        var cache = new TradingCache();
+        var portfolio = new PortfolioEngine(cache, contractMultiplier: 200);
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 2, 20000));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Sell, 1, 20010));
+
+        var position = cache.GetPosition(Account, Instrument);
+        Assert.NotNull(position);
+        Assert.Equal(1, position.Quantity.Value);
+        Assert.Equal(2000, position.RealizedPnL.Value);
+        Assert.Equal(20000, position.AverageEntryPrice.Value);
+    }
+
+    [Fact]
+    public void REQ003_AC04_Unrealized_pnl_uses_multiplier()
+    {
+        var cache = new TradingCache();
+        var portfolio = new PortfolioEngine(cache, contractMultiplier: 200);
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20000));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Sell, 3, 19990));
+
+        portfolio.MarkUnrealized(Account, Instrument, new Price(19980));
+        var position = cache.GetPosition(Account, Instrument);
+        Assert.NotNull(position);
+        Assert.Equal(4000, position.UnrealizedPnL.Value);
+    }
+
+    private static Fill CreateFill(OrderSide side, decimal quantity, decimal price) =>
+        new()
+        {
+            FillId = new FillId(Guid.NewGuid().ToString("N")),
+            OrderId = new OrderId("o1"),
+            InstrumentId = Instrument,
+            Price = new Price(price),
+            Quantity = new Quantity(quantity),
+            Side = side,
+            Commission = Money.Zero,
+            Currency = "TWD",
+            EventTimestamp = new UtcNanoseconds(1),
+            ReceiveTimestamp = new UtcNanoseconds(1),
+        };
+}

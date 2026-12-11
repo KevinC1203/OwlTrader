@@ -46,6 +46,12 @@ public enum OrderStatus
     CancelRejected = 9,
     UpdateRejected = 10,
     Unknown = 11,
+    /// <summary>REQ-002: order sent, awaiting broker acknowledgement.</summary>
+    PendingSubmit = 12,
+    /// <summary>REQ-002: locally denied before broker call.</summary>
+    Denied = 13,
+    /// <summary>REQ-002: session ended with working quantity.</summary>
+    Expired = 14,
 }
 
 public enum AggressorSide

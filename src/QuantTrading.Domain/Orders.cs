@@ -42,6 +42,8 @@ public sealed record Order
 
     public required Quantity LeavesQuantity { get; init; }
 
+    public required Quantity ClosedQuantity { get; init; }
+
     public Price? LimitPrice { get; init; }
 
     public required TimeInForce TimeInForce { get; init; }
