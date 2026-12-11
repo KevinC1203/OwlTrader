@@ -21,6 +21,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     private readonly StrategyHost _strategyHost = new();
     private readonly PortfolioEngine _portfolioEngine;
     private readonly AccountId _accountId;
+    private readonly IExecutionClient _executionClient;
+    private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
     private readonly List<IDisposable> _registrations = [];
     private bool _started;
     private bool _stopped;
@@ -36,11 +38,15 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         RiskEngine riskEngine,
         PortfolioEngine portfolioEngine,
         AccountId accountId,
-        StrategyHost strategyHost)
+        StrategyHost strategyHost,
+        IExecutionClient executionClient,
+        Func<OrderRequest, OrderId>? orderIdFactory)
     {
         _loop = loop;
         _executionWorker = executionWorker;
         _clock = clock;
+        _executionClient = executionClient;
+        _orderIdFactory = orderIdFactory;
         TradingCache = tradingCache;
         MarketCache = marketCache;
         Execution = execution;
@@ -125,7 +131,9 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             risk,
             portfolioEngine,
             options.AccountId,
-            strategyHost);
+            strategyHost,
+            options.ExecutionClient,
+            options.OrderIdFactory);
 
         kernel.RegisterCoreHandlers();
         return kernel;
@@ -232,7 +240,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
 
     private void RegisterCoreHandlers()
     {
-        _registrations.Add(_loop.Subscribe<SubmitOrderCommand>(Execution.SubmitOrder));
+        _registrations.Add(_loop.Subscribe<SubmitOrderCommand>(HandleSubmitOrder));
         _registrations.Add(_loop.Subscribe<CancelOrderCommand>(Execution.CancelOrder));
         _registrations.Add(_loop.Subscribe<QuoteMarketDataEvent>(HandleMarketData));
         _registrations.Add(_loop.Subscribe<TradeMarketDataEvent>(HandleMarketData));
@@ -266,6 +274,19 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         {
             backtestClock.AdvanceTo(command.UtcNanoseconds);
         }
+    }
+
+    private void HandleSubmitOrder(SubmitOrderCommand command)
+    {
+        Execution.SubmitOrder(command);
+        if (_executionClient is not ISimulatedExecutionClient)
+        {
+            return;
+        }
+
+        var orderId = _orderIdFactory?.Invoke(command.Request)
+            ?? new OrderId(Guid.NewGuid().ToString("N"));
+        Post(new BrokerOrderAcceptedIngress(orderId));
     }
 }
 

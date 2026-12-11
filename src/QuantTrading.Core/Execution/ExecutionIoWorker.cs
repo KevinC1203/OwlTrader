@@ -104,11 +104,6 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
                 {
                     case OutboundSubmitIntent submit:
                         await _client.SubmitOrderAsync(submit.Order, cancellationToken).ConfigureAwait(false);
-                        if (_client is ISimulatedExecutionClient)
-                        {
-                            _postIngress(new BrokerOrderAcceptedIngress(submit.Order.OrderId));
-                        }
-
                         break;
                     case OutboundCancelIntent cancel:
                         await _client.CancelOrderAsync(cancel.OrderId, cancellationToken).ConfigureAwait(false);
