@@ -141,9 +141,21 @@ Simulation and Live still use the same core paths as Backtest; they must not for
 
 Solution and projects are not all present yet; new code should follow the documented layout under `src/QuantTrading.*` and `tests/QuantTrading.*`, including `TradingCalendar` and `DataValidation` when those concerns arise.
 
+## CI (GitHub Actions)
+
+Workflow `.github/workflows/dotnet-ci.yml` on `main` and pull requests:
+
+| Job | Purpose |
+| --- | --- |
+| **Build** | `dotnet restore` + `dotnet build` Release |
+| **Test** | `dotnet test` Release (xUnit) |
+| **Analyzer** | Release build with `-warnaserror`, `EnforceCodeStyleInBuild`, and .NET analyzers |
+
+SDK version is pinned in `global.json`. Analyzer and package versions are centralized in `Directory.Packages.props` — do not bump packages without approval (see **Hard limits**).
+
 ## Before claiming work complete
 
-1. Build affected projects (when they exist).
+1. Build affected projects.
 2. Run tests required by the change; name new tests per `TEST_PLAN.md` and REQ AC ids.
 3. For trading logic: verify invariants (quantities, deduplicated fills, replay determinism, no look-ahead in backtests).
 4. State what was run, what was not run, and remaining risks — especially any `[TBD]` or unapproved REQ/ADR still blocking production behavior.
