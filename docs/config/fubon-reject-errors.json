@@ -1,0 +1,16 @@
+{
+  "version": "2026-12-11.1",
+  "note": "PlaceOrder/CancelOrder isSuccess=false messages that map to Rejected (not exhaustive — extend after SDK integration tests). All other failures → Unknown per REQ-002 §5.",
+  "rejectedSubstrings": [
+    "委託失敗",
+    "可委託數不足",
+    "委託數量錯誤",
+    "委託價格錯誤",
+    "非交易時間",
+    "保證金不足",
+    "超過漲跌幅",
+    "商品代碼錯誤",
+    "帳號錯誤"
+  ],
+  "rejectedErrorCodes": []
+}

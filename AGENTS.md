@@ -61,7 +61,7 @@ These restrictions apply to all code, config, tests, and documentation changes u
 4. Test names include requirement AC ids, e.g. `REQ002_AC07_...`.
 5. Do not violate **Accepted** ADRs; to change an accepted decision, add a new ADR. **Proposed** ADRs need human approval before treating them as binding.
 
-REQ-002 is marked **Draft v0.2 — not approved for implementation** until the user approves it. Treat its tables as the target contract for Fubon futures orders once approved.
+REQ-001、REQ-002、REQ-003、REQ-004 已 **Approved v1.0**（2026-12-11）；實作與測試須符合其驗收標準。REQ-002 為富邦期貨委託之主契約。
 
 ## MVP scope (summary)
 

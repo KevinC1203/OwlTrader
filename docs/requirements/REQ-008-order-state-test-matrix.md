@@ -42,7 +42,7 @@
 | STM-021 | PartiallyFilled | 斷線 | Unknown | | |
 | STM-022 | Unknown | 對帳查詢 | 依查詢結果 | 參數化列舉 | 11 |
 | STM-023 | 進行中（非終態） | IOC／FOK 未成交部分取消 | Canceled | | 13、14 |
-| STM-024 | 進行中 | 當盤結束失效 | Expired | `[TBD]` 判定方式 | 17 |
+| STM-024 | 進行中（ROD、LeavesQty&gt;0） | 當盤結束失效 | Expired | REQ-002 §3.1（TradingCalendar 收盤 + GetOrderResults） | 17 |
 
 ## 4. 券商 status 對照矩陣（Adapter 輸入）
 
@@ -61,6 +61,7 @@
 | STM-F09 | * | 50 完全成交 | | 待明細齊全 → Filled | |
 | STM-F10 | PendingSubmit | 90 失敗 | | Rejected | 16 |
 | STM-F11 | * | 19／29 改單失敗 | | 告警、不變 | |
+| STM-F12 | PendingCancel | 90 失敗 | | Unknown → 查詢 | 27 |
 
 ## 5. 禁止轉換（抽樣，未盡列）
 
@@ -84,8 +85,7 @@
 | 04 | REQ-002 §7 AC-01～26 | 至少一條測試或 STM 列引用對應 AC |
 | 05 | CI 執行 Execution 測試專案 | 全部通過且無被 skip 的 STM 列（除非 AC 標 Deferred 且已核准） |
 
-## 7. 核准前待確認
+## 7. 狀態
 
-- REQ-002 全文核准。
-- `Expired`、`[TBD]` status／刪單失敗 90 等列實作邊界。
-- 與 `EVENT_SPECIFICATION.md` §6 狀態名稱對齊策略（單一 enum 或明確映射表）。
+- REQ-002 **Approved v1.0**（2026-12-11）；Expired 與刪單 status 90 見 REQ-002 §3.1、§4.2。
+- 與 `EVENT_SPECIFICATION.md` §6 狀態名稱：單一 `OrderStatus` enum，Adapter 僅產生內部事件。
