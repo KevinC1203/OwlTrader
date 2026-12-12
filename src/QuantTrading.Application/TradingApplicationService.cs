@@ -60,7 +60,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
             BrokersJsonPath = paths.BrokersJsonPath,
             AccountsJsonPath = paths.AccountsJsonPath,
             EventJournalDbPath = paths.EventJournalDbPath,
-            TradingPaths = new LiveTradingConfigPaths
+            TradingPaths = new Live.LiveTradingConfigPaths
             {
                 InstrumentsConfigPath = paths.InstrumentsConfigPath,
                 RiskLimitsPath = paths.RiskLimitsPath,

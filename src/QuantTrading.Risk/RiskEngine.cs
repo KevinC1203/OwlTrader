@@ -62,7 +62,7 @@ public sealed class RiskEngine : IRiskEngine
         var accountId = request.AccountId ?? new AccountId("default");
         var limits = _limitsProvider.GetLimits(accountId);
         var signedPosition = GetSignedPosition(accountId, request.InstrumentId);
-        if (IsDailyLossBreached(accountId, limits) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
+        if (IsDailyLossBreached(accountId, limits, _cache) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
         {
             return RiskCheckResult.Reject(
                 "MAX_DAILY_LOSS",
@@ -139,7 +139,10 @@ public sealed class RiskEngine : IRiskEngine
         return RiskCheckResult.Accept(now);
     }
 
-    private static bool IsDailyLossBreached(AccountId accountId, RiskLimits limits)
+    private static bool IsDailyLossBreached(
+        AccountId accountId,
+        RiskLimits limits,
+        TradingCache cache)
     {
         if (limits.MaxDailyLossTwd <= 0)
         {
@@ -147,7 +150,7 @@ public sealed class RiskEngine : IRiskEngine
         }
 
         var totalPnl = 0m;
-        foreach (var position in _cache.GetPositions(accountId))
+        foreach (var position in cache.GetPositions(accountId))
         {
             totalPnl += position.RealizedPnL.Value + position.UnrealizedPnL.Value;
         }
