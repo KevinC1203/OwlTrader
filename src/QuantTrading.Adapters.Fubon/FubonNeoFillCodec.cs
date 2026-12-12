@@ -8,6 +8,11 @@ public static class FubonNeoFillCodec
     public static Fill ToDomainFill(FutOptFilledData data, AccountId accountId, Func<UtcNanoseconds> clock)
     {
         ArgumentNullException.ThrowIfNull(data);
+        if (string.IsNullOrWhiteSpace(data.symbol) || string.IsNullOrWhiteSpace(data.expiryDate))
+        {
+            throw new InvalidOperationException("Fubon fill is missing symbol or expiryDate.");
+        }
+
         var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol, data.expiryDate);
         var qty = new Quantity(data.filledLot);
         var price = new Price((decimal)data.filledPrice);
@@ -17,7 +22,7 @@ public static class FubonNeoFillCodec
         return new Fill
         {
             FillId = new FillId(BuildDeduplicationKey(data)),
-            OrderId = new OrderId(data.userDef),
+            OrderId = new OrderId(data.userDef ?? string.Empty),
             InstrumentId = instrument,
             Side = data.buySell == BsAction.Buy ? OrderSide.Buy : OrderSide.Sell,
             Quantity = qty,

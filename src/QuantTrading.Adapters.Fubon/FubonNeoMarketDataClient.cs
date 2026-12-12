@@ -31,7 +31,8 @@ public sealed class FubonNeoMarketDataClient : IDataClient
     {
         _session.Connect();
         _session.EnsureRealtime();
-        var ws = _session.Sdk.MarketData.WebSocketClient.FutureOption;
+        var ws = _session.Sdk.MarketData?.WebSocketClient?.FutureOption
+            ?? throw new InvalidOperationException("Fubon market data WebSocket is unavailable after login.");
         ws.OnMessage = HandleMessage;
         await ws.Connect().ConfigureAwait(false);
         _ws = ws;
