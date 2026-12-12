@@ -14,5 +14,7 @@ coverage/
 
 ## OS
 .DS_Store
-Thumbs.dbpackages/nuget/*.nupkg
+Thumbs.db
+
+packages/nuget/*.nupkg
 packages/nuget/*.zip
