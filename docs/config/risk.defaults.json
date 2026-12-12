@@ -1,0 +1,21 @@
+{
+  "version": "2026-12-11.1",
+  "note": "Default risk limits for documentation and local dev; production overrides via deployment config. All numeric limits are mandatory at live startup — null blocks start.",
+  "killSwitch": {
+    "manualOnly": true,
+    "autoFlattenOnTrigger": false
+  },
+  "maxNetPositionLots": 20,
+  "maxOrderQuantityLots": 100,
+  "dailyLossLimitTwd": null,
+  "limitPriceMaxDeviationPct": 10,
+  "staleMarketDataSeconds": 30,
+  "maxNewOrdersPerSecond": 50,
+  "maxBatchOrdersPerSecond": 10,
+  "maxAccountQueriesPerSecond": 5,
+  "margin": {
+    "equityPollIntervalSeconds": 30,
+    "requirePreSubmitEstimate": true,
+    "minAvailableEquityBufferTwd": 50000
+  }
+}

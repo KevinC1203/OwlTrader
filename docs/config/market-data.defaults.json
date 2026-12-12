@@ -1,0 +1,15 @@
+{
+  "version": "2026-12-11.1",
+  "staleQuoteSeconds": 30,
+  "staleTradeSeconds": 30,
+  "serial": {
+    "scope": "per websocket connection and subscription (instrument + dataType + afterHours)",
+    "monotonicWithinScope": true,
+    "resetsOnReconnect": true
+  },
+  "tradeVolumeSanityCheck": {
+    "useTotalTradeVolume": true,
+    "role": "auxiliary gap hint only",
+    "neverAuthoritativeForFills": true
+  }
+}
