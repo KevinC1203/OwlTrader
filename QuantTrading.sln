@@ -61,6 +61,16 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.TradingCalenda
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.TradingCalendar.Tests", "tests\QuantTrading.TradingCalendar.Tests\QuantTrading.TradingCalendar.Tests.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345602}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Adapters.Fubon.Tests", "tests\QuantTrading.Adapters.Fubon.Tests\QuantTrading.Adapters.Fubon.Tests.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Persistence", "src\QuantTrading.Persistence\QuantTrading.Persistence.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345604}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Persistence.Tests", "tests\QuantTrading.Persistence.Tests\QuantTrading.Persistence.Tests.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345605}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.DataValidation", "src\QuantTrading.DataValidation\QuantTrading.DataValidation.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345606}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.DataValidation.Tests", "tests\QuantTrading.DataValidation.Tests\QuantTrading.DataValidation.Tests.csproj", "{E4A1C2D3-B4E5-4678-9ABC-DEF012345607}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -395,6 +405,34 @@ Global
 		{E4A1C2D3-B4E5-4678-9ABC-DEF012345602}.Release|x64.Build.0 = Release|Any CPU
 		{E4A1C2D3-B4E5-4678-9ABC-DEF012345602}.Release|x86.ActiveCfg = Release|Any CPU
 		{E4A1C2D3-B4E5-4678-9ABC-DEF012345602}.Release|x86.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|x64.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Debug|x86.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|x64.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|x64.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|x86.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603}.Release|x86.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345604}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345604}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345604}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345604}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345605}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345605}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345605}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345605}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345606}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345606}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345606}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345606}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345607}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345607}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345607}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345607}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -427,5 +465,10 @@ Global
 		{29B1D334-B636-4EE1-B6EA-A6B48E25946C} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{E4A1C2D3-B4E5-4678-9ABC-DEF012345601} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E4A1C2D3-B4E5-4678-9ABC-DEF012345602} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345603} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345604} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345605} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345606} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{E4A1C2D3-B4E5-4678-9ABC-DEF012345607} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

@@ -266,6 +266,19 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             Execution.ApplyCancelFailed(e.OrderId)));
         _registrations.Add(_loop.Subscribe<BrokerFillReceivedIngress>(e =>
             Execution.TryApplyFill(e.Fill, e.DeduplicationKey)));
+        _registrations.Add(_loop.Subscribe<BrokerOrderUnknownIngress>(e =>
+            Execution.ApplyUnknown(e.OrderId, e.Reason)));
+        _registrations.Add(_loop.Subscribe<BrokerRemainderCanceledIngress>(e =>
+            Execution.ApplyRemainderCanceled(e.OrderId)));
+        _registrations.Add(_loop.Subscribe<BrokerOrderReconciledIngress>(e =>
+            Execution.ApplyReconciliationTarget(e.OrderId, e.Target)));
+        _registrations.Add(_loop.Subscribe<BrokerConnectionLostIngress>(e =>
+        {
+            Execution.MarkAllWorkingOrdersUnknown();
+            RiskEngine.DisableTrading(e.Reason ?? "Broker connection lost (event 300).");
+        }));
+        _registrations.Add(_loop.Subscribe<OrderReconciliationEscalatedIngress>(e =>
+            RiskEngine.DisableTrading(e.Reason)));
     }
 
     private void HandleMarketData(MarketDataEvent marketDataEvent)

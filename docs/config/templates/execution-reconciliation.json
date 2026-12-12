@@ -1,9 +1,9 @@
 {
   "_comment": "Bounded reconciliation for Unknown orders. No code defaults. Normative default for unmapped broker status or messages: Unknown (REQ-002 section 3.0); do not use Rejected without integration-documented broker signal.",
-  "maxQueryAttempts": null,
-  "queryIntervalMs": null,
-  "escalateToManualAfterAttempts": null,
-  "filledHistoryMaxDays": null,
+  "maxQueryAttempts": 3,
+  "queryIntervalMs": [500, 1000, 2000],
+  "escalateToManualAfterAttempts": 3,
+  "filledHistoryMaxDays": 2,
   "integration": {
     "fubon": {
       "verified": false

@@ -145,6 +145,75 @@ public sealed class ExecutionEngine : IExecutionEngine
     public OrderTransitionResult ApplyCancelFailed(OrderId orderId) =>
         ApplyToCached(orderId, OrderStimulus.CancelFailed);
 
+    public OrderTransitionResult ApplyUnknown(OrderId orderId, string? reason = null)
+    {
+        _assertCoreThread();
+        var result = ApplyToCached(orderId, OrderStimulus.DisconnectedOrTimeout);
+        if (reason is not null && _cache.GetOrder(orderId) is { } order)
+        {
+            _cache.UpsertOrder(order with { RejectReason = reason });
+        }
+
+        return result;
+    }
+
+    public OrderTransitionResult ApplyRemainderCanceled(OrderId orderId) =>
+        ApplyToCached(orderId, OrderStimulus.RemainderCanceled);
+
+    public void ApplyReconciliationPlan(OrderId orderId, OrderReconciliationPlanner.Plan plan)
+    {
+        _assertCoreThread();
+        if (plan.FillQuantityDelta > 0)
+        {
+            ApplyToCached(orderId, OrderStimulus.FillQuantityApplied, plan.FillQuantityDelta);
+        }
+
+        var order = _cache.GetOrder(orderId);
+        if (order is null || order.Status != OrderStatus.Unknown)
+        {
+            return;
+        }
+
+        if (plan.Target is not null)
+        {
+            ApplyReconciliationTarget(orderId, plan.Target.Value);
+        }
+    }
+
+    public OrderTransitionResult ApplyReconciliationTarget(
+        OrderId orderId,
+        OrderReconciliationTarget target)
+    {
+        _assertCoreThread();
+        var order = _cache.GetOrder(orderId);
+        if (order is null)
+        {
+            throw new InvalidOperationException($"Order {orderId} was not found.");
+        }
+
+        return ApplyTransition(
+            order,
+            OrderStimulus.ReconciliationOutcomeApplied,
+            _clock(),
+            null,
+            fillDelta: 0,
+            reconciliationTarget: target);
+    }
+
+    public void MarkAllWorkingOrdersUnknown()
+    {
+        _assertCoreThread();
+        foreach (var order in _cache.GetOpenOrders())
+        {
+            if (order.Status is OrderStatus.Initialized or OrderStatus.Denied)
+            {
+                continue;
+            }
+
+            ApplyToCached(order.OrderId, OrderStimulus.DisconnectedOrTimeout);
+        }
+    }
+
     public void ExpireRodOrdersAtSessionEnd()
     {
         _assertCoreThread();
@@ -196,9 +265,10 @@ public sealed class ExecutionEngine : IExecutionEngine
         OrderStimulus stimulus,
         UtcNanoseconds eventTime,
         string? reason = null,
-        decimal fillDelta = 0)
+        decimal fillDelta = 0,
+        OrderReconciliationTarget? reconciliationTarget = null)
     {
-        var result = OrderStateMachine.Apply(order, stimulus, eventTime, fillDelta);
+        var result = OrderStateMachine.Apply(order, stimulus, eventTime, fillDelta, reconciliationTarget);
         if (result.InvalidTransition)
         {
             return result;

@@ -8,7 +8,8 @@ public static class OrderStateMachine
         Order order,
         OrderStimulus stimulus,
         UtcNanoseconds eventTime,
-        decimal fillQuantityDelta = 0)
+        decimal fillQuantityDelta = 0,
+        OrderReconciliationTarget? reconciliationTarget = null)
     {
         ArgumentNullException.ThrowIfNull(order);
 
@@ -26,6 +27,10 @@ public static class OrderStateMachine
             OrderStimulus.SessionExpired => ApplyExpired(order, eventTime),
             OrderStimulus.RemainderCanceled => ApplyRemainderCanceled(order, eventTime),
             OrderStimulus.ReconciledFromUnknown => new(order, false, false, null, null),
+            OrderStimulus.ReconciliationOutcomeApplied => ApplyReconciliationOutcome(
+                order,
+                eventTime,
+                reconciliationTarget),
             _ => Invalid(order, $"Unsupported stimulus {stimulus}."),
         };
     }
@@ -264,6 +269,72 @@ public static class OrderStateMachine
                 UpdatedTimestamp = eventTime,
             },
             OrderEventKind.Canceled);
+    }
+
+    private static OrderTransitionResult ApplyReconciliationOutcome(
+        Order order,
+        UtcNanoseconds eventTime,
+        OrderReconciliationTarget? target)
+    {
+        if (order.Status != OrderStatus.Unknown)
+        {
+            return Invalid(order, "Reconciliation outcomes apply only from Unknown.");
+        }
+
+        if (target is null)
+        {
+            return Invalid(order, "Reconciliation target is required.");
+        }
+
+        return target.Value switch
+        {
+            OrderReconciliationTarget.WorkingAccepted => Transition(
+                order,
+                order with
+                {
+                    Status = OrderStatus.Accepted,
+                    UpdatedTimestamp = eventTime,
+                },
+                OrderEventKind.Reconciled),
+            OrderReconciliationTarget.WorkingPartiallyFilled => Transition(
+                order,
+                order with
+                {
+                    Status = OrderStatus.PartiallyFilled,
+                    UpdatedTimestamp = eventTime,
+                },
+                OrderEventKind.Reconciled),
+            OrderReconciliationTarget.Filled => Transition(
+                order,
+                order with
+                {
+                    Status = OrderStatus.Filled,
+                    LeavesQuantity = Quantity.Zero,
+                    UpdatedTimestamp = eventTime,
+                },
+                OrderEventKind.Reconciled),
+            OrderReconciliationTarget.Canceled => Transition(
+                order,
+                order with
+                {
+                    Status = OrderStatus.Canceled,
+                    LeavesQuantity = Quantity.Zero,
+                    ClosedQuantity = order.OriginalQuantity,
+                    UpdatedTimestamp = eventTime,
+                },
+                OrderEventKind.Reconciled),
+            OrderReconciliationTarget.Rejected => Transition(
+                order,
+                order with
+                {
+                    Status = OrderStatus.Rejected,
+                    LeavesQuantity = Quantity.Zero,
+                    ClosedQuantity = order.OriginalQuantity,
+                    UpdatedTimestamp = eventTime,
+                },
+                OrderEventKind.Reconciled),
+            _ => Invalid(order, $"Unsupported reconciliation target {target}."),
+        };
     }
 
     private static OrderTransitionResult ApplyRemainderCanceled(Order order, UtcNanoseconds eventTime)
