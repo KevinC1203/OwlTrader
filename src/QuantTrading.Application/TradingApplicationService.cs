@@ -41,7 +41,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
         {
             BrokersJsonPath = Path.Combine(root, "docs", "config", "samples", "multi-broker", "brokers.json"),
             AccountsJsonPath = Path.Combine(root, "docs", "config", "samples", "multi-broker", "accounts.json"),
-            TradingPaths = new LiveTradingConfigPaths
+            TradingPaths = new Live.LiveTradingConfigPaths
             {
                 InstrumentsConfigPath = Path.Combine(root, "docs", "config", "instruments.taifex.json"),
                 RiskLimitsPath = Path.Combine(root, "docs", "config", "risk.limits.paper.example.json"),
