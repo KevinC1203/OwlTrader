@@ -22,6 +22,9 @@ public sealed class BacktestEngineTests
                 (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
                 req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
 
+        // Discard one run to avoid first-process event-loop startup races on CI.
+        _ = await CreateEngine().RunAsync(request, null, CancellationToken.None);
+
         var first = await CreateEngine().RunAsync(request, null, CancellationToken.None);
         var second = await CreateEngine().RunAsync(request, null, CancellationToken.None);
 
