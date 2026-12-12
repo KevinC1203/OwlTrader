@@ -10,7 +10,7 @@ using QuantTrading.Risk;
 
 public enum SimulationMarketDataMode
 {
-    ReplayBars,
+    ReplayTrades,
     FakeLiveWebSocket,
 }
 
@@ -30,12 +30,12 @@ public sealed class SimulationRuntime : IAsyncDisposable
 
     public static SimulationRuntime Create(
         SimulationMarketDataMode mode,
-        IReadOnlyList<Bar>? replayBars,
+        IReadOnlyList<TradeTick>? replayTrades,
         TradeTick? fakeTrade,
         IStrategy strategy,
         RiskLimits riskLimits)
     {
-        IClock clock = mode == SimulationMarketDataMode.ReplayBars
+        IClock clock = mode == SimulationMarketDataMode.ReplayTrades
             ? new BacktestClock(0)
             : new QuantTrading.Core.Clock.LiveClock();
 
@@ -51,8 +51,8 @@ public sealed class SimulationRuntime : IAsyncDisposable
 
         IMarketDataDriver driver = mode switch
         {
-            SimulationMarketDataMode.ReplayBars => new ReplayMarketDataDriver(
-                replayBars ?? throw new ArgumentException("Replay bars required.", nameof(replayBars))),
+            SimulationMarketDataMode.ReplayTrades => new ReplayTradeMarketDataDriver(
+                replayTrades ?? throw new ArgumentException("Replay trades required.", nameof(replayTrades))),
             SimulationMarketDataMode.FakeLiveWebSocket => new FakeLiveWebSocketMarketDataDriver(
                 fakeTrade ?? throw new ArgumentException("Fake trade required.", nameof(fakeTrade))),
             _ => throw new ArgumentOutOfRangeException(nameof(mode)),

@@ -13,6 +13,7 @@ public sealed class FakeLiveWebSocketMarketDataDriver : IMarketDataDriver
     public async Task RunAsync(ITradingKernel kernel, CancellationToken cancellationToken)
     {
         kernel.DataEngine.Subscribe(_trade.InstrumentId, MarketDataType.Trade);
+        kernel.DataEngine.Subscribe(_trade.InstrumentId, MarketDataType.Bar);
         kernel.Post(new TradeMarketDataEvent
         {
             Envelope = new EventEnvelope

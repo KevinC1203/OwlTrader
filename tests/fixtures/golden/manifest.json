@@ -1,6 +1,6 @@
 {
-  "fixtureVersion": "0.1.0",
-  "schemaVersion": "golden-fixture-0.1",
+  "fixtureVersion": "0.2.0",
+  "schemaVersion": "golden-fixture-0.2",
   "instrumentMetadataVersion": "synthetic-only",
   "barTimestampConvention": "StartStamped_LeftClosedRightOpen",
   "files": [
@@ -9,17 +9,21 @@
       "sha256": "9697b5610a7b45f5546881546043b878fe9720f74610cc96f63eb95297beb165"
     },
     {
+      "path": "ticks/TX_202401.sample.csv",
+      "sha256": "f18aec59812a92f11ea0e228fce2addd769db24f6128ca455f55f1d00556150d"
+    },
+    {
       "path": "instruments.snapshot.json",
       "sha256": "c6860fd8dbfff257569597e418a0bc39b6df60928126444c091777b4d0002f35"
     },
     {
       "path": "expected/backtest_tx_limit_first_bar.snapshot.json",
-      "sha256": "c65421b902f40dd742279c2a6f19813c3fbd705ed337e4ee719df67c6c941410"
+      "sha256": "3c8dbb734ac4a9e6177edd80e58dfd19e135a581ec299b665f09a92b7afe9214"
     }
   ],
   "goldenExpected": {
     "goldenId": "GLD-BT-01",
     "path": "expected/backtest_tx_limit_first_bar.snapshot.json",
-    "sha256": "c65421b902f40dd742279c2a6f19813c3fbd705ed337e4ee719df67c6c941410"
+    "sha256": "3c8dbb734ac4a9e6177edd80e58dfd19e135a581ec299b665f09a92b7afe9214"
   }
 }

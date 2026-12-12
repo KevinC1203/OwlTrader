@@ -157,7 +157,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
 
         var dataEngine = new DataEngine(
             marketCache,
-            publish: marketEvent => strategyHost.OnMarketData(marketEvent),
+            publish: null,
             assertCoreThread: assertCore);
 
         var kernel = new TradingKernel(
@@ -385,10 +385,20 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     private void HandleMarketData(MarketDataEvent marketDataEvent)
     {
         DataEngine.Process(marketDataEvent);
-        if (marketDataEvent is BarMarketDataEvent barEvent
-            && barEvent.Kind == MarketDataEventKind.BarClosed)
+        if (marketDataEvent is TradeMarketDataEvent tradeEvent
+            && tradeEvent.Kind == MarketDataEventKind.TradeReceived
+            && !tradeEvent.Trade.IsTrial
+            && MarketCache.IsSubscribed(tradeEvent.Trade.InstrumentId, MarketDataType.Trade))
         {
-            _strategyHost.OnMarketData(barEvent);
+            _strategyHost.OnMarketData(tradeEvent);
+            return;
+        }
+
+        if (marketDataEvent is QuoteMarketDataEvent quoteEvent
+            && quoteEvent.Kind == MarketDataEventKind.QuoteReceived
+            && MarketCache.IsSubscribed(quoteEvent.Quote.InstrumentId, MarketDataType.Quote))
+        {
+            _strategyHost.OnMarketData(quoteEvent);
         }
     }
 

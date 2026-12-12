@@ -22,41 +22,43 @@ public sealed class BacktestApplicationService : IBacktestApplicationService
         IProgress<BacktestProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var engine = new BacktestEngine(LoadBarsAsync, CreateStrategy);
+        var engine = new BacktestEngine(LoadTradesAsync, CreateStrategy);
         return engine.RunAsync(request, progress, cancellationToken);
     }
 
     private static IStrategy CreateStrategy(BacktestRequest request)
     {
-        if (request.StrategyId.Value.Equals("limit-next-bar", StringComparison.OrdinalIgnoreCase))
+        if (request.StrategyId.Value.Equals("limit-next-bar", StringComparison.OrdinalIgnoreCase)
+            || request.StrategyId.Value.Equals("limit-on-first-trade", StringComparison.OrdinalIgnoreCase))
         {
             var limit = decimal.Parse(request.StrategyParameters.GetValueOrDefault("limit", "20000"));
-            return new LimitOnFirstBarStrategy(request.Instruments[0], limit);
+            return new LimitOnFirstTradeStrategy(request.Instruments[0], limit);
         }
 
         return new NoOpStrategy(request.StrategyId.Value);
     }
 
-    private async Task<IReadOnlyList<Bar>> LoadBarsAsync(BacktestRequest request, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<TradeTick>> LoadTradesAsync(
+        BacktestRequest request,
+        CancellationToken cancellationToken)
     {
-        var bars = new List<Bar>();
-        if (request.Instruments.Count == 0 || request.BarTypes.Count == 0)
+        var ticks = new List<TradeTick>();
+        if (request.Instruments.Count == 0)
         {
-            return bars;
+            return ticks;
         }
 
-        var query = new BarQuery
+        var query = new TradeQuery
         {
             InstrumentId = request.Instruments[0],
-            BarType = request.BarTypes[0],
             StartInclusive = request.StartInclusive,
             EndExclusive = request.EndExclusive,
         };
-        await foreach (var bar in _catalog.ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
+        await foreach (var tick in _catalog.ReadTradesAsync(query, cancellationToken).ConfigureAwait(false))
         {
-            bars.Add(bar);
+            ticks.Add(tick);
         }
 
-        return bars;
+        return ticks;
     }
 }

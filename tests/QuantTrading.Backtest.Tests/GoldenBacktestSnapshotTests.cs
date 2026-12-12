@@ -9,22 +9,22 @@ using QuantTrading.Domain;
 public sealed class GoldenBacktestSnapshotTests
 {
     [Fact]
-    public async Task REQ010_GLD_BT_01_golden_bars_produce_approved_manifest()
+    public async Task REQ010_GLD_BT_01_golden_ticks_produce_approved_manifest()
     {
         var goldenRoot = GetGoldenRoot();
-        var barsPath = Path.Combine(goldenRoot, "bars", "TX_202401_1m.sample.csv");
+        var ticksPath = Path.Combine(goldenRoot, "ticks", "TX_202401.sample.csv");
         var expectedPath = Path.Combine(goldenRoot, "expected", "backtest_tx_limit_first_bar.snapshot.json");
 
-        var bars = GoldenBarCsvReader.ReadFile(barsPath);
-        Assert.Equal(3, bars.Count);
+        var ticks = GoldenTickCsvReader.ReadFile(ticksPath);
+        Assert.Equal(3, ticks.Count);
 
-        var instrument = bars[0].InstrumentId;
-        var start = bars[0].StartTimestamp;
-        var end = new UtcNanoseconds(bars[^1].EndTimestamp.Value + 1);
+        var instrument = ticks[0].InstrumentId;
+        var start = ticks[0].EventTimestamp;
+        var end = new UtcNanoseconds(ticks[^1].EventTimestamp.Value + 1);
 
         var request = new BacktestRequest
         {
-            StrategyId = new StrategyId("limit-next-bar"),
+            StrategyId = new StrategyId("limit-on-first-trade"),
             StrategyParameters = new Dictionary<string, string> { ["limit"] = "18001" },
             Instruments = [instrument],
             BarTypes = [new BarType("1m")],
@@ -35,13 +35,13 @@ public sealed class GoldenBacktestSnapshotTests
             FeeModelConfiguration = "fees=0",
             SlippageModelConfiguration = "slippage=0",
             FillModelConfiguration = "slippage=0",
-            DataManifestVersion = "golden-0.1.0",
+            DataManifestVersion = "golden-0.2.0",
         };
 
         BacktestEngine CreateEngine() =>
             new(
-                (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
-                _ => new LimitOnFirstBarStrategy(instrument, 18_001));
+                (_, _) => Task.FromResult<IReadOnlyList<TradeTick>>(ticks),
+                _ => new LimitOnFirstTradeStrategy(instrument, 18_001));
 
         _ = await CreateEngine().RunAsync(request, null, CancellationToken.None);
         var result = await CreateEngine().RunAsync(request, null, CancellationToken.None);

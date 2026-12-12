@@ -51,7 +51,7 @@
 | Field | Value |
 | --- | --- |
 | **Decision** | MVP strategies and backtests use **INTERNAL** bars from `TradeTick` (REQ-001 AC-01/02). Fubon `candles` are **EXTERNAL**; import only after timestamp mapping is verified. Opening auction: first non-trial trade after session open belongs to the current minute bar; no synthetic auction bar. |
-| **Nautilus** | INTERNAL vs EXTERNAL bars; execution simulation uses `ts_init` at bar **close** to avoid look-ahead. OwlTrader: strategies receive **`IsClosed=true`** bars only; convention remains **start-stamped** (`StartTimestamp`); backtest applies bar fills before logging BAR (see `BacktestEngine`). |
+| **Nautilus** | INTERNAL vs EXTERNAL bars; execution simulation uses `ts_init` at bar **close** to avoid look-ahead. OwlTrader: **start-stamped** internal bars on `IMarketDataView` only; strategies use **`OnTrade`**; backtest tick fills after `OnTrade` with anti look-ahead (REQ-005 v0.2). |
 
 ### A.5 Golden `barTimestampConvention`
 

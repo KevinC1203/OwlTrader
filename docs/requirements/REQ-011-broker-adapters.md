@@ -70,7 +70,7 @@ Adapter 必須將 vendor 回報對應至以下 ingress（見 `QuantTrading.Domai
 
 - 每個 `AccountId` 於 `accounts.json` 綁定一個 `executionClientId` 與一個 `dataClientId`（見 ADR-007、`docs/config/templates/`）。
 - Live 下單須攜帶 `AccountId`；核心依 catalog 解析 `BrokerClientId` 後路由；未知帳號或路由 → `Denied`，不送券商。
-- Simulation / Backtest 使用 `ISimulatedExecutionClient` 或 `BacktestMatchBarIngress`，不載入 vendor SDK。
+- Simulation / Backtest 使用 `ISimulatedExecutionClient` 或 `BacktestMatchTradeIngress`，不載入 vendor SDK。
 
 ## 7. Integration 文件與上線閘
 

@@ -253,6 +253,13 @@ public interface IStrategyContext
 
 Rules:
 
+-   MVP strategy host invokes `OnTrade` for subscribed non-trial trades
+    and `OnQuote` when subscribed; **`OnBar` is not called** (bars remain
+    on `IMarketDataView` only). `Subscribe(..., MarketDataType.Bar)` from
+    strategy code is ignored; the engine subscribes to `Bar` internally
+    for aggregation.
+-   Strategies must `Subscribe(..., MarketDataType.Trade)` for tick-driven
+    logic in backtest and live.
 -   Strategy callbacks execute on the core thread in MVP.
 -   Callbacks must be short and non-blocking.
 -   Strategies cannot access `IExecutionClient`, broker SDKs, or mutable
