@@ -401,16 +401,4 @@ MVP excludes Python runtime, production live trading, advanced
 order-book simulation, distributed execution, and a full charting
 workstation.
 
-## 13. Open design decisions
 
-The following require explicit decisions before production
-implementation:
-
--   Exact instrument identifier convention and exchange calendar source.
--   Price/quantity precision by instrument.
--   Taiwan futures fee, tax, margin, and settlement conventions.
--   Broker order-state mapping and idempotency keys.
--   Bar timestamp convention and session boundaries.
--   Continuous-futures roll schedule and holiday handling.
--   Persistence durability and recovery-point objectives.
--   Live adapter threading and callback guarantees.
