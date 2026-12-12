@@ -8,7 +8,7 @@
 
 定義 **broker-neutral** 的 adapter 契約：行情與執行 I/O 在 adapter 專案內完成協定轉換，權威狀態僅能透過 `ICoreEventLoop.Post` 進入 Trading Core（對齊 Nautilus「adapter 在核心邊界外、以事件餵入引擎」模型）。
 
-本版產品範圍仍為台灣期貨單式契約、單一帳號；**券商可替換**，第一個參考整合為富邦（見 [`docs/integrations/`](../integrations/README.md)）。
+本版產品範圍為台灣期貨單式契約；**單一 process 內可並行多個 `AccountId`**（見 ADR-007），每帳綁定一組 `executionClientId`／`dataClientId`。**券商可替換**；第一個參考整合為富邦（見 [`docs/integrations/`](../integrations/README.md)）。
 
 ## 2. 專案與依賴
 
@@ -68,8 +68,8 @@ Adapter 必須將 vendor 回報對應至以下 ingress（見 `QuantTrading.Domai
 
 ## 6. 路由
 
-- 預設單一帳號綁定一個 `executionClientId` 與一個 `dataClientId`。
-- 未來多上手時：下單命令須攜帶或推導 `clientId`；未知路由 → `Denied`，不送券商。
+- 每個 `AccountId` 於 `accounts.json` 綁定一個 `executionClientId` 與一個 `dataClientId`（見 ADR-007、`docs/config/templates/`）。
+- Live 下單須攜帶 `AccountId`；核心依 catalog 解析 `BrokerClientId` 後路由；未知帳號或路由 → `Denied`，不送券商。
 - Simulation / Backtest 使用 `ISimulatedExecutionClient` 或 `BacktestMatchBarIngress`，不載入 vendor SDK。
 
 ## 7. Integration 文件與上線閘

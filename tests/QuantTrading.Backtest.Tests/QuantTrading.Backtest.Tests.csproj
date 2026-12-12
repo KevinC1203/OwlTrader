@@ -20,7 +20,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\fixtures\golden\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>fixtures\golden\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
 </Project>

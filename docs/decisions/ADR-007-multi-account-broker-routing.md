@@ -1,5 +1,5 @@
 # ADR-007 單核心多帳號與多上手路由
-狀態：Proposed（待核准）
+狀態：Accepted（已核准 2026-12-12 Asia/Taipei）
 
 ## 背景
 
