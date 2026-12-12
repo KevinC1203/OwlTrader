@@ -153,6 +153,23 @@ as normalized execution events.
 A network timeout after submission must result in an uncertain/unknown
 state and reconciliation. It must not trigger blind resubmission.
 
+### 5.1 Broker adapters and reconciliation
+
+Adapter contracts and capabilities are specified in
+[REQ-011](requirements/REQ-011-broker-adapters.md). Vendor API mapping
+lives in `docs/integrations/*`.
+
+-   Inbound: adapters post `IExecutionIngressEvent` and normalized
+    `MarketDataEvent` instances only.
+-   Outbound: `ExecutionIoWorker` invokes `IExecutionClient`; responses
+    return via ingress.
+-   Reconciliation: after disconnect, timeout, or `Unknown`, query open
+    orders and fills within the bounded window defined in
+    `docs/config/templates/execution-reconciliation.json` before
+    resuming new orders (REQ-002 §4).
+-   Live production requires `integration.<vendor>.verified=true` after
+    integration VALIDATION checklists pass.
+
 ## 6. Risk
 
 ``` csharp

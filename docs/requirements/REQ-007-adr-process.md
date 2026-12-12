@@ -1,6 +1,6 @@
 # REQ-007 架構決策紀錄（ADR）制度
 
-狀態：Draft v0.1（未經核准，不得據以改寫既有 Accepted ADR 之決定內文）
+狀態：**Approved v1.0**（不得據以改寫既有 Accepted ADR 之決定內文；REQ 核准不自動將 Proposed ADR 升為 Accepted）
 
 ## 1. 範圍
 

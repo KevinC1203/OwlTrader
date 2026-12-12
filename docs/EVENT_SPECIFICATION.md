@@ -62,7 +62,12 @@ A handler must not mutate authoritative state from a background thread.
 | `AdvanceCoreTimeCommand` | `BacktestClock.AdvanceTo` when applicable |
 | `BacktestMatchBarIngress` | Backtest venue match → `BrokerFillReceivedIngress` posts |
 | `BrokerOrderAcceptedIngress` etc. | `ExecutionEngine.Apply*` |
+| `SessionEnded` (calendar) | Order expiry / session rules → `ExecutionEngine` (REQ-002) |
 | Outbound | `IOutboundExecutionSink` → `ExecutionIoWorker` → broker adapter → ingress |
+
+System / diagnostics (non-authoritative unless specified): `MarketDataGap`
+(adapter sequence gap), `MarketDataStale` (staleness vs
+`runtime.marketDataMaxStalenessSeconds`).
 
 ## 4. Ordering guarantees
 

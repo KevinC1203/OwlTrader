@@ -1,5 +1,6 @@
 # REQ-000 商品規格
-狀態：Draft v0.1（未經核准，不得據以實作）
+
+狀態：**Approved v1.0**
 
 ## 1. 原則
 新增或修改商品只改設定資料，不改程式。程式中不得出現以商品代號分支的邏輯。
@@ -8,14 +9,14 @@
 | 欄位 | 說明 |
 |---|---|
 | ProductCode | 內部商品代號 |
-| BrokerSymbols | 下單、回報、行情、部位各自的代號對照 |
+| BrokerSymbols | 下單、回報、行情、部位各自的代號對照（**唯一權威來源**；REQ-003 對帳映射） |
 | Multiplier / Currency | 契約乘數、幣別 |
 | TickTable | 價格級距與最小升降單位（支援多級距） |
 | Sessions | 各時段起訖；可無夜盤 |
 | MaxOrderQty | 依價格類型、時段 |
 | PriceLimits | 當日漲跌停價，每日由資料來源更新 |
 | Contracts | 到期代碼、最後交易日、當日收盤時間 |
-| RolloverRule | 換月條件（REQ-006） |
+| RolloverRule | 換月條件（REQ-006）：`TradingDaysBeforeExpiry(N)` 或 `VolumeCrossover`（參數於 spec） |
 | Fees / TaxRate | 手續費、期交稅 |
 | EffectiveDate | 規格生效日 |
 
@@ -25,7 +26,7 @@
 - 盤中不熱更新；漲跌停價例外。
 - 乘數或規格調整的契約（如股票期貨因權息調整）視為獨立規格。
 ## 3.1 內建檔與人工維護
-- 內建 `config/instruments.taifex.json` 為初版，之後人工維護，不由程式自動覆寫。
+- 內建 `docs/config/instruments.taifex.json` 為初版，之後人工維護，不由程式自動覆寫。
 - 每次修改更新 version 與 effectiveDate，舊版保留（版本控制）。
 - 實盤僅允許商品與契約皆 verified = true；人工核對後才可改為 true。
 - contractCalendar 為各商品共用的月契約；商品有不同到期日時另行覆寫。

@@ -13,7 +13,9 @@ Read this first, then the spec and trading-rule documents under `docs/`.
 | [docs/INTERFACES.md](docs/INTERFACES.md) | Ports, clock, event loop, strategy context |
 | [docs/EVENT_SPECIFICATION.md](docs/EVENT_SPECIFICATION.md) | Commands/events, ordering, state transitions, replay |
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Test pyramid, invariants, performance gates |
-| [docs/requirements/REQ-*.md](docs/requirements/) | Acceptance criteria (especially REQ-002 orders) |
+| [docs/requirements/REQ-*.md](docs/requirements/) | Acceptance criteria (REQ-002 orders, REQ-011 adapters) |
+| [docs/integrations/README.md](docs/integrations/README.md) | Per-broker API mapping and VALIDATION gates |
+| [docs/config/templates/](docs/config/templates/) | Required config keys (no code defaults) |
 | [docs/decisions/README.md](docs/decisions/README.md) | ADR index, lifecycle, template (REQ-007) |
 | [docs/decisions/ADR-*.md](docs/decisions/) | Architecture decisions (check **Status**: Accepted vs Proposed) |
 | [docs/testing/README.md](docs/testing/README.md) | Order state matrix, invariants, golden tests (REQ-008–010) |
@@ -56,22 +58,22 @@ These restrictions apply to all code, config, tests, and documentation changes u
 ## Non-negotiable rules (from `docs/README.md`)
 
 1. Undefined trading behavior: **stop and ask** — do not assume defaults.
-2. `[TBD]` items: **no placeholder values** in code or config; missing required settings → **refuse to start**.
+2. Approved REQs must not reintroduce `[TBD]`; required config keys (see templates) → **refuse to start** if missing.
 3. **Do not weaken acceptance criteria or tests** to make CI green (see **Hard limits** above).
 4. Test names include requirement AC ids, e.g. `REQ002_AC07_...`.
 5. Do not violate **Accepted** ADRs; to change an accepted decision, add a new ADR. **Proposed** ADRs need human approval before treating them as binding.
 
-REQ-002 is marked **Draft v0.2 — not approved for implementation** until the user approves it. Treat its tables as the target contract for Fubon futures orders once approved.
+REQ-002 and REQ-011 are **Approved v1.0** — broker-neutral order contract + adapter ports. Fubon-specific mapping lives in `docs/integrations/fubon-*.md`.
 
 ## MVP scope (summary)
 
-- Taiwan futures **single-leg**, **single account**, **Fubon Neo API (C#)**.
+- Taiwan futures **single-leg**, **single account**, **pluggable broker adapters** (reference: Fubon Neo API C# integration).
 - No options, spreads, or amend/replace orders in this version.
 - Instrument definitions come from **REQ-000 + `instruments.taifex.json`** — never hard-code symbols or tick sizes in code.
 
 Suggested build order (`docs/README.md`):
 
-`ADR approval → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`
+`ADR approval → REQ-000 → REQ-011 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`
 
 ## Design principles (must follow)
 

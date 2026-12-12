@@ -1,18 +1,28 @@
 # REQ-006 期貨換月
-狀態：Draft v0.1（未經核准，不得據以實作）
-通用規則：依 docs/README.md
+
+狀態：**Approved v1.0**  
+通用規則：依 [`docs/README.md`](../README.md)  
 依 ADR-004。
 
 ## 1. 規則
+
 - 連續月只用於訊號與圖表；下單、部位、損益一律使用實際月份契約。
 - 各契約的最後交易日與當日收盤時間取自商品規格與行事曆（REQ-000），不在程式內推算固定規則。
-- 換月觸發條件可依商品設定 [TBD: 到期前 N 個營業日，或成交量交叉]；回測與實盤必須相同。
+- 換月觸發：REQ-000 `RolloverRule` 擇一（可並存於不同商品）：
+  - `TradingDaysBeforeExpiry(N)`：最後交易日前 N 個 **交易日**
+  - `VolumeCrossover`：參數定義於商品 spec（如近月／次月成交量交叉）
+- 回測與實盤須讀取同一 `RolloverRule` 設定。
 - 換月順序：先平舊月，僅依已成交口數建新月。任一腿失敗或 Unknown 即停止並告警。
 - 兩腿皆經 REQ-004。
 - 換月產生 Roll 事件；指標需明確決定重置或保留。
-- 富邦歷史 K 線支援連續合約 1!／2!／3!，其換月與調整方式 [TBD]，確認前不用於回測。
 
-## 2. 驗收標準
+## 2. 資料來源限制
+
+- Vendor 連續合約（如富邦 1!／2!／3!）**不得**作為系統回測權威來源。
+- 若研究使用，須在 catalog 標 `provenance=fubon-continuous`（或同等標記），且不得與 ADR-004 unadjusted roll 混用。細節見 [fubon-market-data.md](../integrations/fubon-market-data.md)。
+
+## 3. 驗收標準
+
 | AC | 情境 | 預期 |
 |---|---|---|
 | 01 | 規格指定某契約最後交易日 D | 以 D 判定到期 |

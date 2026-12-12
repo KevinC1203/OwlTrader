@@ -220,7 +220,7 @@ configured overseas feeds where applicable). Responsibilities include:
 Risk, Execution, DataEngine, Backtest, Strategy, and adapters **consume**
 `ITradingCalendar` (or equivalent port). They must not embed independent
 trading-day calculations. Calendar data sources and update policy are
-versioned configuration; unresolved `[TBD]` calendar sources block start.
+versioned configuration; missing calendar configuration blocks start (no implicit defaults).
 
 ### 4.16 DataValidation
 
@@ -275,9 +275,9 @@ QuantTrading.sln
 └── AGENTS.md
 ```
 
-`Adapters.Fubon` is an optional integration project, not part of the
-broker-neutral core. Additional adapters can be added without changing
-core contracts.
+`Adapters.Fubon` is the first **reference** integration project, not part of the
+broker-neutral core. Additional adapters (`QuantTrading.Adapters.*`) can be added without changing
+core contracts; vendor-specific behavior belongs in `docs/integrations/` (REQ-011).
 
 ## 6. Dependency direction
 

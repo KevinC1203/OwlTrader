@@ -1,6 +1,6 @@
 # REQ-010 固定歷史行情與 Golden Test
 
-狀態：Draft v0.1（未經核准，不得據以實作）
+狀態：**Approved v1.0**
 
 ## 1. 範圍
 
@@ -23,7 +23,7 @@ tests/fixtures/golden/
 ```
 
 - 檔案小型、可讀；**不得**提交未授權之實盤或券商真實帳號資料。
-- 初版 `bars/*.csv` 為**合成**樣本，僅用於管線與 schema；正式 golden 須在 REQ-000／REQ-005 核准後以更完整 fixture 替換。
+- 初版 `bars/*.csv` 為**合成**樣本，僅用於管線與 schema；正式 golden 可依 REQ-000／REQ-005 以更完整 fixture 替換。
 
 ## 3. Manifest（`manifest.json`）必填欄位
 
@@ -32,13 +32,13 @@ tests/fixtures/golden/
 | `fixtureVersion` | 語意化版本，變更 fixture 必遞增 |
 | `schemaVersion` | Bar／transcript schema 版 |
 | `instrumentMetadataVersion` | 對應商品規格檔 version |
-| `barTimestampConvention` | `open` 或 `close`（未定義則不得標 Completed） |
+| `barTimestampConvention` | `open`（與 `runtime.barTimestampConvention`、REQ-001 一致） |
 | `files` | 路徑 + SHA-256 |
 | `goldenExpected` | 預期輸出檔路徑與 hash（可選直到首個 golden 核准） |
 
 ## 4. Bar CSV 最低欄位（樣本）
 
-`InstrumentId`（或 product+expiry）、`Open`、`High`、`Low`、`Close`、`Volume`、`StartTimestampUtc`（或文件鎖定之時間欄）。時間戳慣例與 REQ-001／DOMAIN_MODEL 一致前，測試標記 **Incomplete**。
+`InstrumentId`（或 product+expiry）、`Open`、`High`、`Low`、`Close`、`Volume`、`StartTimestampUtc`（或文件鎖定之時間欄）。時間戳慣例為 bar **open**（REQ-001）。
 
 ## 5. Golden Test 類型
 
@@ -72,8 +72,6 @@ tests/fixtures/golden/
 | 05 | 變更 bar 或模型未更新 expected | Golden 測試失敗；**不得**改 expected 躲過（見 `AGENTS.md`） |
 | 06 | CI | Golden 與 invariant 測試在 `dotnet test` 中執行（專案就緒後） |
 
-## 8. 核准前待確認
+## 8. 後續擴充
 
-- K 線時間戳慣例（open vs close）。
-- 首個正式 golden 回測範圍（商品、期間、策略參數）。
-- Golden snapshot 含哪些欄位（PnL 四捨五入、序列化格式）。
+- 首個正式 golden 回測範圍（商品、期間、策略參數）與 `expected/*.snapshot.json` 欄位約定，隨首個 GLD-BT-01 核准一併鎖定。

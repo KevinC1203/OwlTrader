@@ -2,7 +2,7 @@
 
 ## 給 AI 的規則
 1. 文件未定義的交易行為，停止並提問。
-2. `[TBD]` 未解決前不得填入預設值；缺設定值時程式拒絕啟動。
+2. 核心 REQ 已核准者不得再使用 `[TBD]`；必填設定鍵須在啟動時提供（見 `docs/config/templates/`），程式不得填入預設值。
 3. 不得為通過測試而修改驗收標準。
 4. 測試名稱含編號，例如 `REQ003_AC02_...`。
 5. 不得違反 Accepted 的 ADR；要改就新增 ADR。Proposed 的 ADR 先請使用者核准。
@@ -17,7 +17,7 @@
 - 日盤與夜盤歸屬哪一交易日。
 - 交易所休市與特殊交易日。
 - 海外市場涉及的夏令／冬令時間。
-- K 線時間戳代表開盤或收盤（全系統一致）。
+- K 線時間戳代表開盤（`runtime.barTimestampConvention=open`，全系統一致）。
 - 換月提前幾個**交易日**（不可用日曆日推算）。
 
 建立獨立的 **TradingCalendar**（見 `ARCHITECTURE.md` §4.15）；各模組不得自行計算交易日。
@@ -35,7 +35,9 @@
 Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控、部位、事件處理）；**成交環境**（成交模型、延遲、滑價、排隊）由各模式的 adapter 與模型負責，不得假設回測與實盤成交相同。不得在 adapter 或 UI 複製一套委託／部位邏輯。
 
 ## 本版範圍
-台灣期貨單式契約、單一帳號、富邦新一代 API（C#）。不含選擇權、價差單、改單。
+
+台灣期貨單式契約、單一帳號、**可插拔券商 adapter**（REQ-011）。第一個參考整合為富邦（C# SDK），見 `docs/integrations/`。不含選擇權、價差單、改單。
+
 可交易商品由商品規格設定決定（REQ-000），程式不得寫死商品代號或規格值。
 
 ## 測試與決策文件
@@ -47,8 +49,12 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 | 狀態機矩陣 | `docs/requirements/REQ-008-order-state-test-matrix.md` |
 | 不變量測試 | `docs/requirements/REQ-009-trading-invariants-tests.md` |
 | Golden fixture | `docs/requirements/REQ-010-golden-tests-and-fixtures.md`、`tests/fixtures/golden/` |
+| 券商整合 | `docs/integrations/README.md` |
+| Adapter 契約 | `docs/requirements/REQ-011-broker-adapters.md` |
+| 設定範本 | `docs/config/templates/*.json` |
 
 ## 建議實作順序
-ADR 核准 → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006
 
-工程品質文件（REQ-007～010）可與 Execution／Backtest 實作並行，但**自動化測試實作**須在對應 REQ-002／005 核准後依矩陣與不變量補齊。
+ADR 核准 → REQ-000 → REQ-011 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006
+
+REQ-007～010 與 Execution／Backtest 並行；自動化測試依 REQ-008／009／010 矩陣與不變量補齊。

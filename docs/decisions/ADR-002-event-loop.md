@@ -11,4 +11,4 @@ SDK callback 來自其他執行緒，委託與部位狀態不可競爭。
 多執行緒加鎖：順序不可重現。直接在 callback 處理：重入與阻塞風險。
 
 ## 代價與重新檢討條件
-策略運算過久會延遲回報。佇列延遲超過 [TBD] 時重新檢討。
+策略運算過久會延遲回報。佇列延遲超過 `runtime.coreQueueLatencyWarnMs`（啟動必填，見 `docs/config/templates/runtime.json`）時告警並重新檢討架構。

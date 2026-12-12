@@ -1,6 +1,6 @@
 # REQ-009 交易不變量測試
 
-狀態：Draft v0.1（未經核准，不得據以實作）
+狀態：**Approved v1.0**
 
 ## 1. 範圍
 
@@ -14,7 +14,7 @@
 | INV-ORD-2 | `FilledQty`、`LeavesQty`、`ClosedQty` ≥ 0 | REQ-002 §6 | 每筆委託事件後 |
 | INV-POS-1 | 部位變動 = Σ買進成交口數 − Σ賣出成交口數；僅成交事件（與 REQ-003 到期結算）可改部位 | REQ-002 §6 | 每筆成交後 |
 | INV-DET-1 | 相同事件序列重播，委託／成交／部位／風控決策結果完全一致 | REQ-002 §6、TEST_PLAN §6 | 重播測試結束 |
-| INV-FILL-1 | 同一 `FillId`／券商去重鍵僅套用一次 | REQ-002 §4.4、EVENT_SPEC §7 | 每筆成交後 |
+| INV-FILL-1 | 同一 `FillId`／券商去重鍵僅套用一次 | REQ-002 §4、REQ-011、EVENT_SPEC §7 | 每筆成交後 |
 | INV-CORE-1 | 核心權威狀態僅在 Trading Core 執行緒上變更 | ADR-002 | 架構／整合測試 |
 | INV-RISK-1 | 策略下單必須經風控；拒絕則不得呼叫 `IExecutionClient` | ARCHITECTURE、REQ-004 | 整合測試 |
 | INV-MD-1 | 已關閉 K 線：High ≥ max(O,C,L)、Low ≤ min(O,C,H)、Volume ≥ 0 | DOMAIN_MODEL §4.4 | 資料驗證／聚合後 |
@@ -44,7 +44,7 @@
 | 04 | INV-DET-1 | 與 Golden 重播（REQ-010）同一 fixture 兩次結果 bitwise／語意相等 |
 | 05 | 不變量失敗 | 測試必須失敗；不得放寬斷言通過 CI |
 
-## 6. 核准前待確認
+## 6. 範圍備註
 
-- REQ-003 到期結算事件對 INV-POS-1 的例外細節。
-- 多帳號、多商品是否擴充不變量（MVP 單帳號）。
+- INV-POS-1 例外：REQ-003 Settlement 事件。
+- MVP：單帳號；多帳號為後續擴充。

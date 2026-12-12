@@ -2,7 +2,7 @@
   "fixtureVersion": "0.1.0",
   "schemaVersion": "golden-fixture-0.1",
   "instrumentMetadataVersion": "synthetic-only",
-  "barTimestampConvention": "[TBD]",
+  "barTimestampConvention": "open",
   "files": [
     {
       "path": "bars/TX_202401_1m.sample.csv",

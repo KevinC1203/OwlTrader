@@ -1,22 +1,23 @@
 # REQ-002 委託管理（Order Management）
 
-狀態：Draft v0.2（未經核准，不得據以實作）
-券商介面：富邦新一代 API 期貨交易（C#）
-資料來源：https://www.fbs.com.tw/TradeAPI/llms.txt 及其下期貨交易文件（2026-12-10 查閱；索引頁列最新 SDK v2.5.0）
-範圍：台灣期貨單式委託之新單、刪單、回報處理
-不含：改價改量、價差／組合單、選擇權、風控（REQ-004）、部位拆帳（REQ-003）
+狀態：**Approved v1.0**  
+範圍：台灣期貨單式委託之新單、刪單、回報處理（券商可替換，見 REQ-011）  
+不含：改價改量、價差／組合單、選擇權、風控（REQ-004）、部位拆帳（REQ-003）  
+參考整合： [fubon-execution.md](../integrations/fubon-execution.md)
 
 ## 0. 給 AI 的規則
+
 1. 本文件未定義的交易行為，停止實作並提問，不可自行假設。
-2. 標示 `[TBD]` 的項目未解決前，不得寫入預設值。
+2. 必填設定鍵須在啟動時提供，不得寫入程式預設值（見 `docs/config/templates/`）。
 3. 不得為了讓測試通過而修改驗收標準或測試預期值。
 4. 每個測試名稱包含 AC 編號，例如 `REQ002_AC07_...`。
 
 ## 1. 委託欄位
+
 | 欄位 | 說明 |
 |---|---|
-| ClientOrderId | 本系統產生，永不重複使用；寫入 userDef，限英數字、最長 10 字元 |
-| SeqNo / OrderNo | 券商委託流水序號 seqNo／委託書號 orderNo |
+| ClientOrderId | 本系統產生，永不重複；寫入券商關聯欄位（富邦為 userDef，規則見 integration） |
+| BrokerOrderId | 券商委託書號／流水（富邦 seqNo／orderNo） |
 | MarketType | Future（日盤）／FutureNight（夜盤） |
 | Side | Buy / Sell |
 | PriceType | Limit / Market / MarketWithProtection（一定範圍市價） |
@@ -24,10 +25,11 @@
 | Price | decimal；僅 Limit 由使用者指定 |
 | Quantity | 正整數（口） |
 | FilledQty / LeavesQty / ClosedQty | 成交／仍有效／取消、拒絕或失效之口數 |
-| OpenClose | orderType：New／Close／Auto／FdayTrade |
+| OpenClose | New／Close／Auto／FdayTrade |
 | TradingDate | 交易日，不等於系統日期 |
 
 ## 2. 送出前檢查（不通過即 Denied，不送券商）
+
 | PriceType | ROD | IOC | FOK |
 |---|---|---|---|
 | Limit | 可 | 可 | 可 |
@@ -37,13 +39,15 @@
 - 一定範圍市價盤前不接受；轉換後的限價以回報為準，本系統不自行推算。
 - 單筆口數上限依商品、價格類型、時段取自商品規格（REQ-000）。
 - 商品不在規格檔、價格不符升降單位、時段不支援：Denied。
-- priceType 對照：Limit→Limit、Market→Market、MarketWithProtection→RangeMarket。Reference（參考價）本版不支援，Denied。
-- userDef 超過 10 字元會被截斷後照送（事件 400），含非英數字會被清空後照送（事件 401）。必須在送出前擋下。
-- `[TBD]` 市價／範圍市價的 price 欄位應填值、市價單盤前是否接受、Tick 與漲跌停資料來源。
+- Reference（參考價）本版不支援，Denied。
+- Tick 與漲跌停：REQ-000 `TickTable`、`PriceLimits`（每日更新）；Risk 送出前驗證。
+- 市價／範圍市價之 vendor `price` 欄位與盤前規則：由 integration 組單，核心僅傳 Domain 委託。
+- ClientOrderId 長度／字元限制：送出前驗證；富邦細則見 integration。
 
 ## 3. 狀態
+
 - 進行中：Initialized、PendingSubmit、Accepted、PartiallyFilled、PendingCancel、Unknown
-- 終態：Denied（本地拒絕）、Rejected（外部拒絕）、Filled、Canceled、Expired
+- 終態：Denied、Rejected、Filled、Canceled、Expired
 
 | 目前狀態 | 事件 | 下一狀態 |
 |---|---|---|
@@ -60,78 +64,39 @@
 | Accepted、PartiallyFilled | 斷線 | Unknown |
 | Unknown | 查詢結果 | 依查詢結果 |
 | 進行中 | IOC／FOK 未成交部分取消 | Canceled |
-| 進行中 | 當盤結束失效 | Expired |
+| 進行中 | 當盤結束（SessionEnded） | Expired |
 
 表中未列的轉換：不改狀態，記錄錯誤並告警。
 
-## 4. 富邦 API 對照
+**Expired**：`TradingCalendar` 發佈 `SessionEnded`（盤別 + 交易日）後，凡非終態且 `LeavesQty > 0` 的委託轉 `Expired`；不依賴券商 status 碼。
 
-### 4.1 呼叫與回報
-| 用途 | API |
-|---|---|
-| 新單 / 刪單 | PlaceOrder / CancelOrder（刪單需傳入 FutOptOrderResult 物件，須保存） |
-| 委託回報 / 異動回報 / 成交回報 | OnFutoptOrder / OnFutoptOrderChanged / OnFutoptFilled |
-| 連線事件 | OnEvent |
-| 對帳 | GetOrderResults、GetOrderResultsDetail、FilledHistory（僅最近兩日） |
+## 4. 執行對帳與 Unknown
 
-Callback 只做轉換並寫入 Channel，不改狀態、不在其中呼叫 API。
+（Broker-neutral；參考 Nautilus execution reconciliation 精神。）
 
-### 4.2 status 對照
-| status | 意義 | 本系統處理 |
-|---|---|---|
-| 0 | 預約單 | 本版不支援，告警 |
-| 4、8 | 中間狀態 | 狀態不變；8 不會出現在查詢結果 |
-| 9 | 後台連線逾時 | Unknown，查詢 |
-| 10 | 委託或變更成功 | filledLot = 0：Accepted；> 0：PartiallyFilled。PendingCancel 時不回退 |
-| 30 | 刪單成功 | Canceled |
-| 39 | 刪單失敗 | 依成交量回到 Accepted／PartiallyFilled／Filled |
-| 40 | 部分成交、剩餘取消 | Canceled |
-| 50 | 完全成交 | 等成交明細補齊後為 Filled |
-| 90 | 失敗 | 新單：Rejected，記錄 errorMessage。刪單：`[TBD]`，先 Unknown |
-| 19、29 | 改價／改量失敗 | 本版不應出現，告警 |
+1. Adapter I/O callback 僅轉換並 `Post` `IExecutionIngressEvent`（REQ-011）。
+2. 送單逾時或傳輸未知 → `Unknown`；**禁止**自動重送同一 `ClientOrderId`。
+3. 對帳使用 `IExecutionClient.QueryOpenOrdersAsync` 與成交查詢，在 `filledHistoryMaxDays` 與 `execution-reconciliation.json` 所限次數、間隔內完成。
+4. 達 `escalateToManualAfterAttempts` → 停新單並人工介入。
+5. 對帳完成前不得恢復新單（斷線、事件 300 等情境亦然）。
+6. **成交去重**：`FillId` 由 adapter 依 integration 宣告之穩定鍵產生；重播相同 `FillId` 不重複改變部位。
+7. 委託回報上的累計成交量僅供對帳，**不得**在無成交明細時合成 fill。
+8. 晚到成交：照常入帳；先扣 `LeavesQty`，不足再扣 `ClosedQty`；累計補滿改 Filled。
+9. 超量成交（累計超過 `Quantity`）：保留原始 fill 事件；該商品停止新單並告警；曝險計算以 `min(Σ成交, Quantity)` 為有效成交口數上限（AC-18）。
+10. Unknown 期間：`LeavesQty` 仍計入曝險。
+11. 本地 token bucket 依 adapter `reportedRateLimits` 節流（vendor 細類見 integration）。
 
-文件未列「失效」狀態碼。Expired 的判定方式為 `[TBD]`。
+設定鍵：`docs/config/templates/execution-reconciliation.json`。
 
-### 4.3 成交的唯一來源
-- 部位與 FilledQty 只由成交明細（OnFutoptFilled 或 FilledHistory）改變。
-- 委託回報的 filledLot 只用於對帳；大於已收明細時查 FilledHistory，不得自行合成成交。
-- status 30／40 先於明細到達：ClosedQty = lot − filledLot，缺少的明細口數暫留 LeavesQty，標記待對帳。
-- status 50 先於明細到達：狀態暫不變，標記待對帳。
-- 不以 afterLot 推算 LeavesQty。`[TBD: 部分成交時 afterLot 是否含已成交]`
-- 價格欄位回傳型別為 double，在 Adapter 邊界轉為 decimal。
+## 5. 不變量
 
-### 4.4 成交去重
-暫定鍵：date + branchNo + account + orderNo + filledNo。
-不可使用 seqNo、userDef，因為只有主動回報會帶這兩欄。
-
-上線前實測：`[TBD]`
-- filledNo 的唯一範圍
-- 夜盤時 date 在主動回報與 FilledHistory 是否一致
-- orderNo 是否跨日、跨盤重複
-
-## 5. 例外處理
-- **送單逾時或 status 9**：進入 Unknown，以 userDef 比對 GetOrderResults；禁止自動重送。
-- **isSuccess = false**：僅已確認代表「未受理」的訊息可轉 Rejected，其餘轉 Unknown。`[TBD: 訊息清單]`
-- **查無此單**：不得直接視為失敗。`[TBD: 重查次數、間隔、轉人工條件]`
-- **斷線（事件 300）**：進行中且已送出的委託轉 Unknown，暫停新單。重連後先查委託與成交，對帳完成才恢復。
-- **重連方式**：不照官方範例在 callback 內直接 Login；改由獨立流程退避重試（每日登入上限 1,000 次）。
-- **事件 301（未收到 pong）**：暫停新單並告警。事件 302、303、304：停止交易，不自動重連。
-- **晚到成交**：照常入帳；先扣 LeavesQty，不足再扣 ClosedQty；累計補滿改 Filled。
-- **超量成交**：保留原始回報，停止該商品送單並告警。
-- **停機超過 FilledHistory 範圍**：轉人工對帳，不得自行推定。
-- **Unknown 期間**：LeavesQty 仍視為有效曝險。
-
-### 5.1 流量限制
-下單每秒 50、批次下單每秒 10、帳務查詢每秒 5、連線數 10。本地端先節流。
-`[TBD: 刪單與委託查詢計入哪一類]`
-
-## 6. 不變量
 - INV-1：PendingSubmit 之後，Quantity = FilledQty + LeavesQty + ClosedQty。
 - INV-2：三者皆 ≥ 0。
-- INV-3：部位變動 = Σ買進成交口數 − Σ賣出成交口數，只由成交事件改變（唯一例外：REQ-003 的到期結算事件）。
+- INV-3：部位變動 = Σ買進成交口數 − Σ賣出成交口數，只由成交事件改變（唯一例外：REQ-003 到期結算）。
 - INV-4：相同事件序列重播，結果完全相同。
 
-## 7. 驗收標準
+## 6. 驗收標準
+
 前提：期初部位 0；除另註明，皆為 Buy 5 口 Limit ROD，且已 Accepted。
 
 | AC | 情境 | 狀態 | 成交／剩餘／結束 | 部位 |
@@ -152,22 +117,17 @@ Callback 只做轉換並寫入 Channel，不改狀態、不在其中呼叫 API�
 | 14 | Limit FOK 無法全部成交 | Canceled | 0/0/5 | 0 |
 | 15 | Market ROD | Denied，未呼叫券商 | 0/0/5 | 0 |
 | 16 | 券商拒絕（起點 PendingSubmit） | Rejected | 0/0/5 | 0 |
-| 17 | 成交 2 後當盤結束 | Expired | 2/0/3 | +2 |
-| 18 | 收到累計超過 5 口的成交 | 告警並停止送單 | 保留原始回報 | `[TBD]` |
-
-| 19 | 送單回 status 9（起點 PendingSubmit） | Unknown，不重送 | 0/5/0 | 0 |
-| 20 | status 8 | Accepted 不變 | 0/5/0 | 0 |
-| 21 | status 40、filledLot 2，成交明細未到 | Canceled，待對帳 | 0/2/3 | 0 |
+| 17 | 成交 2 後 SessionEnded | Expired | 2/0/3 | +2 |
+| 18 | 收到累計超過 5 口的成交 | 告警並停止送單 | 保留原始回報；有效曝險以 5 口為上限 | +5（計入上限） |
+| 19 | 後台連線逾時（起點 PendingSubmit） | Unknown，不重送 | 0/5/0 | 0 |
+| 20 | 中間狀態不回退 | Accepted 不變 | 0/5/0 | 0 |
+| 21 | 部分成交餘量取消、成交明細未到 | Canceled，待對帳 | 0/2/3 | 0 |
 | 22 | AC-21 後收到成交 2 | Canceled | 2/0/3 | +2 |
-| 23 | 同一成交由 callback 與 FilledHistory 各收一次 | PartiallyFilled | 2/3/0 | +2 |
-| 24 | userDef 超長或含特殊字元 | Denied，未呼叫券商 | 0/0/5 | 0 |
+| 23 | 同一 FillId 兩次 | PartiallyFilled | 2/3/0 | +2 |
+| 24 | ClientOrderId 不合法 | Denied，未呼叫券商 | 0/0/5 | 0 |
 | 25 | priceType = Reference | Denied，未呼叫券商 | 0/0/5 | 0 |
-| 26 | 事件 300 | Unknown，暫停新單 | 0/5/0 | 0 |
+| 26 | 斷線 | Unknown，暫停新單 | 0/5/0 | 0 |
 
-## 8. 核准前待確認
-- 所有 `[TBD]`
-- FOK、IOC 零成交取消時實際回傳的 status
-- 重連後 callback 是否需重新註冊、斷線期間回報是否補送
-- GetOrderResults 是否回傳 userDef（Unknown 比對依賴此欄）
-- 下單商品代號與回報 symbol + expiryDate 的轉換（參考 ConvertSymbol）
-- 官方文件命名不一致（如 filledLot／filledLots、GetOrderResult／GetOrderResults），以實際 SDK 型別為準
+## 7. 券商特定對照
+
+富邦 API、status、連線事件、錯誤訊息與 VALIDATION：**僅**見 [fubon-execution.md](../integrations/fubon-execution.md)。

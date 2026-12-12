@@ -1,12 +1,12 @@
 # REQ-008 委託狀態機測試矩陣
 
-狀態：Draft v0.1（未經核准，不得據以實作狀態機；以核准後之 REQ-002 為準）
+狀態：**Approved v1.0**
 
 ## 1. 範圍
 
-為 **REQ-002** §3 委託狀態與 §4.2 券商 `status` 對照，建立可追蹤的**狀態轉換測試矩陣**，供 `QuantTrading.Execution.Tests` 與整合測試命名、覆蓋率審查使用。
+為 **REQ-002** §3 委託狀態與券商 `status` 對照（富邦見 [fubon-execution.md](../integrations/fubon-execution.md) §3），建立可追蹤的**狀態轉換測試矩陣**，供 `QuantTrading.Execution.Tests` 與整合測試命名、覆蓋率審查使用。
 
-權威狀態名稱以 **REQ-002** 為準（例如 `PendingSubmit`，非 `EVENT_SPECIFICATION.md` 之 `Submitted`）。兩份文件不一致時，在 REQ-002 核准前停止並提問。
+權威狀態名稱以 **REQ-002** 為準（例如 `PendingSubmit`，非 `EVENT_SPECIFICATION.md` 之 `Submitted`）。兩份文件不一致時停止並提問。
 
 ## 2. 規則
 
@@ -42,11 +42,11 @@
 | STM-021 | PartiallyFilled | 斷線 | Unknown | | |
 | STM-022 | Unknown | 對帳查詢 | 依查詢結果 | 參數化列舉 | 11 |
 | STM-023 | 進行中（非終態） | IOC／FOK 未成交部分取消 | Canceled | | 13、14 |
-| STM-024 | 進行中 | 當盤結束失效 | Expired | `[TBD]` 判定方式 | 17 |
+| STM-024 | 進行中（LeavesQty&gt;0） | `SessionEnded`（TradingCalendar） | Expired | REQ-002 §3 | 17 |
 
 ## 4. 券商 status 對照矩陣（Adapter 輸入）
 
-在 **PendingSubmit / Accepted / PartiallyFilled / PendingCancel** 下，依 REQ-002 §4.2 映射；測試應餵入**正規化前**券商語意或**正規化後**內部事件（二擇一須在測試專案文件鎖定，預設為正規化後內部事件 + 獨立 Adapter 合約測試）。
+在 **PendingSubmit / Accepted / PartiallyFilled / PendingCancel** 下，依 integration §status 映射（富邦 §3）；測試應餵入**正規化前**券商語意或**正規化後**內部 ingress（預設：正規化後 ingress + 獨立 Adapter 合約測試）。
 
 | MatrixId | 目前狀態 | 券商 status | filledLot 條件 | 下一狀態 | 對應 AC |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,8 @@
 | STM-F07 | PendingCancel | 39 刪單失敗 | | Accepted / PartiallyFilled / Filled | 07、08 |
 | STM-F08 | * | 40 部分成交剩餘取消 | | Canceled（待對帳） | 21、22 |
 | STM-F09 | * | 50 完全成交 | | 待明細齊全 → Filled | |
-| STM-F10 | PendingSubmit | 90 失敗 | | Rejected | 16 |
+| STM-F10 | PendingSubmit | 90 失敗（新單） | | Rejected | 16 |
+| STM-F12 | PendingCancel | 90 失敗（刪單） | | Unknown + 對帳 | REQ-002 §4 |
 | STM-F11 | * | 19／29 改單失敗 | | 告警、不變 | |
 
 ## 5. 禁止轉換（抽樣，未盡列）
@@ -84,8 +85,8 @@
 | 04 | REQ-002 §7 AC-01～26 | 至少一條測試或 STM 列引用對應 AC |
 | 05 | CI 執行 Execution 測試專案 | 全部通過且無被 skip 的 STM 列（除非 AC 標 Deferred 且已核准） |
 
-## 7. 核准前待確認
+## 7. 維護
 
-- REQ-002 全文核准。
-- `Expired`、`[TBD]` status／刪單失敗 90 等列實作邊界。
-- 與 `EVENT_SPECIFICATION.md` §6 狀態名稱對齊策略（單一 enum 或明確映射表）。
+- 券商 status 表以 `docs/integrations/*` 為準；矩陣 §4 隨 integration 修訂。
+- `Expired` 僅由 `SessionEnded` 驅動（§3 STM-024）。
+- 與 `EVENT_SPECIFICATION.md` 狀態名稱：以 Domain enum 為準，事件 spec 文件化映射。
