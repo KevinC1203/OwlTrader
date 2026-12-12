@@ -11,6 +11,9 @@ public sealed record TradingAccountBinding
     public required string DisplayName { get; init; }
 
     public bool LiveTradingEnabled { get; init; } = true;
+
+    /// <summary>Optional path to risk limits JSON (relative to accounts.json directory or absolute).</summary>
+    public string? RiskLimitsRef { get; init; }
 }
 
 public sealed record BrokerCapabilityDeclaration

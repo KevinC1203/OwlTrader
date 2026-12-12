@@ -14,7 +14,7 @@
       "executionClientId": "example-sim",
       "dataClientId": "example-sim",
       "liveTradingEnabled": true,
-      "riskLimitsRef": null
+      "riskLimitsRef": "risk.demo-b.json"
     }
   ]
 }

@@ -99,9 +99,11 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         var clock = options.Clock;
         Action assertCore = CoreThreadAssertions.RequireCoreThread;
 
+        var riskLimitsProvider = options.AccountRiskLimitsProvider
+            ?? new FixedAccountRiskLimitsProvider(options.RiskLimits);
         var risk = new RiskEngine(
             tradingCache,
-            options.RiskLimits,
+            riskLimitsProvider,
             () => new UtcNanoseconds(clock.UtcNowNs),
             marketCache,
             options.SessionKind,
@@ -423,6 +425,8 @@ public sealed class TradingKernelOptions
     public required AccountId AccountId { get; init; }
 
     public required RiskLimits RiskLimits { get; init; }
+
+    public IAccountRiskLimitsProvider? AccountRiskLimitsProvider { get; init; }
 
     public CancellationToken ShutdownToken { get; init; }
 

@@ -19,7 +19,7 @@ Live 若要同時註冊多個 `clientId`（例如富邦 Neo + `QuantTrading.Adap
 2. [`docs/config/templates/accounts.json`](../config/templates/accounts.json) — 每個 `accountId` 綁定 `executionClientId` 與 `dataClientId`。
 3. 範例（可本地跑雙帳 demo）：[`docs/config/samples/multi-broker/`](../config/samples/multi-broker/)。
 
-組裝入口：`MultiBrokerLiveBootstrap.Create`（`QuantTrading.Live`）。Application／桌面透過 `StartMultiBrokerDemoAsync` 載入 samples，UI 以 ComboBox 選帳下單。
+組裝入口：`MultiBrokerLiveBootstrap.Create`（`QuantTrading.Live`）。Application 提供 `StartMultiBrokerAsync`（自訂路徑）或 `StartMultiBrokerDemoAsync`（samples）、`SubscribeMarketDataAsync`（依帳訂閱行情）。帳號可選 `riskLimitsRef` 指向獨立 `risk.json`（相對於 `accounts.json` 目錄）。桌面 UI 以 ComboBox 選帳下單／訂閱 TX 試撮。
 
 ## 與核心 REQ 的分工
 

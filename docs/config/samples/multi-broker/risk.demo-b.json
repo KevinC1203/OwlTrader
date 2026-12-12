@@ -1,0 +1,19 @@
+{
+  "_comment": "Stricter paper limits for demo-b; relative path from accounts.json directory.",
+  "version": "demo-b-2026-12-12",
+  "maxNetPositionLots": 5,
+  "maxOrderLots": 1,
+  "maxDailyLossTwd": -500000,
+  "staleQuoteSecondsDay": 30,
+  "staleQuoteSecondsNight": 60,
+  "orderRatePerSecond": 10,
+  "limitPriceDeviationTicks": 50,
+  "marginPollIntervalSeconds": 30,
+  "marginUtilizationMaxPct": 80,
+  "rejectMessages": {
+    "confirmed": []
+  },
+  "killSwitch": {
+    "autoFlatten": false
+  }
+}

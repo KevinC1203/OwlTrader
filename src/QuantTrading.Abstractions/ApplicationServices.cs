@@ -18,6 +18,14 @@ public interface ITradingApplicationService
 
     Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken);
 
+    Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken);
+
+    Task SubscribeMarketDataAsync(
+        AccountId accountId,
+        InstrumentId instrumentId,
+        MarketDataType dataType,
+        CancellationToken cancellationToken);
+
     Task StopAsync(CancellationToken cancellationToken);
 
     Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken);

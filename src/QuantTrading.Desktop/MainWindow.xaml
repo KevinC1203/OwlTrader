@@ -19,6 +19,7 @@
       <TextBlock Text="Account:" VerticalAlignment="Center" Margin="0,0,8,0"/>
       <ComboBox Width="240" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}" DisplayMemberPath="DisplayName"/>
       <Button Content="Refresh view" Width="100" Margin="8,0,0,0" Command="{Binding RefreshAccountViewCommand}" Padding="8,4"/>
+      <Button Content="Subscribe TX trade" Width="130" Margin="8,0,0,0" Command="{Binding SubscribeSampleMarketDataCommand}" Padding="8,4"/>
       <Button Content="Submit sample TX order" Width="160" Margin="8,0,0,0" Command="{Binding SubmitSampleOrderCommand}" Padding="8,4"/>
     </StackPanel>
     <TextBox Grid.Row="3" Text="{Binding ResultText, Mode=OneWay}" IsReadOnly="True"
