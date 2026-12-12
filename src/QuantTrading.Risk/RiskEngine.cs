@@ -152,10 +152,17 @@ public sealed class RiskEngine : IRiskEngine
             return true;
         }
 
+        var subscribed = _marketData.IsSubscribed(instrumentId, MarketDataType.Trade)
+            || _marketData.IsSubscribed(instrumentId, MarketDataType.Quote);
         var trade = _marketData.GetLastTrade(instrumentId);
         var reference = trade?.ReceiveTimestamp ?? _marketData.GetLastQuote(instrumentId)?.ReceiveTimestamp;
         if (reference is null)
         {
+            if (!subscribed)
+            {
+                return true;
+            }
+
             reason = "No market data reference for instrument.";
             return false;
         }

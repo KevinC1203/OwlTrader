@@ -25,6 +25,38 @@ public sealed class PortfolioEngineTests
     }
 
     [Fact]
+    public void REQ003_AC02_Fifo_layers_two_buys_then_partial_sell()
+    {
+        var cache = new TradingCache();
+        var portfolio = new PortfolioEngine(cache, contractMultiplier: 200);
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20000));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20020));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Sell, 1, 20030));
+
+        var position = cache.GetPosition(Account, Instrument);
+        Assert.NotNull(position);
+        Assert.Equal(1, position.Quantity.Value);
+        Assert.Equal(6000, position.RealizedPnL.Value);
+        Assert.Equal(20020, position.AverageEntryPrice.Value);
+    }
+
+    [Fact]
+    public void REQ003_AC03_Sell_more_than_long_flips_to_short_two_lots()
+    {
+        var cache = new TradingCache();
+        var portfolio = new PortfolioEngine(cache, contractMultiplier: 200);
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20000));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Sell, 3, 19990));
+
+        var position = cache.GetPosition(Account, Instrument);
+        Assert.NotNull(position);
+        Assert.Equal(PositionSide.Short, position.Side);
+        Assert.Equal(2, position.Quantity.Value);
+        Assert.Equal(-2000, position.RealizedPnL.Value);
+        Assert.Equal(19990, position.AverageEntryPrice.Value);
+    }
+
+    [Fact]
     public void REQ003_AC04_Unrealized_pnl_uses_multiplier()
     {
         var cache = new TradingCache();
