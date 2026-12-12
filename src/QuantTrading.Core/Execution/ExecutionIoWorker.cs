@@ -9,6 +9,8 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
     private readonly Channel<OutboundExecutionIntent> _channel;
     private readonly IExecutionClient _client;
     private readonly Action<IExecutionIngressEvent> _postIngress;
+    private readonly ITradingEventJournal? _eventJournal;
+    private readonly Func<long> _utcNowNs;
     private Task? _runner;
     private CancellationTokenSource? _cts;
     private int _inFlight;
@@ -17,10 +19,14 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
     public ExecutionIoWorker(
         IExecutionClient client,
         Action<IExecutionIngressEvent> postIngress,
-        int capacity = 256)
+        int capacity = 256,
+        ITradingEventJournal? eventJournal = null,
+        Func<long>? utcNowNs = null)
     {
         _client = client;
         _postIngress = postIngress;
+        _eventJournal = eventJournal;
+        _utcNowNs = utcNowNs ?? (() => 0);
         _channel = Channel.CreateBounded<OutboundExecutionIntent>(new BoundedChannelOptions(capacity)
         {
             SingleReader = true,
@@ -103,6 +109,25 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
                 switch (intent)
                 {
                     case OutboundSubmitIntent submit:
+                        if (_eventJournal is not null)
+                        {
+                            try
+                            {
+                                await OrderIntentJournal.TryAppendSubmitIntentAsync(
+                                    _eventJournal,
+                                    submit.Order,
+                                    _utcNowNs(),
+                                    cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                _postIngress(new BrokerOrderUnknownIngress(
+                                    submit.Order.OrderId,
+                                    $"Order intent journal write failed: {ex.Message}"));
+                                break;
+                            }
+                        }
+
                         await _client.SubmitOrderAsync(submit.Order, cancellationToken).ConfigureAwait(false);
                         break;
                     case OutboundCancelIntent cancel:

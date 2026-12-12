@@ -16,6 +16,9 @@ public sealed class ExecutionEngine : IExecutionEngine
     private readonly Action<Fill>? _onFillAccepted;
     private readonly Action _assertCoreThread;
     private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
+    private readonly IInstrumentSpecificationSource? _instrumentSpecifications;
+    private readonly Func<TradingSessionKind> _sessionKind;
+    private readonly bool _requireVerifiedProducts;
 
     public ExecutionEngine(
         TradingCache cache,
@@ -26,7 +29,10 @@ public sealed class ExecutionEngine : IExecutionEngine
         IExecutionClient? executionClient = null,
         Action? assertCoreThread = null,
         Func<OrderRequest, OrderId>? orderIdFactory = null,
-        IOutboundExecutionSink? outboundSink = null)
+        IOutboundExecutionSink? outboundSink = null,
+        IInstrumentSpecificationSource? instrumentSpecifications = null,
+        Func<TradingSessionKind>? sessionKind = null,
+        bool requireVerifiedProducts = false)
     {
         _assertCoreThread = assertCoreThread ?? (() => { });
         _cache = cache;
@@ -37,6 +43,9 @@ public sealed class ExecutionEngine : IExecutionEngine
         _executionClient = executionClient;
         _outboundSink = outboundSink;
         _orderIdFactory = orderIdFactory;
+        _instrumentSpecifications = instrumentSpecifications;
+        _sessionKind = sessionKind ?? (() => TradingSessionKind.Day);
+        _requireVerifiedProducts = requireVerifiedProducts;
     }
 
     public void SubmitOrder(SubmitOrderCommand command)
@@ -47,7 +56,13 @@ public sealed class ExecutionEngine : IExecutionEngine
         var now = _clock();
         var request = command.Request;
 
-        if (!OrderPreSubmitValidator.TryValidate(request, out var preCode, out var preReason))
+        if (!OrderPreSubmitValidator.TryValidate(
+                request,
+                out var preCode,
+                out var preReason,
+                _instrumentSpecifications,
+                _sessionKind(),
+                _requireVerifiedProducts))
         {
             var denied = CreateInitializedOrder(request, now);
             ApplyTransition(denied, OrderStimulus.LocalValidationFailed, now, preReason);

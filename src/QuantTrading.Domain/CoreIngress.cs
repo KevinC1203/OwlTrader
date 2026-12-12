@@ -50,3 +50,11 @@ public sealed record OrderReconciliationEscalatedIngress(OrderId OrderId, string
 public sealed record BrokerOrderReconciledIngress(
     OrderId OrderId,
     OrderReconciliationTarget Target) : IExecutionIngressEvent;
+
+/// <summary>Background reconciliation outcome (fills applied separately when delta &gt; 0).</summary>
+public sealed record BrokerOrderReconciliationResultIngress(
+    OrderId OrderId,
+    OrderReconciliationTarget? Target,
+    decimal FillQuantityDelta,
+    bool Escalated,
+    string? Reason) : IExecutionIngressEvent;
