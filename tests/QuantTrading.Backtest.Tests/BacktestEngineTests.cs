@@ -29,7 +29,17 @@ public sealed class BacktestEngineTests
         Assert.Equal(firstLines, secondLines);
         Assert.Single(first.Fills);
         Assert.Equal(20_000m, first.Fills[0].Price.Value);
-        Assert.Contains("FILL 1@20000", firstLines, StringComparer.Ordinal);
+        Assert.Equal(
+            new[]
+            {
+                "BAR 1000 C=20002",
+                "SUBMIT Limit 1",
+                "ACCEPTED bt-btlimit001",
+                "BAR 2000 C=20000",
+                "FILL 1@20000",
+                "BAR 3000 C=20001",
+            },
+            firstLines);
     }
 
     private static string[] ManifestLines(string manifest) =>

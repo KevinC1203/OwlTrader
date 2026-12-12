@@ -96,7 +96,7 @@ public sealed class BacktestEngine : IBacktestEngine
                     EventTimestamp = ingress.Bar.StartTimestamp,
                     ReceiveTimestamp = ingress.Bar.EndTimestamp,
                 };
-                kernel.Post(new BrokerFillReceivedIngress(fill, fill.FillId.Value));
+                _ = kernel.Execution.TryApplyFill(fill, fill.FillId.Value);
             }
         });
 
