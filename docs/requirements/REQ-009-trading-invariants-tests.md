@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | INV-ORD-1 | `PendingSubmit` 之後：`Quantity = FilledQty + LeavesQty + ClosedQty` | REQ-002 §6 | 每筆委託事件後 |
 | INV-ORD-2 | `FilledQty`、`LeavesQty`、`ClosedQty` ≥ 0 | REQ-002 §6 | 每筆委託事件後 |
-| INV-POS-1 | 部位變動 = Σ買進成交口數 − Σ賣出成交口數；僅成交事件（與 REQ-003 到期結算）可改部位 | REQ-002 §6 | 每筆成交後 |
+| INV-POS-1 | 部位變動 = Σ買進成交口數 − Σ賣出成交口數 -Σ到期結算部位 ；僅成交事件與 REQ-003 到期結算可改部位 | REQ-002 §6 | 每筆成交後 |
 | INV-DET-1 | 相同事件序列重播，委託／成交／部位／風控決策結果完全一致 | REQ-002 §6、TEST_PLAN §6 | 重播測試結束 |
 | INV-FILL-1 | 同一 `FillId`／券商去重鍵僅套用一次 | REQ-002 §4.4、EVENT_SPEC §7 | 每筆成交後 |
 | INV-CORE-1 | 核心權威狀態僅在 Trading Core 執行緒上變更 | ADR-002 | 架構／整合測試 |
