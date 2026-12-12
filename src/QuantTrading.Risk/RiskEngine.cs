@@ -11,6 +11,8 @@ public sealed class RiskEngine : IRiskEngine
     private readonly Func<UtcNanoseconds> _clock;
     private readonly MarketDataCache? _marketData;
     private readonly Func<TradingSessionKind>? _sessionKind;
+    private readonly IMarginRiskSnapshotProvider? _marginProvider;
+    private readonly Queue<long> _orderRateTimestampsNs = new();
     private bool _tradingEnabled = true;
     private string? _disabledReason;
 
@@ -19,13 +21,15 @@ public sealed class RiskEngine : IRiskEngine
         RiskLimits limits,
         Func<UtcNanoseconds> clock,
         MarketDataCache? marketData = null,
-        Func<TradingSessionKind>? sessionKind = null)
+        Func<TradingSessionKind>? sessionKind = null,
+        IMarginRiskSnapshotProvider? marginProvider = null)
     {
         _cache = cache;
         _limits = limits;
         _clock = clock;
         _marketData = marketData;
         _sessionKind = sessionKind;
+        _marginProvider = marginProvider;
     }
 
     public RiskCheckResult ValidateOrder(OrderRequest request)
@@ -38,6 +42,22 @@ public sealed class RiskEngine : IRiskEngine
             return RiskCheckResult.Reject("KILL_SWITCH", _disabledReason ?? "Trading disabled.", now);
         }
 
+        var accountId = request.AccountId ?? new AccountId("default");
+        var signedPosition = GetSignedPosition(accountId, request.InstrumentId);
+        if (IsDailyLossBreached(accountId) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
+        {
+            return RiskCheckResult.Reject(
+                "MAX_DAILY_LOSS",
+                "Daily loss limit breached; only reduce-position orders are allowed.",
+                now,
+                "MaxDailyLossTwd");
+        }
+
+        if (!TryConsumeOrderRate(now, out var rateReason))
+        {
+            return RiskCheckResult.Reject("ORDER_RATE", rateReason, now, "OrderRatePerSecond");
+        }
+
         if (request.Quantity.Value > _limits.MaxOrderQuantity)
         {
             return RiskCheckResult.Reject(
@@ -47,7 +67,6 @@ public sealed class RiskEngine : IRiskEngine
                 "MaxOrderQuantity");
         }
 
-        var accountId = request.AccountId ?? new AccountId("default");
         var exposure = CalculateSignedExposure(accountId, request.InstrumentId, request.Side, request.Quantity.Value);
         if (Math.Abs(exposure) > _limits.MaxNetPosition)
         {
@@ -56,6 +75,11 @@ public sealed class RiskEngine : IRiskEngine
                 $"Projected exposure {exposure} exceeds max net position {_limits.MaxNetPosition}.",
                 now,
                 "MaxNetPosition");
+        }
+
+        if (!TryValidateMarginUtilization(accountId, out var marginReason))
+        {
+            return RiskCheckResult.Reject("MARGIN_UTILIZATION", marginReason, now, "MarginUtilizationMaxPct");
         }
 
         if (!TryValidateQuoteFreshness(request.InstrumentId, now, out var staleReason))
@@ -68,7 +92,6 @@ public sealed class RiskEngine : IRiskEngine
 
     public void OnOrderEvent(OrderEvent orderEvent)
     {
-        // Reserved for rolling limits and audit hooks.
     }
 
     public void OnPositionEvent(PositionEvent positionEvent)
@@ -95,12 +118,105 @@ public sealed class RiskEngine : IRiskEngine
     public RiskCheckResult ValidateCancelOrder(OrderId orderId)
     {
         var now = _clock();
-        if (!_tradingEnabled)
+        return RiskCheckResult.Accept(now);
+    }
+
+    private bool IsDailyLossBreached(AccountId accountId)
+    {
+        if (_limits.MaxDailyLossTwd <= 0)
         {
-            return RiskCheckResult.Accept(now);
+            return false;
         }
 
-        return RiskCheckResult.Accept(now);
+        var totalPnl = 0m;
+        foreach (var position in _cache.GetPositions(accountId))
+        {
+            totalPnl += position.RealizedPnL.Value + position.UnrealizedPnL.Value;
+        }
+
+        return totalPnl <= -_limits.MaxDailyLossTwd;
+    }
+
+    private static bool IsReduceOnlyOrder(decimal signedPosition, OrderSide side, decimal quantity)
+    {
+        if (signedPosition == 0 || quantity <= 0)
+        {
+            return false;
+        }
+
+        if (signedPosition > 0 && side == OrderSide.Sell)
+        {
+            return quantity <= signedPosition;
+        }
+
+        if (signedPosition < 0 && side == OrderSide.Buy)
+        {
+            return quantity <= Math.Abs(signedPosition);
+        }
+
+        return false;
+    }
+
+    private decimal GetSignedPosition(AccountId accountId, InstrumentId instrumentId)
+    {
+        var position = _cache.GetPosition(accountId, instrumentId);
+        if (position is null)
+        {
+            return 0;
+        }
+
+        return position.Side switch
+        {
+            PositionSide.Long => position.Quantity.Value,
+            PositionSide.Short => -position.Quantity.Value,
+            _ => 0,
+        };
+    }
+
+    private bool TryConsumeOrderRate(UtcNanoseconds now, out string reason)
+    {
+        reason = string.Empty;
+        if (_limits.OrderRatePerSecond <= 0)
+        {
+            return true;
+        }
+
+        var windowStart = now.Value - 1_000_000_000L;
+        while (_orderRateTimestampsNs.Count > 0 && _orderRateTimestampsNs.Peek() < windowStart)
+        {
+            _orderRateTimestampsNs.Dequeue();
+        }
+
+        var limit = (int)Math.Floor(_limits.OrderRatePerSecond);
+        if (_orderRateTimestampsNs.Count >= limit)
+        {
+            reason = $"Order rate exceeds {limit} per second.";
+            return false;
+        }
+
+        _orderRateTimestampsNs.Enqueue(now.Value);
+        return true;
+    }
+
+    private bool TryValidateMarginUtilization(AccountId accountId, out string reason)
+    {
+        reason = string.Empty;
+        var snapshot = _marginProvider?.TryGetSnapshot(accountId);
+        if (snapshot is null || snapshot.Equity <= 0)
+        {
+            return true;
+        }
+
+        var maxMargin = snapshot.Equity * _limits.MarginUtilizationMaxPct / 100m;
+        if (snapshot.EstimatedTotalMargin > maxMargin)
+        {
+            reason =
+                $"Estimated margin {snapshot.EstimatedTotalMargin} exceeds "
+                + $"{_limits.MarginUtilizationMaxPct}% of equity {snapshot.Equity}.";
+            return false;
+        }
+
+        return true;
     }
 
     private decimal CalculateSignedExposure(
@@ -109,12 +225,7 @@ public sealed class RiskEngine : IRiskEngine
         OrderSide side,
         decimal orderQuantity)
     {
-        var position = _cache.GetPosition(accountId, instrumentId);
-        var netPosition = position?.Quantity.Value ?? 0;
-        if (position?.Side == PositionSide.Short && netPosition > 0)
-        {
-            netPosition = -netPosition;
-        }
+        var netPosition = GetSignedPosition(accountId, instrumentId);
 
         decimal openBuyLeaves = 0;
         decimal openSellLeaves = 0;

@@ -14,5 +14,9 @@ public sealed record RiskLimits
 
     public decimal MarginUtilizationMaxPct { get; init; } = 80;
 
+    public decimal MaxDailyLossTwd { get; init; }
+
+    public int LimitPriceDeviationTicks { get; init; }
+
     public bool KillSwitchAutoFlatten { get; init; }
 }

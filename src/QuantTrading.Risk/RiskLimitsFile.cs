@@ -29,6 +29,8 @@ public static class RiskLimitsFile
             StaleQuoteSecondsNight = doc.StaleQuoteSecondsNight,
             OrderRatePerSecond = doc.OrderRatePerSecond,
             MarginUtilizationMaxPct = doc.MarginUtilizationMaxPct,
+            MaxDailyLossTwd = doc.MaxDailyLossTwd,
+            LimitPriceDeviationTicks = doc.LimitPriceDeviationTicks,
             KillSwitchAutoFlatten = doc.KillSwitch.AutoFlatten,
         };
 }
