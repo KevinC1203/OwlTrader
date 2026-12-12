@@ -145,6 +145,20 @@ public sealed class ExecutionEngine : IExecutionEngine
     public OrderTransitionResult ApplyCancelFailed(OrderId orderId) =>
         ApplyToCached(orderId, OrderStimulus.CancelFailed);
 
+    public void ExpireRodOrdersAtSessionEnd()
+    {
+        _assertCoreThread();
+        foreach (var order in _cache.GetOpenOrders())
+        {
+            if (order.TimeInForce is not (TimeInForce.Day or TimeInForce.GoodTillCanceled))
+            {
+                continue;
+            }
+
+            ApplyToCached(order.OrderId, OrderStimulus.SessionExpired);
+        }
+    }
+
     public bool TryApplyFill(Fill fill, string deduplicationKey)
     {
         _assertCoreThread();

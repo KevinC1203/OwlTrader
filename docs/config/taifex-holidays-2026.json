@@ -1,0 +1,13 @@
+{
+  "version": "2026-12-12.1",
+  "exchange": "TAIFEX",
+  "timezone": "Asia/Taipei",
+  "verified": false,
+  "holidays": [
+    { "date": "2026-01-01", "name": "元旦" },
+    { "date": "2026-02-16", "name": "春節（範例，請依交易所公告維護）" },
+    { "date": "2026-02-17", "name": "春節（範例）" },
+    { "date": "2026-04-03", "name": "兒童節／清明（範例）" }
+  ],
+  "specialSessions": []
+}

@@ -5,7 +5,7 @@
 ## 1. 規則
 - 鍵值：帳號 + 商品 + 到期月。不同月份不互抵。
 - 淨部位：多為正、空為負。僅由成交（REQ-002）與到期結算事件改變。
-- 本地損益配對採 FIFO。[TBD: 確認與券商帳務一致；帳務以券商為準]
+- 本地損益配對採 FIFO（**internal accounting policy**）；帳務、保證金、稅費以券商查詢為準；不一致時停新單（§2）。
 - 契約乘數與幣別取自商品規格（REQ-000）。
 - 手續費與期交稅分開記錄，費率由設定檔提供。
 - 到期：以公告的最後結算價產生 Settlement 事件，部位歸零。
@@ -17,8 +17,8 @@
 - 不一致：停止新單、告警、人工確認；不得自動覆蓋。
 - isSpread = true 的部位：本版不支援，告警。
 - 帳務查詢上限每秒 5 次。
-- [TBD] 部位 symbol（如 FITX）與下單、行情代號的對照表
-- [TBD] 有成交在途時的對帳判定方式
+- 代號對照：商品規格 `brokerSymbols.order`／`report`／`marketData`／`position`（REQ-000）；實盤須皆填且 verified。
+- **在途對帳**：順序為 flush ingress → 委託／成交查詢 → `QuerySinglePosition`。在途＝Unknown、PendingSubmit／PendingCancel、或 `FilledQty` 與券商 `filledLot` 不一致。部位淨口數須一致；允許 **一個查詢週期（&lt;2s）** 時序差，逾則停新單。
 
 ## 3. 驗收標準（測試商品乘數 200，不含費稅）
 | AC | 成交序列 | 部位 | 已實現損益 | 剩餘成本 |

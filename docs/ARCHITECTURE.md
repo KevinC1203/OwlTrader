@@ -220,8 +220,10 @@ configured overseas feeds where applicable). Responsibilities include:
 
 Risk, Execution, DataEngine, Backtest, Strategy, and adapters **consume**
 `ITradingCalendar` (or equivalent port). They must not embed independent
-trading-day calculations. Calendar data sources and update policy are
-versioned configuration; unresolved `[TBD]` calendar sources block start.
+trading-day calculations. Calendar data sources and update policy are versioned configuration:
+`instruments.taifex.json` (`contractCalendar`) plus
+`docs/config/taifex-holidays-YYYY.json`. Live mode refuses start when
+active contracts are not `verified` (see REQ-000).
 
 ### 4.16 DataValidation
 

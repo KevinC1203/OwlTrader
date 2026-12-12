@@ -42,7 +42,7 @@
 | STM-021 | PartiallyFilled | 斷線 | Unknown | | |
 | STM-022 | Unknown | 對帳查詢 | 依查詢結果 | 參數化列舉 | 11 |
 | STM-023 | 進行中（非終態） | IOC／FOK 未成交部分取消 | Canceled | | 13、14 |
-| STM-024 | 進行中 | 當盤結束失效 | Expired | `[TBD]` 判定方式 | 17 |
+| STM-024 | 進行中（ROD） | `TradingCalendar` 盤末 `SessionExpired` | Expired | Leaves→Closed；不依券商 status | 17 |
 
 ## 4. 券商 status 對照矩陣（Adapter 輸入）
 
@@ -60,6 +60,7 @@
 | STM-F08 | * | 40 部分成交剩餘取消 | | Canceled（待對帳） | 21、22 |
 | STM-F09 | * | 50 完全成交 | | 待明細齊全 → Filled | |
 | STM-F10 | PendingSubmit | 90 失敗 | | Rejected | 16 |
+| STM-F12 | PendingCancel | 90 失敗 | | Unknown → 查詢 | |
 | STM-F11 | * | 19／29 改單失敗 | | 告警、不變 | |
 
 ## 5. 禁止轉換（抽樣，未盡列）
@@ -86,5 +87,4 @@
 
 ## 7. 核准後仍待確認（實作邊界）
 
-- `Expired`、`[TBD]` status／刪單失敗 90 等列實作邊界。
 - 與 `EVENT_SPECIFICATION.md` §6 狀態名稱對齊策略（單一 enum 或明確映射表）。

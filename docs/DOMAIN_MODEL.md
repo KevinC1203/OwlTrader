@@ -145,6 +145,10 @@ Fields:
 
 Specify whether bars are start-stamped or end-stamped. The convention
 must be consistent across catalog, backtest, and live aggregation.
+**MVP convention (REQ-001):** start-stamped, left-closed right-open
+minute bars; `StartTimestamp` is the bar label. Strategies receive bars
+only when `IsClosed=true`. Golden fixtures use
+`StartStamped_LeftClosedRightOpen` (see REQ-010 manifest).
 
 Bar invariants:
 

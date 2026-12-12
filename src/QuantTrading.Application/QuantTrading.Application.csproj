@@ -5,6 +5,8 @@
     <ProjectReference Include="..\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
     <ProjectReference Include="..\QuantTrading.Live\QuantTrading.Live.csproj" />
     <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+    <ProjectReference Include="..\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
+    <ProjectReference Include="..\QuantTrading.Risk\QuantTrading.Risk.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
