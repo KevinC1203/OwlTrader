@@ -17,6 +17,8 @@ public sealed class ExecutionEngine : IExecutionEngine
     private readonly Action _assertCoreThread;
     private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
     private readonly IInstrumentSpecificationSource? _instrumentSpecifications;
+    private readonly IOutrightInstrumentResolver? _outrightResolver;
+    private readonly Func<DateOnly>? _tradingDay;
     private readonly Func<TradingSessionKind> _sessionKind;
     private readonly bool _requireVerifiedProducts;
 
@@ -31,6 +33,8 @@ public sealed class ExecutionEngine : IExecutionEngine
         Func<OrderRequest, OrderId>? orderIdFactory = null,
         IOutboundExecutionSink? outboundSink = null,
         IInstrumentSpecificationSource? instrumentSpecifications = null,
+        IOutrightInstrumentResolver? outrightResolver = null,
+        Func<DateOnly>? tradingDay = null,
         Func<TradingSessionKind>? sessionKind = null,
         bool requireVerifiedProducts = false)
     {
@@ -44,6 +48,8 @@ public sealed class ExecutionEngine : IExecutionEngine
         _outboundSink = outboundSink;
         _orderIdFactory = orderIdFactory;
         _instrumentSpecifications = instrumentSpecifications;
+        _outrightResolver = outrightResolver;
+        _tradingDay = tradingDay;
         _sessionKind = sessionKind ?? (() => TradingSessionKind.Day);
         _requireVerifiedProducts = requireVerifiedProducts;
     }
@@ -54,7 +60,7 @@ public sealed class ExecutionEngine : IExecutionEngine
         ArgumentNullException.ThrowIfNull(command);
 
         var now = _clock();
-        var request = command.Request;
+        var request = MapOutright(command.Request);
 
         if (!OrderPreSubmitValidator.TryValidate(
                 request,
@@ -329,6 +335,17 @@ public sealed class ExecutionEngine : IExecutionEngine
             Order = order,
             Reason = reason,
         });
+    }
+
+    private OrderRequest MapOutright(OrderRequest request)
+    {
+        if (_outrightResolver is null || _tradingDay is null)
+        {
+            return request;
+        }
+
+        var outright = _outrightResolver.ResolveOutright(request.InstrumentId, _tradingDay());
+        return request with { InstrumentId = outright };
     }
 
     private Order CreateInitializedOrder(OrderRequest request, UtcNanoseconds now)

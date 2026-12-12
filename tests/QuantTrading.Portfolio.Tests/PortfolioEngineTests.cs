@@ -57,6 +57,22 @@ public sealed class PortfolioEngineTests
     }
 
     [Fact]
+    public void REQ006_AC03_roll_close_and_reopen_realized_and_new_cost()
+    {
+        var cache = new TradingCache();
+        var portfolio = new PortfolioEngine(cache, contractMultiplier: 200);
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20000));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Sell, 1, 20100));
+        portfolio.ApplyFill(Account, CreateFill(OrderSide.Buy, 1, 20050));
+
+        var position = cache.GetPosition(Account, Instrument);
+        Assert.NotNull(position);
+        Assert.Equal(1, position.Quantity.Value);
+        Assert.Equal(20_000, position.RealizedPnL.Value);
+        Assert.Equal(20_050, position.AverageEntryPrice.Value);
+    }
+
+    [Fact]
     public void REQ003_AC04_Unrealized_pnl_uses_multiplier()
     {
         var cache = new TradingCache();
