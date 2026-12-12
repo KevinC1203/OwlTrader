@@ -211,9 +211,9 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
             throw new InvalidOperationException("Core event loop is in a faulted state.");
         }
     }
-}
 
-private readonly record struct IngressEnvelope(object Payload, DateTime EnqueuedUtc);
+    private readonly record struct IngressEnvelope(object Payload, DateTime EnqueuedUtc);
+}
 
 public sealed class CoreHandlerFaultedEventArgs : EventArgs
 {
