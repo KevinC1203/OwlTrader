@@ -5,7 +5,7 @@
 | 文件 | 內容 |
 | --- | --- |
 | [REQ-007-adr-process.md](../requirements/REQ-007-adr-process.md) | ADR 制度與驗收 |
-| [REQ-008-order-state-test-matrix.md](../requirements/REQ-008-order-state-test-matrix.md) | 委託狀態機測試矩陣 |
+| [REQ-008-order-state-test-matrix.md](../requirements/REQ-008-order-state-test-matrix.md) | 委託狀態機測試矩陣（狀態權威見 [REQ-002 §3.0](../requirements/REQ-002-order-management.md)） |
 | [REQ-009-trading-invariants-tests.md](../requirements/REQ-009-trading-invariants-tests.md) | 交易不變量測試 |
 | [REQ-010-golden-tests-and-fixtures.md](../requirements/REQ-010-golden-tests-and-fixtures.md) | 固定行情與 Golden Test |
 | [../decisions/README.md](../decisions/README.md) | ADR 索引與流程 |

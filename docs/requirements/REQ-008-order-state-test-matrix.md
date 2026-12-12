@@ -4,7 +4,7 @@
 
 ## 1. 範圍
 
-為 **REQ-002** §3 委託狀態與 §4.2 券商 `status` 對照，建立可追蹤的**狀態轉換測試矩陣**，供 `QuantTrading.Execution.Tests` 與整合測試命名、覆蓋率審查使用。
+為 **REQ-002** §3／§3.0 委託狀態與 §4.2 券商 `status` 對照，建立可追蹤的**狀態轉換測試矩陣**，供 `QuantTrading.Execution.Tests` 與整合測試命名、覆蓋率審查使用。
 
 權威狀態名稱以 **REQ-002** 為準（例如 `PendingSubmit`，非 `EVENT_SPECIFICATION.md` 之 `Submitted`）。兩份文件不一致時，停止並提問或新增 ADR 釐清。
 
@@ -14,6 +14,7 @@
 - 每個矩陣列至少對應一個自動化測試名稱：`REQ002_STM_<MatrixId>_<簡述>`。
 - 若矩陣列對應 REQ-002 §7 驗收情境，測試名稱另可加上 `REQ002_ACxx` 前綴（同一情境可 STM + AC 雙向引用）。
 - 改價改量（本版不支援）相關事件僅測「不出現／告警」，不測成功轉換。
+- **券商為準**：轉 **Rejected** 之刺激須代表已文件化之券商拒絕（`BrokerOrderRejectedIngress` 或 integration 映射之 `status 90` 等），**不得**用本地推論模擬拒絕。無可對照回應 → **Unknown**（REQ-002 §3.0）。
 
 ## 3. 核心狀態轉換矩陣（本系統事件）
 
@@ -22,7 +23,7 @@
 | STM-001 | Initialized | 送出前檢查失敗 | Denied | 不呼叫券商 | 15、24、25 |
 | STM-002 | Initialized | 送出（檢查通過） | PendingSubmit | | |
 | STM-003 | PendingSubmit | 券商接受（filledLot=0） | Accepted | | 01 |
-| STM-004 | PendingSubmit | 券商拒絕 | Rejected | | 16 |
+| STM-004 | PendingSubmit | 券商拒絕（已映射 `BrokerOrderRejectedIngress`） | Rejected | 非本地 Denied | 16 |
 | STM-005 | PendingSubmit | 部分成交（累計 &lt; Quantity） | PartiallyFilled | | 02 |
 | STM-006 | PendingSubmit | 累計成交 = Quantity | Filled | | 03 |
 | STM-007 | Accepted | 部分成交 | PartiallyFilled | | 02 |
@@ -46,7 +47,7 @@
 
 ## 4. 券商 status 對照矩陣（Adapter 輸入）
 
-在 **PendingSubmit / Accepted / PartiallyFilled / PendingCancel** 下，依 REQ-002 §4.2 映射；測試應餵入**正規化前**券商語意或**正規化後**內部事件（二擇一須在測試專案文件鎖定，預設為正規化後內部事件 + 獨立 Adapter 合約測試）。
+在 **PendingSubmit / Accepted / PartiallyFilled / PendingCancel** 下，依 REQ-002 §4.2 映射；**未列 status** → Unknown + 告警。測試應餵入**正規化前**券商語意或**正規化後**內部事件（二擇一須在測試專案文件鎖定，預設為正規化後內部事件 + 獨立 Adapter 合約測試）。
 
 | MatrixId | 目前狀態 | 券商 status | filledLot 條件 | 下一狀態 | 對應 AC |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +60,7 @@
 | STM-F07 | PendingCancel | 39 刪單失敗 | | Accepted / PartiallyFilled / Filled | 07、08 |
 | STM-F08 | * | 40 部分成交剩餘取消 | | Canceled（待對帳） | 21、22 |
 | STM-F09 | * | 50 完全成交 | | 待明細齊全 → Filled | |
-| STM-F10 | PendingSubmit | 90 失敗 | | Rejected | 16 |
+| STM-F10 | PendingSubmit | 90 失敗（新單語境，文件化拒絕） | | Rejected | 16 |
 | STM-F12 | PendingCancel | 90 失敗 | | Unknown → 查詢 | |
 | STM-F11 | * | 19／29 改單失敗 | | 告警、不變 | |
 

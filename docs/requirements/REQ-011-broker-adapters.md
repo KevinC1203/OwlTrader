@@ -25,7 +25,7 @@
 
 1. Vendor callback、WebSocket、HTTP **不得**直接呼叫 `ExecutionEngine`、`PortfolioEngine`、或變更快取。
 2. Callback 僅轉換為 `IExecutionIngressEvent`（或行情 `MarketDataEvent`）並 `Post` 至核心；或送入 outbound worker 使用的 channel。
-3. `SubmitOrderAsync` / `CancelOrderAsync` 等 outbound 由 `ExecutionIoWorker` 在背景執行緒呼叫；逾時與未知結果依 REQ-002 §4 對帳。
+3. `SubmitOrderAsync` / `CancelOrderAsync` 等 outbound 由 `ExecutionIoWorker` 在背景執行緒呼叫；逾時與未知結果依 REQ-002 §5 與 `docs/integrations/` 對帳政策處理。
 4. `double` 僅允許在 adapter 邊界接收 vendor 數值，轉入 Domain 前須為 `decimal`（ADR-003）。
 
 ## 4. Ingress 對照（執行）
@@ -41,6 +41,15 @@ Adapter 必須將 vendor 回報對應至以下 ingress（見 `QuantTrading.Domai
 | `BrokerFillReceivedIngress` | 成交明細（唯一改變 `FilledQty`／部位的來源） |
 
 狀態機轉換由 `ExecutionEngine` 在核心執行緒處理；adapter **不得**自行套用狀態表。
+
+### 4.1 狀態與訊息映射義務
+
+委託狀態與拒絕原因以券商 API 回應為準（REQ-002 §3.0）。Adapter 職責：
+
+1. 將 callback、同步 API 回應、對帳查詢結果對照 **integration 文件**（`status` 表與 `errorMessage` 表）後 `Post` 對應 ingress。
+2. **不得** `Post(BrokerOrderRejectedIngress)`，除非 integration 已文件化該 `status` 或 `errorMessage` 語意為「委託未受理／拒絕」。
+3. 未映射之 `status`、未列於 integration §6 之 `errorMessage`、或 outbound 無有效回應 → 觸發 **Unknown** 路徑（對帳）；不得為求終態而猜測 Rejected。
+4. 設定檔 `rejectMessages.confirmed[]`（若載入）僅得鏡射 integration 已核准條目，不得新增未在券商 API 實測出現過的字串。
 
 ## 5. Capability 矩陣
 

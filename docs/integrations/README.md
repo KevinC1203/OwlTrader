@@ -17,7 +17,8 @@
 |---|---|
 | REQ-000～006、008～010 | 領域行為、驗收、不變量；**不含** vendor API 名稱 |
 | REQ-011 | Port、ingress、capability、執行緒規則 |
-| Integration | REST/WebSocket、status 碼、速率限制、錯誤訊息表、symbol 轉換、去重鍵實作 |
+| REQ-002 §3.0 | 委託狀態以券商 API 為準；無可對照回應 → Unknown |
+| Integration | REST/WebSocket、**status／errorMessage 映射**、速率限制、symbol 轉換、去重鍵實作 |
 | Config templates | 必填閾值與限額鍵名 |
 
 ## VALIDATION（上線前檢核）

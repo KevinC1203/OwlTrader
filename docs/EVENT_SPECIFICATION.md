@@ -111,6 +111,13 @@ Minimum lifecycle events:
 -   OrderStatusUnknown
 -   OrderReconciled
 
+**Broker-primary status rule.** State changes must reflect broker API
+outcomes where applicable (REQ-002 §3.0). Adapters post ingress events
+only after mapping vendor status or messages per integration docs.
+`OrderRejected` follows documented broker rejection signals, not local
+inference. Unmapped or missing broker responses yield
+`OrderStatusUnknown` and reconciliation.
+
 Possible transitions:
 
   --------------------------------------------------------------------------
@@ -162,7 +169,8 @@ Possible transitions:
 The exact post-`CancelRejected` state must preserve broker working
 status and be represented explicitly if required by the broker mapping.
 Do not assume a cancel rejection means the order is accepted unchanged
-without verifying current broker state.
+without verifying current broker state via broker query or documented
+callback semantics.
 
 ## 7. Fill processing and idempotency
 

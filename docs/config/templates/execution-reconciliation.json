@@ -1,5 +1,5 @@
 {
-  "_comment": "Bounded reconciliation for Unknown orders. No code defaults.",
+  "_comment": "Bounded reconciliation for Unknown orders. No code defaults. Normative default for unmapped broker status or messages: Unknown (REQ-002 section 3.0); do not use Rejected without integration-documented broker signal.",
   "maxQueryAttempts": null,
   "queryIntervalMs": null,
   "escalateToManualAfterAttempts": null,
