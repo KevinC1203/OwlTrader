@@ -4,6 +4,8 @@
 
 記錄 QuantTrading / OwlTrader 的架構決策，供人類核准與 AI 實作時依循。ADR **不取代** `docs/ARCHITECTURE.md`；架構總覽仍以架構規格為準，ADR 記錄**為何**採用某項決定。
 
+Nautilus Trader 概念對照（kernel、adapters、reconciliation、persistence）見各 ADR「關聯」小節。
+
 ## 狀態生命週期
 
 | 狀態 | 意義 |
@@ -19,12 +21,16 @@
 
 | 編號 | 標題 | 狀態 | 檔案 |
 | --- | --- | --- | --- |
-| ADR-001 | 單一 Process | Proposed | [ADR-001-single-process.md](ADR-001-single-process.md) |
-| ADR-002 | 單一 Trading Core Thread 與 Channel | Proposed | [ADR-002-event-loop.md](ADR-002-event-loop.md) |
-| ADR-003 | 金融計算使用 decimal | Proposed | [ADR-003-decimal-arithmetic.md](ADR-003-decimal-arithmetic.md) |
-| ADR-004 | 連續月未 back-adjust | Proposed | [ADR-004-unadjusted-continuous.md](ADR-004-unadjusted-continuous.md) |
-| ADR-005 | 時間與事件順序 | Proposed | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
-| ADR-006 | 狀態保存與復原 | Proposed | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
+| ADR-001 | 單一 Process | Accepted | [ADR-001-single-process.md](ADR-001-single-process.md) |
+| ADR-002 | 單一 Trading Core Thread 與 Channel | Accepted | [ADR-002-event-loop.md](ADR-002-event-loop.md) |
+| ADR-003 | 金融計算使用 decimal | Accepted | [ADR-003-decimal-arithmetic.md](ADR-003-decimal-arithmetic.md) |
+| ADR-004 | 連續月未 back-adjust | Accepted | [ADR-004-unadjusted-continuous.md](ADR-004-unadjusted-continuous.md) |
+| ADR-005 | 時間與事件順序 | Accepted | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
+| ADR-006 | 狀態保存與復原 | Accepted | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
+| ADR-007 | Broker adapter 與核心邊界 | Accepted | [ADR-007-broker-adapter-boundary.md](ADR-007-broker-adapter-boundary.md) |
+| ADR-008 | 執行對帳 | Accepted | [ADR-008-execution-reconciliation.md](ADR-008-execution-reconciliation.md) |
+| ADR-009 | 權威交易日曆與 SessionEnded | Accepted | [ADR-009-trading-calendar.md](ADR-009-trading-calendar.md) |
+| ADR-010 | 資料完整性與 Crash 政策 | Accepted | [ADR-010-data-integrity-crash-policy.md](ADR-010-data-integrity-crash-policy.md) |
 
 ## 新增 ADR
 
@@ -43,4 +49,10 @@
 | 04 | 嘗試修改 Accepted ADR 的「決定」章節而不新增 ADR | 流程違規；應被拒絕或要求改為 Superseded + 新 ADR |
 | 05 | AI 實作前讀 ADR | Proposed 僅作設計參考；Accepted 為強制約束（見 `AGENTS.md`） |
 
+**REQ-007 自檢（2025-12-12）：** AC-01～05 滿足；ADR-001～010 皆 Accepted，含「關聯」小節（001～006 於核准時補齊）。
+
 需求全文：[REQ-007-adr-process.md](../requirements/REQ-007-adr-process.md)
+
+## Accept 後實作追蹤
+
+工程 Epic（非 ADR 本體）：[../implementation/EPIC-post-adr-accept.md](../implementation/EPIC-post-adr-accept.md)

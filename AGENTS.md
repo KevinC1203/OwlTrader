@@ -15,7 +15,7 @@ Read this first, then the spec and trading-rule documents under `docs/`.
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Test pyramid, invariants, performance gates |
 | [docs/requirements/REQ-*.md](docs/requirements/) | Acceptance criteria (especially REQ-002 orders) |
 | [docs/decisions/README.md](docs/decisions/README.md) | ADR index, lifecycle, template (REQ-007) |
-| [docs/decisions/ADR-*.md](docs/decisions/) | Architecture decisions (check **Status**: Accepted vs Proposed) |
+| [docs/decisions/ADR-*.md](docs/decisions/) | Architecture decisions (**ADR-001～010 Accepted** as of 2025-12-12; binding for implementation) |
 | [docs/testing/README.md](docs/testing/README.md) | Order state matrix, invariants, golden tests (REQ-008–010) |
 | [docs/config/instruments.taifex.json](docs/config/instruments.taifex.json) | Tradable instruments and limits (REQ-000) |
 
@@ -45,7 +45,7 @@ These restrictions apply to all code, config, tests, and documentation changes u
 | Architecture | Do not change module/project dependency direction or boundaries on your own (see `docs/ARCHITECTURE.md` §6). |
 | Domain | Do not reference broker SDKs or vendor-specific types from `QuantTrading.Domain` (or any project that must stay broker-neutral). |
 | Financial math | Do not use `double` for money, prices, fees, margin, or realized/unrealized PnL; use `decimal` or domain fixed-point types at accounting boundaries (`ADR-003`). |
-| Events | Do not mutate authoritative core state (orders, fills, positions, account, strategy state) directly from broker or I/O callbacks; normalize and enqueue to the Trading Core ingress only (`ADR-002`, REQ-002 §4.1). |
+| Events | Do not mutate authoritative core state (orders, fills, positions, account, strategy state) directly from broker or I/O callbacks; normalize and enqueue to the Trading Core ingress only (`ADR-002`, `ADR-007`, REQ-002 §4.1). |
 | Packages | Do not upgrade, add, or swap NuGet packages arbitrarily; pin versions and get approval for dependency changes. |
 | Database | Do not change persistence schema (tables, columns, event journal layout, migrations) on your own; follow `ADR-006` and agreed schema versions. |
 | Tests | Do not delete tests, skip tests, or weaken assertions to make CI pass. |
@@ -71,7 +71,7 @@ REQ-001、REQ-002、REQ-003、REQ-004 已 **Approved v1.0**（2026-12-11）；�
 
 Suggested build order (`docs/README.md`):
 
-`ADR approval → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`
+`ADR-001～010 Accepted → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`（Accept 後實作見 `docs/implementation/EPIC-post-adr-accept.md`）
 
 ## Design principles (must follow)
 

@@ -1,0 +1,7 @@
+{
+  "executionReconciliation": {
+    "startupMaxQueryWindowDays": 2,
+    "runtimeReconcileIntervalMs": 5000,
+    "filledHistoryMaxDays": 2
+  }
+}

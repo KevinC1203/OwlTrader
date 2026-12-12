@@ -1,6 +1,6 @@
 # REQ-007 架構決策紀錄（ADR）制度
 
-狀態：Draft v0.1（未經核准，不得據以改寫既有 Accepted ADR 之決定內文）
+狀態：Approved v1.0（2025-12-12）
 
 ## 1. 範圍
 
@@ -8,8 +8,8 @@
 
 ## 2. 需求
 
-- 所有架構級決策須有可追溯 ADR 或明確引用既有 ADR。
-- ADR-001～006 為初版決策集；核准前狀態為 Proposed。
+- 所有架構級決策須有可追溯 ADR 或明確引用既有 ADR（`docs/ARCHITECTURE.md` §13 決策索引）。
+- ADR-001～010 為目前 **Accepted** 決策集（2025-12-12）；變更須依 README 生命週期新增 ADR，不得改寫 Accepted「決定」內文。
 - 新增決策須使用範本並更新索引（`docs/decisions/README.md`）。
 
 ## 3. 驗收標準
@@ -23,3 +23,4 @@
 | ADR 索引與流程 | `docs/decisions/README.md` |
 | ADR 範本 | `docs/decisions/ADR-TEMPLATE.md` |
 | ADR 本文 | `docs/decisions/ADR-*.md` |
+| Accept 後工程 Epic | `docs/implementation/EPIC-post-adr-accept.md` |

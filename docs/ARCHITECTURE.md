@@ -398,16 +398,22 @@ MVP excludes Python runtime, production live trading, advanced
 order-book simulation, distributed execution, and a full charting
 workstation.
 
-## 13. Open design decisions
+## 13. Architecture decision index
 
-The following require explicit decisions before production
-implementation:
+Former open design items are **owned** by the following ADR/REQ
+documents. Implement against those specs; do not re-decide in code without
+a new ADR.
 
--   Exact instrument identifier convention and exchange calendar source.
--   Price/quantity precision by instrument.
--   Taiwan futures fee, tax, margin, and settlement conventions.
--   Broker order-state mapping and idempotency keys.
--   Bar timestamp convention and session boundaries.
--   Continuous-futures roll schedule and holiday handling.
--   Persistence durability and recovery-point objectives.
--   Live adapter threading and callback guarantees.
+| Topic | Owner |
+| --- | --- |
+| Instrument identifier (`InstrumentId`) | [REQ-000](requirements/REQ-000-instrument-spec.md) |
+| Exchange calendar and session boundaries | [ADR-009](decisions/ADR-009-trading-calendar.md), versioned config |
+| Price/quantity precision, tick tables | [ADR-003](decisions/ADR-003-decimal-arithmetic.md), [REQ-000](requirements/REQ-000-instrument-spec.md) |
+| Taiwan fee, tax, margin, settlement | [REQ-000](requirements/REQ-000-instrument-spec.md), [REQ-003](requirements/REQ-003-position-management.md); margin query via adapter contract |
+| Broker order mapping, idempotency, FillId dedup | [ADR-007](decisions/ADR-007-broker-adapter-boundary.md), [ADR-008](decisions/ADR-008-execution-reconciliation.md), [REQ-002](requirements/REQ-002-order-management.md) §4 |
+| Bar timestamp convention | [REQ-001](requirements/REQ-001-market-data.md), `runtime.barTimestampConvention` |
+| Continuous roll and holidays | [ADR-004](decisions/ADR-004-unadjusted-continuous.md), [REQ-006](requirements/REQ-006-futures-rollover.md), [ADR-009](decisions/ADR-009-trading-calendar.md) |
+| Persistence, journal, RPO/RTO | [ADR-006](decisions/ADR-006-persistence-recovery.md), [ADR-010](decisions/ADR-010-data-integrity-crash-policy.md) |
+| Live adapter threading and cache ownership | [ADR-002](decisions/ADR-002-event-loop.md), [ADR-007](decisions/ADR-007-broker-adapter-boundary.md) |
+
+Full ADR index: [docs/decisions/README.md](decisions/README.md).

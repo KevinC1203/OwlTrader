@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "coreQueueLatencyWarnMs": 500,
+    "barTimestampConvention": null
+  }
+}

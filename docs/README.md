@@ -42,7 +42,8 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 
 | 類型 | 路徑 |
 | --- | --- |
-| ADR 索引 | `docs/decisions/README.md` |
+| ADR 索引（ADR-001～010 Accepted） | `docs/decisions/README.md` |
+| Accept 後實作 Epic | `docs/implementation/EPIC-post-adr-accept.md` |
 | 測試規格索引 | `docs/testing/README.md` |
 | 狀態機矩陣 | `docs/requirements/REQ-008-order-state-test-matrix.md` |
 | 不變量測試 | `docs/requirements/REQ-009-trading-invariants-tests.md` |
@@ -55,11 +56,12 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 | REQ-002 委託 | **Approved v1.0**（2026-12-11） |
 | REQ-003 部位 | **Approved v1.0**（2026-12-11） |
 | REQ-004 風控 | **Approved v1.0**（2026-12-11） |
+| REQ-007 ADR 制度 | **Approved v1.0**（2025-12-12） |
 | REQ-000、REQ-005、REQ-006 等 | 仍見各文件頁首狀態 |
 
-設定範本：`docs/config/risk.defaults.json`、`market-data.defaults.json`、`fubon-reject-errors.json`。
+設定範本：`docs/config/risk.defaults.json`、`market-data.defaults.json`、`fubon-reject-errors.json`、`config/templates/runtime.json`、`config/templates/execution-reconciliation.json`。
 
 ## 建議實作順序
-ADR 核准 → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006
+ADR-001～010 Accepted → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006（模組落地順序見 `implementation/EPIC-post-adr-accept.md`）
 
 工程品質文件（REQ-007～010）可與 Execution／Backtest 實作並行；REQ-002 已核准，須依矩陣（REQ-008）與不變量（REQ-009）補齊自動化測試。
