@@ -1,5 +1,5 @@
 # ADR-003 金額與價格使用 decimal
-狀態：Proposed（待核准）
+狀態：Accepted（已接受，2026-12-12 Asia/Taipei）
 
 ## 背景
 二進位浮點會產生比較與累加誤差。

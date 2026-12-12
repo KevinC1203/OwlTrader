@@ -1,5 +1,5 @@
 # REQ-006 期貨換月
-狀態：Draft v0.1（未經核准，不得據以實作）
+狀態：Approved v0.1（已核准 2026-12-12 Asia/Taipei；得據以實作。未解決之 `[TBD]` 仍拒絕啟動）
 通用規則：依 docs/README.md
 依 ADR-004。
 

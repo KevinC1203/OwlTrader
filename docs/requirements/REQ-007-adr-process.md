@@ -1,6 +1,6 @@
 # REQ-007 架構決策紀錄（ADR）制度
 
-狀態：Draft v0.1（未經核准，不得據以改寫既有 Accepted ADR 之決定內文）
+狀態：Approved v0.1（已核准 2026-12-12 Asia/Taipei）
 
 ## 1. 範圍
 
@@ -9,7 +9,7 @@
 ## 2. 需求
 
 - 所有架構級決策須有可追溯 ADR 或明確引用既有 ADR。
-- ADR-001～006 為初版決策集；核准前狀態為 Proposed。
+- ADR-001～006 為初版決策集；已於 2026-12-12 標為 Accepted。
 - 新增決策須使用範本並更新索引（`docs/decisions/README.md`）。
 
 ## 3. 驗收標準

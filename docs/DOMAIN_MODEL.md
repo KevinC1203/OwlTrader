@@ -1,6 +1,7 @@
 # QuantTrading Domain Model Specification
 
-**Status:** Draft v1.0\
+**Status:** Approved v1.0\
+**Approved:** 2026-12-12 (Asia/Taipei)\
 **Purpose:** Define broker-neutral domain concepts shared by all engines
 and adapters.
 

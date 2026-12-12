@@ -1,6 +1,6 @@
 # REQ-002 委託管理（Order Management）
 
-狀態：Draft v0.2（未經核准，不得據以實作）
+狀態：Approved v0.2（已核准 2026-12-12 Asia/Taipei；得據以實作。未解決之 `[TBD]` 仍拒絕啟動）
 券商介面：富邦新一代 API 期貨交易（C#）
 資料來源：https://www.fbs.com.tw/TradeAPI/llms.txt 及其下期貨交易文件（2026-12-10 查閱；索引頁列最新 SDK v2.5.0）
 範圍：台灣期貨單式委託之新單、刪單、回報處理
@@ -164,7 +164,7 @@ Callback 只做轉換並寫入 Channel，不改狀態、不在其中呼叫 API�
 | 25 | priceType = Reference | Denied，未呼叫券商 | 0/0/5 | 0 |
 | 26 | 事件 300 | Unknown，暫停新單 | 0/5/0 | 0 |
 
-## 8. 核准前待確認
+## 8. 核准後仍待確認（實作／上線前；不阻擋文件綁定，但 `[TBD]` 仍拒絕啟動）
 - 所有 `[TBD]`
 - FOK、IOC 零成交取消時實際回傳的 status
 - 重連後 callback 是否需重新註冊、斷線期間回報是否補送

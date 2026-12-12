@@ -61,7 +61,7 @@ These restrictions apply to all code, config, tests, and documentation changes u
 4. Test names include requirement AC ids, e.g. `REQ002_AC07_...`.
 5. Do not violate **Accepted** ADRs; to change an accepted decision, add a new ADR. **Proposed** ADRs need human approval before treating them as binding.
 
-REQ-002 is marked **Draft v0.2 — not approved for implementation** until the user approves it. Treat its tables as the target contract for Fubon futures orders once approved.
+REQ-002 is **Approved v0.2** (2026-12-12 Asia/Taipei). Its tables are the binding contract for Fubon futures orders. Unresolved `[TBD]` entries still block startup per `docs/README.md`.
 
 ## MVP scope (summary)
 
@@ -71,7 +71,7 @@ REQ-002 is marked **Draft v0.2 — not approved for implementation** until the u
 
 Suggested build order (`docs/README.md`):
 
-`ADR approval → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006`
+`REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006` (ADR-001～006 Accepted as of 2026-12-12)
 
 ## Design principles (must follow)
 

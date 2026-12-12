@@ -1,6 +1,7 @@
 # QuantTrading Test Plan
 
-**Status:** Draft v1.0\
+**Status:** Approved v1.0\
+**Approved:** 2026-12-12 (Asia/Taipei)\
 **Purpose:** Establish correctness, determinism, safety, integration,
 and performance validation for the trading engine.
 
