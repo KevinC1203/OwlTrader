@@ -314,6 +314,7 @@ public static class OrderStateMachine
                 order with
                 {
                     Status = OrderStatus.Filled,
+                    FilledQuantity = order.OriginalQuantity,
                     LeavesQuantity = Quantity.Zero,
                     UpdatedTimestamp = eventTime,
                 },
