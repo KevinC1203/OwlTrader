@@ -11,6 +11,16 @@
 
 未列於上表之券商：須新增 `fubon-*.md` 同等結構之 integration、新 `QuantTrading.Adapters.*` 專案，並更新本索引。
 
+## 多上手設定（ADR-007）
+
+Live 若要同時註冊多個 `clientId`（例如富邦 Neo + `QuantTrading.Adapters.Example` 測試上手），請準備：
+
+1. [`docs/config/templates/brokers.json`](../config/templates/brokers.json) — 各 broker 的 `clientId`、`adapter`（`fubon-neo` / `example`）、REQ-011 capability 欄位。
+2. [`docs/config/templates/accounts.json`](../config/templates/accounts.json) — 每個 `accountId` 綁定 `executionClientId` 與 `dataClientId`。
+3. 範例（可本地跑雙帳 demo）：[`docs/config/samples/multi-broker/`](../config/samples/multi-broker/)。
+
+組裝入口：`MultiBrokerLiveBootstrap.Create`（`QuantTrading.Live`）。Application／桌面透過 `StartMultiBrokerDemoAsync` 載入 samples，UI 以 ComboBox 選帳下單。
+
 ## 與核心 REQ 的分工
 
 | 層級 | 內容 |

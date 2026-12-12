@@ -9,6 +9,13 @@
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
     <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+    <ProjectReference Include="..\QuantTrading.Execution\QuantTrading.Execution.csproj" />
+    <ProjectReference Include="..\QuantTrading.Portfolio\QuantTrading.Portfolio.csproj" />
+    <ProjectReference Include="..\QuantTrading.Risk\QuantTrading.Risk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+  <PackageReference Include="FubonNeo" />
   </ItemGroup>
 
 </Project>

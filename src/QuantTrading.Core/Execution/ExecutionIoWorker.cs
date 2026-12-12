@@ -131,7 +131,16 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
                         await _client.SubmitOrderAsync(submit.Order, cancellationToken).ConfigureAwait(false);
                         break;
                     case OutboundCancelIntent cancel:
-                        await _client.CancelOrderAsync(cancel.OrderId, cancellationToken).ConfigureAwait(false);
+                        if (_client is IExecutionClientWithRoutedCancel routed)
+                        {
+                            await routed.CancelOrderAsync(cancel.OrderId, cancel.ExecutionClientId, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _client.CancelOrderAsync(cancel.OrderId, cancellationToken).ConfigureAwait(false);
+                        }
+
                         break;
                 }
             }

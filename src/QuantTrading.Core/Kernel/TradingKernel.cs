@@ -104,7 +104,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             options.RiskLimits,
             () => new UtcNanoseconds(clock.UtcNowNs),
             marketCache,
-            options.SessionKind);
+            options.SessionKind,
+            options.MarginRiskSnapshotProvider);
 
         var portfolioEngine = new PortfolioEngine(tradingCache, 1);
         var strategyHost = new StrategyHost();
@@ -118,6 +119,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
                 options.BrokerOrderQuery);
             reconciliationWorker = new UnknownOrderReconciliationWorker(reconciliationService, PostIngress);
         }
+
+        var routingBook = options.RoutingBook ?? new OrderExecutionRoutingBook();
 
         var executionWorker = new ExecutionIoWorker(
             options.ExecutionClient,
@@ -133,7 +136,9 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             publishOrderEvent: strategyHost.OnOrderEvent,
             onFillAccepted: fill =>
             {
-                portfolioEngine.ApplyFill(options.AccountId, fill);
+                var order = tradingCache.GetOrder(fill.OrderId);
+                var accountId = order?.AccountId ?? options.AccountId;
+                portfolioEngine.ApplyFill(accountId, fill);
                 options.OnFillAccepted?.Invoke(fill);
             },
             assertCoreThread: assertCore,
@@ -143,7 +148,10 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             outrightResolver: options.OutrightInstrumentResolver,
             tradingDay: options.TradingDay,
             sessionKind: options.SessionKind,
-            requireVerifiedProducts: options.RequireVerifiedProducts);
+            requireVerifiedProducts: options.RequireVerifiedProducts,
+            accountCatalog: options.AccountCatalog,
+            routingBook: routingBook,
+            requireAccountIdOnOrders: options.RequireAccountIdOnOrders);
 
         var dataEngine = new DataEngine(
             marketCache,
@@ -443,4 +451,12 @@ public sealed class TradingKernelOptions
     public IBrokerOrderQuery? BrokerOrderQuery { get; init; }
 
     public ExecutionReconciliationOptions? ReconciliationOptions { get; init; }
+
+    public IAccountBindingCatalog? AccountCatalog { get; init; }
+
+    public IOrderExecutionRoutingBook? RoutingBook { get; init; }
+
+    public bool RequireAccountIdOnOrders { get; init; }
+
+    public IMarginRiskSnapshotProvider? MarginRiskSnapshotProvider { get; init; }
 }

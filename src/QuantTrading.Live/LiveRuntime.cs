@@ -59,7 +59,10 @@ public sealed class LiveRuntime : IAsyncDisposable
         IExecutionClient executionClient,
         IStrategy strategy,
         IBrokerOrderQuery? brokerOrderQuery = null,
-        IBrokerPositionQuery? brokerPositionQuery = null)
+        IBrokerPositionQuery? brokerPositionQuery = null,
+        IAccountBindingCatalog? accountCatalog = null,
+        bool requireAccountIdOnOrders = false,
+        IMarginRiskSnapshotProvider? marginRiskSnapshotProvider = null)
     {
         ValidateLiveConfigOrThrow(config.ConfigPaths);
         var riskDocument = RiskLimitsFile.LoadRequired(config.ConfigPaths.RiskLimitsPath);
@@ -81,6 +84,9 @@ public sealed class LiveRuntime : IAsyncDisposable
             RequireVerifiedProducts = true,
             BrokerOrderQuery = brokerOrderQuery,
             ReconciliationOptions = reconciliationOptions,
+            AccountCatalog = accountCatalog,
+            RequireAccountIdOnOrders = requireAccountIdOnOrders,
+            MarginRiskSnapshotProvider = marginRiskSnapshotProvider,
         });
         kernel.RiskEngine.DisableTrading("Live startup reconciliation required.");
         kernel.AttachStrategy(strategy);

@@ -1,5 +1,6 @@
 namespace QuantTrading.Desktop.ViewModels;
 
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
@@ -9,17 +10,40 @@ using QuantTrading.Domain;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly BacktestApplicationService _backtestService;
+    private readonly TradingApplicationService _tradingService;
     private string _statusText = "Ready";
     private string _resultText = string.Empty;
     private bool _isRunning;
+    private AccountOption? _selectedAccount;
 
-    public MainViewModel(BacktestApplicationService backtestService)
+    public MainViewModel(
+        BacktestApplicationService backtestService,
+        TradingApplicationService tradingService)
     {
         _backtestService = backtestService;
+        _tradingService = tradingService;
+        Accounts = [];
         RunBacktestCommand = new RelayCommand(async _ => await RunBacktestAsync(), _ => !IsRunning);
+        StartMultiAccountDemoCommand = new RelayCommand(async _ => await StartMultiAccountDemoAsync(), _ => !IsRunning);
+        RefreshAccountViewCommand = new RelayCommand(async _ => await RefreshAccountViewAsync(), _ => !IsRunning);
+        SubmitSampleOrderCommand = new RelayCommand(async _ => await SubmitSampleOrderAsync(), _ => !IsRunning && SelectedAccount is not null);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<AccountOption> Accounts { get; }
+
+    public AccountOption? SelectedAccount
+    {
+        get => _selectedAccount;
+        set
+        {
+            if (SetField(ref _selectedAccount, value))
+            {
+                ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
+            }
+        }
+    }
 
     public string StatusText
     {
@@ -41,11 +65,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (SetField(ref _isRunning, value))
             {
                 ((RelayCommand)RunBacktestCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)StartMultiAccountDemoCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)RefreshAccountViewCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
             }
         }
     }
 
     public ICommand RunBacktestCommand { get; }
+
+    public ICommand StartMultiAccountDemoCommand { get; }
+
+    public ICommand RefreshAccountViewCommand { get; }
+
+    public ICommand SubmitSampleOrderCommand { get; }
 
     private async Task RunBacktestAsync()
     {
@@ -75,6 +108,100 @@ public sealed class MainViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             StatusText = "Backtest failed";
+            ResultText = ex.Message;
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+    private async Task StartMultiAccountDemoAsync()
+    {
+        IsRunning = true;
+        StatusText = "Starting multi-broker demo...";
+        try
+        {
+            await _tradingService.StartMultiBrokerDemoAsync(CancellationToken.None).ConfigureAwait(true);
+            Accounts.Clear();
+            foreach (var account in _tradingService.GetTradingAccounts())
+            {
+                Accounts.Add(new AccountOption(account.AccountId, account.DisplayName));
+            }
+
+            SelectedAccount = Accounts.FirstOrDefault();
+            StatusText = "Multi-account demo running";
+            await RefreshAccountViewAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Demo start failed";
+            ResultText = ex.Message;
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+    private Task RefreshAccountViewAsync()
+    {
+        if (SelectedAccount is null)
+        {
+            ResultText = "Select an account.";
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            var accountId = SelectedAccount.AccountId;
+            var positions = _tradingService.GetPositions(accountId);
+            var openOrders = _tradingService.GetOpenOrders(accountId);
+            var snapshot = _tradingService.GetAccountSnapshot(accountId);
+            ResultText =
+                $"Account: {SelectedAccount.DisplayName} ({accountId})\n"
+                + $"Positions: {positions.Count}, Open orders: {openOrders.Count}\n"
+                + $"Equity: {snapshot?.Equity.Value.ToString() ?? "n/a"}\n";
+            StatusText = "Account view refreshed";
+        }
+        catch (Exception ex)
+        {
+            ResultText = ex.Message;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task SubmitSampleOrderAsync()
+    {
+        if (SelectedAccount is null)
+        {
+            return;
+        }
+
+        IsRunning = true;
+        StatusText = "Submitting sample order...";
+        try
+        {
+            var request = new OrderRequest
+            {
+                InstrumentId = new InstrumentId("TX"),
+                Side = OrderSide.Buy,
+                OrderType = OrderType.Limit,
+                Quantity = new Quantity(1),
+                LimitPrice = new Price(20000),
+                StrategyId = new StrategyId("desktop-manual"),
+                AccountId = SelectedAccount.AccountId,
+                ClientOrderId = new ClientOrderId($"ui-{Guid.NewGuid():N}"),
+            };
+            await _tradingService.SubmitManualOrderAsync(request, CancellationToken.None).ConfigureAwait(true);
+            await Task.Delay(50, CancellationToken.None).ConfigureAwait(true);
+            await RefreshAccountViewAsync().ConfigureAwait(true);
+            StatusText = "Order submitted";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Order failed";
             ResultText = ex.Message;
         }
         finally

@@ -14,6 +14,6 @@ internal sealed class ChannelOutboundExecutionSink : IOutboundExecutionSink
     public void EnqueueSubmit(Order order) =>
         _writer.TryWrite(new OutboundSubmitIntent(order));
 
-    public void EnqueueCancel(OrderId orderId) =>
-        _writer.TryWrite(new OutboundCancelIntent(orderId));
+    public void EnqueueCancel(OrderId orderId, BrokerClientId executionClientId) =>
+        _writer.TryWrite(new OutboundCancelIntent(orderId, executionClientId));
 }

@@ -8,7 +8,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
+    <ProjectReference Include="..\QuantTrading.Adapters.Example\QuantTrading.Adapters.Example.csproj" />
     <ProjectReference Include="..\QuantTrading.Adapters.Fubon\QuantTrading.Adapters.Fubon.csproj" />
+    <ProjectReference Include="..\QuantTrading.BrokerRouting\QuantTrading.BrokerRouting.csproj" />
     <ProjectReference Include="..\QuantTrading.Persistence\QuantTrading.Persistence.csproj" />
     <ProjectReference Include="..\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
     <ProjectReference Include="..\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />

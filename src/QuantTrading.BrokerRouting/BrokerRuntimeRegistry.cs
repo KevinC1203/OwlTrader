@@ -1,0 +1,61 @@
+namespace QuantTrading.BrokerRouting;
+
+using QuantTrading.Abstractions;
+using QuantTrading.Domain;
+using QuantTrading.Execution;
+using QuantTrading.Portfolio;
+using QuantTrading.Risk;
+
+public sealed class BrokerRuntimeRegistry
+{
+    private readonly Dictionary<BrokerClientId, IExecutionClient> _execution = new();
+    private readonly Dictionary<BrokerClientId, IDataClient> _marketData = new();
+    private readonly Dictionary<BrokerClientId, IBrokerOrderQuery> _orderQueries = new();
+    private readonly Dictionary<BrokerClientId, IBrokerPositionQuery> _positionQueries = new();
+    private readonly Dictionary<BrokerClientId, IMarginRiskSnapshotProvider> _marginProviders = new();
+
+    public void Register(
+        BrokerClientId clientId,
+        IExecutionClient execution,
+        IDataClient? marketData = null,
+        IBrokerOrderQuery? orderQuery = null,
+        IBrokerPositionQuery? positionQuery = null,
+        IMarginRiskSnapshotProvider? marginProvider = null)
+    {
+        _execution[clientId] = execution;
+        if (marketData is not null)
+        {
+            _marketData[clientId] = marketData;
+        }
+
+        if (orderQuery is not null)
+        {
+            _orderQueries[clientId] = orderQuery;
+        }
+
+        if (positionQuery is not null)
+        {
+            _positionQueries[clientId] = positionQuery;
+        }
+
+        if (marginProvider is not null)
+        {
+            _marginProviders[clientId] = marginProvider;
+        }
+    }
+
+    public RoutingExecutionClient CreateRoutingExecutionClient(IAccountBindingCatalog catalog) =>
+        new(_execution, catalog);
+
+    public AccountMarketDataRouter CreateAccountMarketDataRouter(IAccountBindingCatalog catalog) =>
+        new(_marketData, catalog);
+
+    public CompositeBrokerOrderQuery CreateCompositeOrderQuery(IAccountBindingCatalog catalog) =>
+        new(_orderQueries, catalog);
+
+    public CompositeBrokerPositionQuery CreateCompositePositionQuery(IAccountBindingCatalog catalog) =>
+        new(_positionQueries, catalog);
+
+    public CompositeMarginRiskSnapshotProvider CreateCompositeMarginProvider(IAccountBindingCatalog catalog) =>
+        new(_marginProviders, catalog);
+}

@@ -2,7 +2,7 @@
 
 狀態：**Approved v1.0**（參考實作）  
 資料來源：https://www.fbs.com.tw/TradeAPI/llms.txt 及下期貨交易文件（2026-12-10 查閱；索引列 SDK v2.5.0）  
-對應專案：`QuantTrading.Adapters.Fubon`（Live 實作；CI 使用 Fixture）  
+對應專案：`QuantTrading.Adapters.Fubon`（Live：`FubonNeoExecutionClient` + SDK v2.5.0；CI 使用 Fixture）  
 核心委託規則： [REQ-002](../requirements/REQ-002-order-management.md)
 
 ## 1. 呼叫與回報

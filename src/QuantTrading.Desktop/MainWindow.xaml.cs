@@ -11,8 +11,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         var repoRoot = FindRepoRoot() ?? Directory.GetCurrentDirectory();
-        var service = BacktestHostFactory.CreateDefault(repoRoot);
-        DataContext = new MainViewModel(service);
+        var backtest = BacktestHostFactory.CreateDefault(repoRoot);
+        var trading = new TradingApplicationService();
+        DataContext = new MainViewModel(backtest, trading);
     }
 
     private static string? FindRepoRoot()

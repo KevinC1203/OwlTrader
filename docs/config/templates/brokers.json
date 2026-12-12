@@ -1,0 +1,16 @@
+{
+  "_comment": "All keys required for Live multi-broker bootstrap. No code defaults. Copy and fill before deploy.",
+  "brokers": [
+    {
+      "clientId": null,
+      "adapter": null,
+      "venue": null,
+      "supportsMarginQuery": null,
+      "supportsSequenceGapDetection": null,
+      "filledHistoryMaxDays": null,
+      "reportedOrderRatePerSecond": null,
+      "reportedAccountQueryRatePerSecond": null,
+      "connectionRef": null
+    }
+  ]
+}

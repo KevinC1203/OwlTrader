@@ -7,5 +7,5 @@ public interface IOutboundExecutionSink
 {
     void EnqueueSubmit(Order order);
 
-    void EnqueueCancel(OrderId orderId);
+    void EnqueueCancel(OrderId orderId, BrokerClientId executionClientId);
 }

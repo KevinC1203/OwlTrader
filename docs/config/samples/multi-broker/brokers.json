@@ -1,0 +1,15 @@
+{
+  "brokers": [
+    {
+      "clientId": "example-sim",
+      "adapter": "example",
+      "venue": "SIM",
+      "supportsMarginQuery": true,
+      "supportsSequenceGapDetection": false,
+      "filledHistoryMaxDays": 7,
+      "reportedOrderRatePerSecond": 100,
+      "reportedAccountQueryRatePerSecond": 100,
+      "connectionRef": null
+    }
+  ]
+}
