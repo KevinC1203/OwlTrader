@@ -128,3 +128,11 @@ public enum RolloverPolicyKind
 {
     TradingDaysBeforeExpiry = 0,
 }
+
+/// <summary>TAIFFEX day vs night session per REQ-002 MarketType.</summary>
+public enum TradingMarketType
+{
+    Unknown = 0,
+    FutureDay = 1,
+    FutureNight = 2,
+}
