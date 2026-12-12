@@ -26,6 +26,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RunBacktestCommand = new RelayCommand(async _ => await RunBacktestAsync(), _ => !IsRunning);
         StartMultiAccountDemoCommand = new RelayCommand(async _ => await StartMultiAccountDemoAsync(), _ => !IsRunning);
         RefreshAccountViewCommand = new RelayCommand(async _ => await RefreshAccountViewAsync(), _ => !IsRunning);
+        SubscribeSampleMarketDataCommand = new RelayCommand(async _ => await SubscribeSampleMarketDataAsync(), _ => !IsRunning && SelectedAccount is not null);
         SubmitSampleOrderCommand = new RelayCommand(async _ => await SubmitSampleOrderAsync(), _ => !IsRunning && SelectedAccount is not null);
     }
 
@@ -40,6 +41,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             if (SetField(ref _selectedAccount, value))
             {
+                ((RelayCommand)SubscribeSampleMarketDataCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
             }
         }
@@ -67,6 +69,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ((RelayCommand)RunBacktestCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)StartMultiAccountDemoCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)RefreshAccountViewCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)SubscribeSampleMarketDataCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
             }
         }
@@ -77,6 +80,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICommand StartMultiAccountDemoCommand { get; }
 
     public ICommand RefreshAccountViewCommand { get; }
+
+    public ICommand SubscribeSampleMarketDataCommand { get; }
 
     public ICommand SubmitSampleOrderCommand { get; }
 
@@ -170,6 +175,38 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
 
         return Task.CompletedTask;
+    }
+
+    private async Task SubscribeSampleMarketDataAsync()
+    {
+        if (SelectedAccount is null)
+        {
+            return;
+        }
+
+        IsRunning = true;
+        StatusText = "Subscribing market data...";
+        try
+        {
+            await _tradingService
+                .SubscribeMarketDataAsync(
+                    SelectedAccount.AccountId,
+                    new InstrumentId("TX"),
+                    MarketDataType.Trade,
+                    CancellationToken.None)
+                .ConfigureAwait(true);
+            StatusText = "Subscribed TX trade for selected account";
+            ResultText = $"Subscribed {SelectedAccount.DisplayName} → TX trade feed (example adapter posts one tick).";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Subscribe failed";
+            ResultText = ex.Message;
+        }
+        finally
+        {
+            IsRunning = false;
+        }
     }
 
     private async Task SubmitSampleOrderAsync()

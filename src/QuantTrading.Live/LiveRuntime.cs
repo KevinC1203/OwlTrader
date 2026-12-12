@@ -62,7 +62,8 @@ public sealed class LiveRuntime : IAsyncDisposable
         IBrokerPositionQuery? brokerPositionQuery = null,
         IAccountBindingCatalog? accountCatalog = null,
         bool requireAccountIdOnOrders = false,
-        IMarginRiskSnapshotProvider? marginRiskSnapshotProvider = null)
+        IMarginRiskSnapshotProvider? marginRiskSnapshotProvider = null,
+        IAccountRiskLimitsProvider? accountRiskLimitsProvider = null)
     {
         ValidateLiveConfigOrThrow(config.ConfigPaths);
         var riskDocument = RiskLimitsFile.LoadRequired(config.ConfigPaths.RiskLimitsPath);
@@ -76,6 +77,7 @@ public sealed class LiveRuntime : IAsyncDisposable
             Clock = new LiveClock(),
             AccountId = config.AccountId,
             RiskLimits = riskLimits,
+            AccountRiskLimitsProvider = accountRiskLimitsProvider,
             ShutdownToken = CancellationToken.None,
             ExecutionClient = executionClient,
             EventJournal = journal,

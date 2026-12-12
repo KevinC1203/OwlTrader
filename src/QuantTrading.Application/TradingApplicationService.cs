@@ -12,6 +12,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private SimulationRuntime? _simulation;
     private LiveRuntime? _live;
     private IAccountBindingCatalog? _accountCatalog;
+    private IAccountMarketDataClient? _marketDataClient;
     private bool _requireAccountIdOnOrders;
 
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
@@ -24,6 +25,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
     {
         _live?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _accountCatalog = null;
+        _marketDataClient = null;
         _requireAccountIdOnOrders = false;
         _live = LiveRuntime.Create(
             new Strategies.NoOpLiveStrategy(),
@@ -32,26 +34,42 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return _live.RunAsync(cancellationToken);
     }
 
-    public async Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken)
+    public Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken)
     {
-        await StopAsync(cancellationToken).ConfigureAwait(false);
         var root = RepoLayout.FindRepositoryRoot();
-        var holder = new KernelIngressHolder();
-        var paths = new MultiBrokerLivePaths
+        var paths = new MultiBrokerApplicationPaths
         {
             BrokersJsonPath = Path.Combine(root, "docs", "config", "samples", "multi-broker", "brokers.json"),
             AccountsJsonPath = Path.Combine(root, "docs", "config", "samples", "multi-broker", "accounts.json"),
-            TradingPaths = new Live.LiveTradingConfigPaths
-            {
-                InstrumentsConfigPath = Path.Combine(root, "docs", "config", "instruments.taifex.json"),
-                RiskLimitsPath = Path.Combine(root, "docs", "config", "risk.limits.paper.example.json"),
-                HolidayCalendarPath = Path.Combine(root, "docs", "config", "taifex-holidays-2026.json"),
-            },
+            InstrumentsConfigPath = Path.Combine(root, "docs", "config", "instruments.taifex.json"),
+            RiskLimitsPath = Path.Combine(root, "docs", "config", "risk.limits.paper.example.json"),
+            HolidayCalendarPath = Path.Combine(root, "docs", "config", "taifex-holidays-2026.json"),
             EventJournalDbPath = Path.Combine(Path.GetTempPath(), $"owl-demo-{Guid.NewGuid():N}.db"),
+        };
+        return StartMultiBrokerAsync(paths, cancellationToken);
+    }
+
+    public async Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        await StopAsync(cancellationToken).ConfigureAwait(false);
+
+        var holder = new KernelIngressHolder();
+        var livePaths = new MultiBrokerLivePaths
+        {
+            BrokersJsonPath = paths.BrokersJsonPath,
+            AccountsJsonPath = paths.AccountsJsonPath,
+            EventJournalDbPath = paths.EventJournalDbPath,
+            TradingPaths = new LiveTradingConfigPaths
+            {
+                InstrumentsConfigPath = paths.InstrumentsConfigPath,
+                RiskLimitsPath = paths.RiskLimitsPath,
+                HolidayCalendarPath = paths.HolidayCalendarPath,
+            },
         };
 
         var components = MultiBrokerLiveBootstrap.Create(
-            paths,
+            livePaths,
             new Strategies.NoOpLiveStrategy(),
             holder.PostExecution,
             holder.PostMarket,
@@ -60,9 +78,21 @@ public sealed class TradingApplicationService : ITradingApplicationService
         holder.Kernel = components.Runtime.Kernel;
         _live = components.Runtime;
         _accountCatalog = components.Catalog;
+        _marketDataClient = components.MarketDataRouter;
         _requireAccountIdOnOrders = true;
         await _live.Kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         _live.EnableTradingAfterReconcile();
+    }
+
+    public Task SubscribeMarketDataAsync(
+        AccountId accountId,
+        InstrumentId instrumentId,
+        MarketDataType dataType,
+        CancellationToken cancellationToken)
+    {
+        var client = _marketDataClient
+            ?? throw new InvalidOperationException("Market data routing requires multi-broker live runtime.");
+        return client.SubscribeAsync(accountId, instrumentId, dataType, cancellationToken);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -80,6 +110,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
         }
 
         _accountCatalog = null;
+        _marketDataClient = null;
         _requireAccountIdOnOrders = false;
     }
 

@@ -78,6 +78,7 @@ public static class BrokerConfigDocuments
                 ExecutionClientId = new BrokerClientId(RequireString(element, "executionClientId")),
                 DataClientId = new BrokerClientId(RequireString(element, "dataClientId")),
                 LiveTradingEnabled = RequireBool(element, "liveTradingEnabled"),
+                RiskLimitsRef = TryGetOptionalString(element, "riskLimitsRef"),
             });
         }
 
@@ -118,5 +119,21 @@ public static class BrokerConfigDocuments
         }
 
         return value;
+    }
+
+    private static string? TryGetOptionalString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var prop) || prop.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (prop.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidOperationException($"Property '{name}' must be a string or null.");
+        }
+
+        var value = prop.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 }

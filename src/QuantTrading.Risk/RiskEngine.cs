@@ -7,7 +7,7 @@ using QuantTrading.Domain;
 public sealed class RiskEngine : IRiskEngine
 {
     private readonly TradingCache _cache;
-    private readonly RiskLimits _limits;
+    private readonly IAccountRiskLimitsProvider _limitsProvider;
     private readonly Func<UtcNanoseconds> _clock;
     private readonly MarketDataCache? _marketData;
     private readonly Func<TradingSessionKind>? _sessionKind;
@@ -23,9 +23,26 @@ public sealed class RiskEngine : IRiskEngine
         MarketDataCache? marketData = null,
         Func<TradingSessionKind>? sessionKind = null,
         IMarginRiskSnapshotProvider? marginProvider = null)
+        : this(
+            cache,
+            new FixedAccountRiskLimitsProvider(limits),
+            clock,
+            marketData,
+            sessionKind,
+            marginProvider)
+    {
+    }
+
+    public RiskEngine(
+        TradingCache cache,
+        IAccountRiskLimitsProvider limitsProvider,
+        Func<UtcNanoseconds> clock,
+        MarketDataCache? marketData = null,
+        Func<TradingSessionKind>? sessionKind = null,
+        IMarginRiskSnapshotProvider? marginProvider = null)
     {
         _cache = cache;
-        _limits = limits;
+        _limitsProvider = limitsProvider;
         _clock = clock;
         _marketData = marketData;
         _sessionKind = sessionKind;
@@ -43,8 +60,9 @@ public sealed class RiskEngine : IRiskEngine
         }
 
         var accountId = request.AccountId ?? new AccountId("default");
+        var limits = _limitsProvider.GetLimits(accountId);
         var signedPosition = GetSignedPosition(accountId, request.InstrumentId);
-        if (IsDailyLossBreached(accountId) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
+        if (IsDailyLossBreached(accountId, limits) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
         {
             return RiskCheckResult.Reject(
                 "MAX_DAILY_LOSS",
@@ -53,36 +71,36 @@ public sealed class RiskEngine : IRiskEngine
                 "MaxDailyLossTwd");
         }
 
-        if (!TryConsumeOrderRate(now, out var rateReason))
+        if (!TryConsumeOrderRate(now, limits, out var rateReason))
         {
             return RiskCheckResult.Reject("ORDER_RATE", rateReason, now, "OrderRatePerSecond");
         }
 
-        if (request.Quantity.Value > _limits.MaxOrderQuantity)
+        if (request.Quantity.Value > limits.MaxOrderQuantity)
         {
             return RiskCheckResult.Reject(
                 "MAX_ORDER_QTY",
-                $"Order quantity {request.Quantity.Value} exceeds limit {_limits.MaxOrderQuantity}.",
+                $"Order quantity {request.Quantity.Value} exceeds limit {limits.MaxOrderQuantity}.",
                 now,
                 "MaxOrderQuantity");
         }
 
         var exposure = CalculateSignedExposure(accountId, request.InstrumentId, request.Side, request.Quantity.Value);
-        if (Math.Abs(exposure) > _limits.MaxNetPosition)
+        if (Math.Abs(exposure) > limits.MaxNetPosition)
         {
             return RiskCheckResult.Reject(
                 "MAX_POSITION",
-                $"Projected exposure {exposure} exceeds max net position {_limits.MaxNetPosition}.",
+                $"Projected exposure {exposure} exceeds max net position {limits.MaxNetPosition}.",
                 now,
                 "MaxNetPosition");
         }
 
-        if (!TryValidateMarginUtilization(accountId, out var marginReason))
+        if (!TryValidateMarginUtilization(accountId, limits, out var marginReason))
         {
             return RiskCheckResult.Reject("MARGIN_UTILIZATION", marginReason, now, "MarginUtilizationMaxPct");
         }
 
-        if (!TryValidateQuoteFreshness(request.InstrumentId, now, out var staleReason))
+        if (!TryValidateQuoteFreshness(request.InstrumentId, now, limits, out var staleReason))
         {
             return RiskCheckResult.Reject("STALE_QUOTE", staleReason, now);
         }
@@ -121,9 +139,9 @@ public sealed class RiskEngine : IRiskEngine
         return RiskCheckResult.Accept(now);
     }
 
-    private bool IsDailyLossBreached(AccountId accountId)
+    private static bool IsDailyLossBreached(AccountId accountId, RiskLimits limits)
     {
-        if (_limits.MaxDailyLossTwd <= 0)
+        if (limits.MaxDailyLossTwd <= 0)
         {
             return false;
         }
@@ -134,7 +152,7 @@ public sealed class RiskEngine : IRiskEngine
             totalPnl += position.RealizedPnL.Value + position.UnrealizedPnL.Value;
         }
 
-        return totalPnl <= -_limits.MaxDailyLossTwd;
+        return totalPnl <= -limits.MaxDailyLossTwd;
     }
 
     private static bool IsReduceOnlyOrder(decimal signedPosition, OrderSide side, decimal quantity)
@@ -173,10 +191,10 @@ public sealed class RiskEngine : IRiskEngine
         };
     }
 
-    private bool TryConsumeOrderRate(UtcNanoseconds now, out string reason)
+    private bool TryConsumeOrderRate(UtcNanoseconds now, RiskLimits limits, out string reason)
     {
         reason = string.Empty;
-        if (_limits.OrderRatePerSecond <= 0)
+        if (limits.OrderRatePerSecond <= 0)
         {
             return true;
         }
@@ -187,7 +205,7 @@ public sealed class RiskEngine : IRiskEngine
             _orderRateTimestampsNs.Dequeue();
         }
 
-        var limit = (int)Math.Floor(_limits.OrderRatePerSecond);
+        var limit = (int)Math.Floor(limits.OrderRatePerSecond);
         if (_orderRateTimestampsNs.Count >= limit)
         {
             reason = $"Order rate exceeds {limit} per second.";
@@ -198,7 +216,7 @@ public sealed class RiskEngine : IRiskEngine
         return true;
     }
 
-    private bool TryValidateMarginUtilization(AccountId accountId, out string reason)
+    private bool TryValidateMarginUtilization(AccountId accountId, RiskLimits limits, out string reason)
     {
         reason = string.Empty;
         var snapshot = _marginProvider?.TryGetSnapshot(accountId);
@@ -207,12 +225,12 @@ public sealed class RiskEngine : IRiskEngine
             return true;
         }
 
-        var maxMargin = snapshot.Equity * _limits.MarginUtilizationMaxPct / 100m;
+        var maxMargin = snapshot.Equity * limits.MarginUtilizationMaxPct / 100m;
         if (snapshot.EstimatedTotalMargin > maxMargin)
         {
             reason =
                 $"Estimated margin {snapshot.EstimatedTotalMargin} exceeds "
-                + $"{_limits.MarginUtilizationMaxPct}% of equity {snapshot.Equity}.";
+                + $"{limits.MarginUtilizationMaxPct}% of equity {snapshot.Equity}.";
             return false;
         }
 
@@ -255,7 +273,11 @@ public sealed class RiskEngine : IRiskEngine
         return shortExposure;
     }
 
-    private bool TryValidateQuoteFreshness(InstrumentId instrumentId, UtcNanoseconds now, out string reason)
+    private bool TryValidateQuoteFreshness(
+        InstrumentId instrumentId,
+        UtcNanoseconds now,
+        RiskLimits limits,
+        out string reason)
     {
         reason = string.Empty;
         if (_marketData is null)
@@ -281,8 +303,8 @@ public sealed class RiskEngine : IRiskEngine
         var ageSeconds = (now.Value - reference.Value.Value) / 1_000_000_000.0;
         var session = _sessionKind?.Invoke() ?? TradingSessionKind.Day;
         var limit = session == TradingSessionKind.Night
-            ? _limits.StaleQuoteSecondsNight
-            : _limits.StaleQuoteSecondsDay;
+            ? limits.StaleQuoteSecondsNight
+            : limits.StaleQuoteSecondsDay;
         if (ageSeconds > limit)
         {
             reason = $"Market data age {ageSeconds:F1}s exceeds stale limit {limit}s.";

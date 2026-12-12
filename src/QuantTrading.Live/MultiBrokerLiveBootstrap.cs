@@ -43,6 +43,12 @@ public static class MultiBrokerLiveBootstrap
 
         var loaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
         var catalog = new AccountBindingCatalog(loaded.Accounts, loaded.Brokers);
+        var accountsDirectory = Path.GetDirectoryName(Path.GetFullPath(paths.AccountsJsonPath))
+            ?? throw new InvalidOperationException("accounts.json path must include a directory.");
+        var accountRiskLimits = AccountRiskLimitsCatalog.LoadRequired(
+            paths.TradingPaths.RiskLimitsPath,
+            loaded.Accounts,
+            accountsDirectory);
         BrokerLiveStartupValidator.ValidateMarginQuerySupport(catalog, marginCheckEnabled);
 
         var registry = new BrokerRuntimeRegistry();
@@ -86,7 +92,8 @@ public static class MultiBrokerLiveBootstrap
             brokerPositionQuery: positionQuery,
             accountCatalog: catalog,
             requireAccountIdOnOrders: true,
-            marginRiskSnapshotProvider: marginProvider);
+            marginRiskSnapshotProvider: marginProvider,
+            accountRiskLimitsProvider: accountRiskLimits);
 
         return new Components(runtime, catalog, marketRouter, registry);
     }
