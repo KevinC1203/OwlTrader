@@ -1,0 +1,12 @@
+{
+  "_comment": "Bounded reconciliation for Unknown orders. No code defaults.",
+  "maxQueryAttempts": null,
+  "queryIntervalMs": null,
+  "escalateToManualAfterAttempts": null,
+  "filledHistoryMaxDays": null,
+  "integration": {
+    "fubon": {
+      "verified": false
+    }
+  }
+}

@@ -18,6 +18,8 @@ Read this first, then the spec and trading-rule documents under `docs/`.
 | [docs/decisions/ADR-*.md](docs/decisions/) | Architecture decisions (check **Status**: Accepted vs Proposed) |
 | [docs/testing/README.md](docs/testing/README.md) | Order state matrix, invariants, golden tests (REQ-008–010) |
 | [docs/config/instruments.taifex.json](docs/config/instruments.taifex.json) | Tradable instruments and limits (REQ-000) |
+| [docs/requirements/REQ-011-broker-adapters.md](docs/requirements/REQ-011-broker-adapters.md) | Broker adapter ports, ingress, capabilities (REQ-011) |
+| [docs/integrations/README.md](docs/integrations/README.md) | Vendor integration mapping and VALIDATION gates |
 
 Do not invent behavior that these files do not define. If something is missing, stop and ask.
 

@@ -1,0 +1,35 @@
+# 券商整合文件（Integrations）
+
+狀態索引與 **VALIDATION** 政策。核心需求見 [`docs/requirements/`](../requirements/)；adapter 契約見 [REQ-011](../requirements/REQ-011-broker-adapters.md)。
+
+## 索引
+
+| 整合 | 文件 | 狀態 | SDK／備註 |
+|---|---|---|---|
+| 富邦行情 | [fubon-market-data.md](fubon-market-data.md) | Approved v1.0 | 富邦期貨 WebSocket；試撮需 v1.1 / SDK ≥ 2.2.9 |
+| 富邦交易 | [fubon-execution.md](fubon-execution.md) | Approved v1.0 | 富邦新一代期貨 API（C#）；索引 https://www.fbs.com.tw/TradeAPI/llms.txt |
+
+未列於上表之券商：須新增 `fubon-*.md` 同等結構之 integration、新 `QuantTrading.Adapters.*` 專案，並更新本索引。
+
+## 與核心 REQ 的分工
+
+| 層級 | 內容 |
+|---|---|
+| REQ-000～006、008～010 | 領域行為、驗收、不變量；**不含** vendor API 名稱 |
+| REQ-011 | Port、ingress、capability、執行緒規則 |
+| Integration | REST/WebSocket、status 碼、速率限制、錯誤訊息表、symbol 轉換、去重鍵實作 |
+| Config templates | 必填閾值與限額鍵名 |
+
+## VALIDATION（上線前檢核）
+
+部分行為無法僅憑文件定案，各 integration 文末列 **VALIDATION** 清單。  
+規則：
+
+1. 檢核項使用 `VALIDATION:` 前綴，**不使用** `[TBD]`。
+2. 未完成檢核前，`integration.fubon.verified`（或未來同等鍵）須為 `false`；Application 拒絕 **Live** 實盤送單。
+3. 完成後由負責人改為 `verified=true` 並留存證據（日誌片段、對帳截圖、測試帳號紀錄）。
+
+## 版本政策
+
+- 記錄查閱日期與 SDK 版本於各 integration 文首。
+- vendor 升級 SDK 時：先跑 integration 內對照表與 VALIDATION，再升 `verified`。
