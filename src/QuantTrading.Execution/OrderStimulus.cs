@@ -14,4 +14,5 @@ public enum OrderStimulus
     SessionExpired = 9,
     RemainderCanceled = 10,
     ReconciledFromUnknown = 11,
+    ReconciliationOutcomeApplied = 12,
 }

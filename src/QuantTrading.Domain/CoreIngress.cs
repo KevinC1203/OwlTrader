@@ -33,3 +33,20 @@ public sealed record BrokerCancelSucceededIngress(OrderId OrderId) : IExecutionI
 public sealed record BrokerCancelFailedIngress(OrderId OrderId) : IExecutionIngressEvent;
 
 public sealed record BrokerFillReceivedIngress(Fill Fill, string DeduplicationKey) : IExecutionIngressEvent;
+
+/// <summary>Broker timeout, status 9, unmapped status, or ambiguous cancel (REQ-002 §3.0, §5).</summary>
+public sealed record BrokerOrderUnknownIngress(OrderId OrderId, string? Reason = null) : IExecutionIngressEvent;
+
+/// <summary>IOC/FOK remainder or status 40 — remainder canceled without full fill trail yet (REQ-002 §4.2).</summary>
+public sealed record BrokerRemainderCanceledIngress(OrderId OrderId) : IExecutionIngressEvent;
+
+/// <summary>Event 300 — mark all broker-submitted working orders Unknown; halt new orders until reconcile.</summary>
+public sealed record BrokerConnectionLostIngress(string? Reason = null) : IExecutionIngressEvent;
+
+/// <summary>Reconciliation could not resolve an Unknown order after bounded retries (REQ-002 §5).</summary>
+public sealed record OrderReconciliationEscalatedIngress(OrderId OrderId, string Reason) : IExecutionIngressEvent;
+
+/// <summary>Apply a broker query snapshot to an Unknown order (fills posted separately).</summary>
+public sealed record BrokerOrderReconciledIngress(
+    OrderId OrderId,
+    OrderReconciliationTarget Target) : IExecutionIngressEvent;
