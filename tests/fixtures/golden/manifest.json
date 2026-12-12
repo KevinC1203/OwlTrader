@@ -11,7 +11,15 @@
     {
       "path": "instruments.snapshot.json",
       "sha256": "c6860fd8dbfff257569597e418a0bc39b6df60928126444c091777b4d0002f35"
+    },
+    {
+      "path": "expected/backtest_tx_limit_first_bar.snapshot.json",
+      "sha256": "c65421b902f40dd742279c2a6f19813c3fbd705ed337e4ee719df67c6c941410"
     }
   ],
-  "goldenExpected": null
+  "goldenExpected": {
+    "goldenId": "GLD-BT-01",
+    "path": "expected/backtest_tx_limit_first_bar.snapshot.json",
+    "sha256": "c65421b902f40dd742279c2a6f19813c3fbd705ed337e4ee719df67c6c941410"
+  }
 }

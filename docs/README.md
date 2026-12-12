@@ -35,7 +35,7 @@
 Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控、部位、事件處理）；**成交環境**（成交模型、延遲、滑價、排隊）由各模式的 adapter 與模型負責，不得假設回測與實盤成交相同。不得在 adapter 或 UI 複製一套委託／部位邏輯。
 
 ## 本版範圍
-台灣期貨單式契約、單一帳號、富邦新一代 API（C#）。不含選擇權、價差單、改單。
+台灣期貨單式契約；單一 Trading Core 內可並行多帳號／多上手（ADR-007）；參考上手為富邦新一代 API（C#）。不含選擇權、價差單、改單。
 可交易商品由商品規格設定決定（REQ-000），程式不得寫死商品代號或規格值。
 
 ## 測試與決策文件
@@ -53,7 +53,7 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 
 ## 治理核准紀錄
 
-- **2026-12-12（Asia/Taipei）**：ADR-001～006 標為 Accepted；REQ-000～011 與架構規格（`ARCHITECTURE` 等）標為 Approved（REQ-011／integration 文件見上表）。`[TBD]` 未填寫前仍依本文件 §給 AI 的規則拒絕啟動。
+- **2026-12-12（Asia/Taipei）**：ADR-001～007 標為 Accepted；REQ-000～011 與架構規格（`ARCHITECTURE` 等）標為 Approved（REQ-011／integration 文件見上表）。`[TBD]` 未填寫前仍依本文件 §給 AI 的規則拒絕啟動。
 - **2026-12-12（Asia/Taipei）**：`[TBD]` 決策建議見 [`docs/governance/TBD-RESOLUTION-PROPOSALS.md`](governance/TBD-RESOLUTION-PROPOSALS.md)；富邦 paper 實測見 [`docs/testing/fubon-paper-evidence.md`](testing/fubon-paper-evidence.md)。
 
 ## 建議實作順序

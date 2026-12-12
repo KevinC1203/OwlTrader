@@ -67,13 +67,13 @@ REQ-002 is **Approved v0.2** (2026-12-12 Asia/Taipei). Its tables are the bindin
 
 ## MVP scope (summary)
 
-- Taiwan futures **single-leg**, **single account**, **Fubon Neo API (C#)**.
+- Taiwan futures **single-leg**; **multiple `AccountId`s in one Trading Core** (ADR-007); reference live adapter **Fubon Neo API (C#)**.
 - No options, spreads, or amend/replace orders in this version.
 - Instrument definitions come from **REQ-000 + `instruments.taifex.json`** — never hard-code symbols or tick sizes in code.
 
 Suggested build order (`docs/README.md`):
 
-`REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006` (ADR-001～006 Accepted as of 2026-12-12)
+`REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006` (ADR-001～007 Accepted as of 2026-12-12)
 
 ## Design principles (must follow)
 

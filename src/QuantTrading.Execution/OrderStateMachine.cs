@@ -134,6 +134,11 @@ public static class OrderStateMachine
             return Invalid(order, "Fill is not allowed before submit.");
         }
 
+        if (order.Status == OrderStatus.PendingCancel)
+        {
+            return NoChange(order);
+        }
+
         var newFilled = order.FilledQuantity.Value + fillQuantityDelta;
         if (newFilled > order.OriginalQuantity.Value)
         {

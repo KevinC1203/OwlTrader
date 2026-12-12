@@ -1,0 +1,13 @@
+{
+  "goldenId": "GLD-BT-01",
+  "strategy": "limit-next-bar",
+  "instrument": "TX-202401",
+  "manifestLines": [
+    "SUBMIT Limit 1",
+    "ACCEPTED bt-btlimit001",
+    "BAR 1704157200000000000 C=18005",
+    "FILL 1@18001",
+    "BAR 1704157260000000000 C=18015",
+    "BAR 1704157320000000000 C=18010"
+  ]
+}
