@@ -28,7 +28,7 @@ public sealed class TradingCache
                 and not OrderStatus.Expired)
             .ToList();
 
-    public IEnumerable<Order> GetAllOrders() => _orders.Values;
+    public IReadOnlyList<Order> GetAllOrders() => [.. _orders.Values];
 
     public void UpsertPosition(Position position)
     {

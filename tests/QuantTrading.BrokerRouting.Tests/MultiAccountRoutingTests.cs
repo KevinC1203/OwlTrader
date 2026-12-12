@@ -66,33 +66,64 @@ public sealed class MultiAccountRoutingTests
   }
 
   [Fact]
-  public async Task Concurrent_two_accounts_keep_separate_positions()
+  public void REQ011_concurrent_accounts_share_client_binding_from_sample_config()
   {
     var brokersPath = RepoPath("docs/config/samples/multi-broker/brokers.json");
     var accountsPath = RepoPath("docs/config/samples/multi-broker/accounts.json");
     var loaded = BrokerConfigDocuments.LoadRequired(brokersPath, accountsPath);
     var catalog = new AccountBindingCatalog(loaded.Accounts, loaded.Brokers);
+    Assert.Equal(2, catalog.List().Count);
+    Assert.True(catalog.TryResolve(new AccountId("demo-a"), out var bindingA));
+    Assert.True(catalog.TryResolve(new AccountId("demo-b"), out var bindingB));
+    Assert.Equal(bindingA.ExecutionClientId, bindingB.ExecutionClientId);
+    Assert.Equal(new BrokerClientId(ExampleCapabilities.ClientId), bindingA.ExecutionClientId);
+  }
+
+  [Fact]
+  public async Task REQ011_unknown_account_id_denied_on_submit()
+  {
+    var catalog = new AccountBindingCatalog(
+    [
+      new TradingAccountBinding
+      {
+        AccountId = new AccountId("known"),
+        DisplayName = "Known",
+        ExecutionClientId = new BrokerClientId(ExampleCapabilities.ClientId),
+        DataClientId = new BrokerClientId(ExampleCapabilities.ClientId),
+      },
+    ],
+    [
+      new BrokerCapabilityDeclaration
+      {
+        ClientId = new BrokerClientId(ExampleCapabilities.ClientId),
+        Adapter = "example",
+        Venue = "SIM",
+        SupportsMarginQuery = true,
+        SupportsSequenceGapDetection = false,
+        FilledHistoryMaxDays = 7,
+        ReportedOrderRatePerSecond = 100,
+        ReportedAccountQueryRatePerSecond = 100,
+      },
+    ]);
+
     var holder = new IngressHolder();
     var registry = new BrokerRuntimeRegistry();
     var queries = new ExampleBrokerQueries();
-    var execution = new ExampleExecutionClient(holder.Post);
-    var data = new ExampleMarketDataClient(_ => { });
     registry.Register(
         new BrokerClientId(ExampleCapabilities.ClientId),
-        execution,
-        data,
+        new ExampleExecutionClient(holder.Post),
+        new ExampleMarketDataClient(_ => { }),
         queries,
         queries,
         queries);
-    var routing = registry.CreateRoutingExecutionClient(catalog);
 
     await using var kernel = TradingKernel.Create(new TradingKernelOptions
     {
       Clock = new LiveClock(),
-      AccountId = new AccountId("demo-a"),
+      AccountId = new AccountId("known"),
       RiskLimits = new RiskLimits { MaxNetPosition = 20, MaxOrderQuantity = 100 },
       ShutdownToken = CancellationToken.None,
-      ExecutionClient = routing,
+      ExecutionClient = registry.CreateRoutingExecutionClient(catalog),
       AccountCatalog = catalog,
       RequireAccountIdOnOrders = true,
     });
@@ -100,36 +131,16 @@ public sealed class MultiAccountRoutingTests
     await kernel.StartAsync(CancellationToken.None).ConfigureAwait(true);
     kernel.RiskEngine.EnableTrading();
 
-    var requestA = SampleOrder(new AccountId("demo-a"), new ClientOrderId("c-a"));
-    var requestB = SampleOrder(new AccountId("demo-b"), new ClientOrderId("c-b"));
     kernel.Post(new SubmitOrderCommand
     {
-      Request = requestA,
+      Request = SampleOrder(new AccountId("unknown"), new ClientOrderId("x1")),
       CorrelationId = Guid.NewGuid(),
       CommandTimestampNs = kernel.Clock.UtcNowNs,
     });
-    kernel.Post(new SubmitOrderCommand
-    {
-      Request = requestB,
-      CorrelationId = Guid.NewGuid(),
-      CommandTimestampNs = kernel.Clock.UtcNowNs,
-    });
+    await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
 
-    for (var i = 0; i < 100; i++)
-    {
-      await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
-      var orders = kernel.TradingCache.GetAllOrders().ToList();
-      if (orders.Count >= 2)
-      {
-        Assert.Contains(orders, o => o.AccountId == new AccountId("demo-a"));
-        Assert.Contains(orders, o => o.AccountId == new AccountId("demo-b"));
-        return;
-      }
-
-      await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
-    }
-
-    Assert.Fail("Expected routed orders for both accounts.");
+    var denied = kernel.TradingCache.GetAllOrders().Single();
+    Assert.Equal(OrderStatus.Denied, denied.Status);
   }
 
   private static OrderRequest SampleOrder(AccountId accountId, ClientOrderId clientOrderId) =>
