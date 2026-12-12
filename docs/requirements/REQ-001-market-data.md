@@ -23,13 +23,13 @@
 - 1 分 K：左閉右開，以起始時間標記；無成交不補 K。
 - 成交與回報事件不得丟棄；五檔可只保留最新。
 - 斷線重連後重新訂閱，缺口期間標記為不完整，不得靜默接續。
-- 行情逾 [TBD] 秒未更新視為過期，通知風控。
+- 行情逾設定之秒數未更新視為過期，通知風控（`staleQuoteSecondsDay` 預設 30、夜盤 `staleQuoteSecondsNight` 預設 60；見 REQ-004 與 `risk.limits.schema.json`）。
 - 限制：WebSocket 300 訂閱、7 連線；日內與快照 300 次/分；歷史 60 次/分。
 
-## 4. 待確認
-- [TBD] serial 的唯一範圍與是否連號（決定去重與缺口偵測）
-- [TBD] 能否用 total.tradeVolume 偵測漏筆
-- [TBD] 官方 K 線的時間標記方式、開收盤集合競價歸屬
+## 4. 資料契約（已定案）
+- **serial**：於每 `(商品, 時段, 訂閱)` 範圍內單調遞增；重連後 serial 重置視為 **缺口**，標記不完整、不靜默補洞。去重：`(Instrument, Serial, ExchangeTime)`。
+- **total.tradeVolume**：僅輔助一致性檢查（Δvolume 與成交加總不符時告警）；漏筆權威依 **serial + 成交事件必達**。
+- **K 線**：策略與回測以 **INTERNAL** 成交聚合為準（左閉右開、分鐘起始時間標記，見 REQ-001 AC-01/02 與 DOMAIN_MODEL §4.4）。富邦官方 `candles` 為 **EXTERNAL**，匯入前須實測時間戳；開盤後第一筆非試撮成交歸當根分 K。
 
 ## 5. 驗收標準
 | AC | 輸入 | 預期 |

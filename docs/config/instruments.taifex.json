@@ -98,7 +98,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": "FITX",
@@ -151,7 +154,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,
@@ -204,7 +210,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,
@@ -257,7 +266,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,
@@ -310,7 +322,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,
@@ -363,7 +378,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,
@@ -413,7 +431,10 @@
         "commissionPerLot": null
       },
       "taxRate": "0.00002",
-      "rolloverRule": null,
+      "rolloverRule": {
+        "kind": "TradingDaysBeforeExpiry",
+        "tradingDaysBeforeExpiry": 2
+      },
       "brokerSymbols": {
         "order": null,
         "report": null,

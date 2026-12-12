@@ -6,6 +6,12 @@ public sealed record AdvanceCoreTimeCommand
     public required long UtcNanoseconds { get; init; }
 }
 
+/// <summary>Trading calendar session boundary: expire ROD orders on the core thread.</summary>
+public sealed record TradingSessionEndedCommand
+{
+    public required long EventTimestampNs { get; init; }
+}
+
 /// <summary>Backtest-only: simulate venue matching for one bar before bar market event.</summary>
 public sealed record BacktestMatchBarIngress
 {

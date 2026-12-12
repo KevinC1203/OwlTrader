@@ -5,7 +5,7 @@
 ## 1. 原則
 所有委託（含策略與手動）送出前必經風控。不通過即 Denied 並記錄原因。風控無法判斷時拒絕。
 
-## 2. 檢查項目（限額值皆 [TBD]，由設定檔提供）
+## 2. 檢查項目（限額由設定檔提供，schema 見 `docs/config/risk.limits.schema.json`；Live 缺必填欄位拒絕啟動）
 1. 停機開關（Kill Switch）
 2. 交易時段、連線與對帳狀態
 3. 單筆口數（不得高於交易所上限）
@@ -14,11 +14,11 @@
 6. 限價偏離參考價、超出當日漲跌停價（依 REQ-000 取得）
 7. 行情過期
 8. 下單頻率
-9. 保證金 [TBD: QueryMarginEquity、QueryEstimateMargin 的更新頻率與門檻]
+9. 保證金：`QueryMarginEquity`／`QueryEstimateMargin` 背景 **30s** 輪詢、快取 TTL **30s**；新單前讀快取；預估保證金超過 `equity * marginUtilizationMaxPct/100` 則 Denied
 
 ## 3. 規則
 - Unknown 委託計入曝險。
-- 停機開關觸發後禁止新單，允許刪單；是否自動平倉 [TBD]。
+- 停機開關觸發後禁止新單，允許刪單；**MVP 不自動平倉**（`killSwitch.autoFlatten` 預設 false；見風控設定檔）。
 - 虧損上限觸發後僅允許減倉單。減倉：成交後部位絕對值變小且不反向（含未結平倉單）。
 - 解除停機須人工操作；重啟程式不得自動解除。
 

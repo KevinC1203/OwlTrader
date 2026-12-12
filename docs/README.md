@@ -51,6 +51,7 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 ## 治理核准紀錄
 
 - **2026-12-12（Asia/Taipei）**：ADR-001～006 標為 Accepted；REQ-000～010 與架構規格（`ARCHITECTURE` 等）標為 Approved。`[TBD]` 未填寫前仍依本文件 §給 AI 的規則拒絕啟動。
+- **2026-12-12（Asia/Taipei）**：`[TBD]` 決策建議見 [`docs/governance/TBD-RESOLUTION-PROPOSALS.md`](governance/TBD-RESOLUTION-PROPOSALS.md)；富邦 paper 實測見 [`docs/testing/fubon-paper-evidence.md`](testing/fubon-paper-evidence.md)。
 
 ## 建議實作順序
 

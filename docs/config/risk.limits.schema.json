@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://owltrader.local/schemas/risk.limits.schema.json",
+  "title": "QuantTrading risk limits",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "maxNetPositionLots",
+    "maxOrderLots",
+    "maxDailyLossTwd",
+    "staleQuoteSecondsDay",
+    "staleQuoteSecondsNight",
+    "orderRatePerSecond",
+    "marginPollIntervalSeconds",
+    "marginUtilizationMaxPct",
+    "killSwitch"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "maxNetPositionLots": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "maxOrderLots": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "maxDailyLossTwd": {
+      "type": "number"
+    },
+    "staleQuoteSecondsDay": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "staleQuoteSecondsNight": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "orderRatePerSecond": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "limitPriceDeviationTicks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "marginPollIntervalSeconds": {
+      "type": "integer",
+      "minimum": 5
+    },
+    "marginUtilizationMaxPct": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100
+    },
+    "rejectMessages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "killSwitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["autoFlatten"],
+      "properties": {
+        "autoFlatten": { "type": "boolean" }
+      }
+    }
+  }
+}

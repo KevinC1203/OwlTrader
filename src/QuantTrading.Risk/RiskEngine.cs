@@ -9,14 +9,23 @@ public sealed class RiskEngine : IRiskEngine
     private readonly TradingCache _cache;
     private readonly RiskLimits _limits;
     private readonly Func<UtcNanoseconds> _clock;
+    private readonly MarketDataCache? _marketData;
+    private readonly Func<TradingSessionKind>? _sessionKind;
     private bool _tradingEnabled = true;
     private string? _disabledReason;
 
-    public RiskEngine(TradingCache cache, RiskLimits limits, Func<UtcNanoseconds> clock)
+    public RiskEngine(
+        TradingCache cache,
+        RiskLimits limits,
+        Func<UtcNanoseconds> clock,
+        MarketDataCache? marketData = null,
+        Func<TradingSessionKind>? sessionKind = null)
     {
         _cache = cache;
         _limits = limits;
         _clock = clock;
+        _marketData = marketData;
+        _sessionKind = sessionKind;
     }
 
     public RiskCheckResult ValidateOrder(OrderRequest request)
@@ -47,6 +56,11 @@ public sealed class RiskEngine : IRiskEngine
                 $"Projected exposure {exposure} exceeds max net position {_limits.MaxNetPosition}.",
                 now,
                 "MaxNetPosition");
+        }
+
+        if (!TryValidateQuoteFreshness(request.InstrumentId, now, out var staleReason))
+        {
+            return RiskCheckResult.Reject("STALE_QUOTE", staleReason, now);
         }
 
         return RiskCheckResult.Accept(now);
@@ -128,5 +142,35 @@ public sealed class RiskEngine : IRiskEngine
 
         var shortExposure = Math.Max(0, -netPosition) + openSellLeaves + orderQuantity;
         return shortExposure;
+    }
+
+    private bool TryValidateQuoteFreshness(InstrumentId instrumentId, UtcNanoseconds now, out string reason)
+    {
+        reason = string.Empty;
+        if (_marketData is null)
+        {
+            return true;
+        }
+
+        var trade = _marketData.GetLastTrade(instrumentId);
+        var reference = trade?.ReceiveTimestamp ?? _marketData.GetLastQuote(instrumentId)?.ReceiveTimestamp;
+        if (reference is null)
+        {
+            reason = "No market data reference for instrument.";
+            return false;
+        }
+
+        var ageSeconds = (now.Value - reference.Value.Value) / 1_000_000_000.0;
+        var session = _sessionKind?.Invoke() ?? TradingSessionKind.Day;
+        var limit = session == TradingSessionKind.Night
+            ? _limits.StaleQuoteSecondsNight
+            : _limits.StaleQuoteSecondsDay;
+        if (ageSeconds > limit)
+        {
+            reason = $"Market data age {ageSeconds:F1}s exceeds stale limit {limit}s.";
+            return false;
+        }
+
+        return true;
     }
 }
