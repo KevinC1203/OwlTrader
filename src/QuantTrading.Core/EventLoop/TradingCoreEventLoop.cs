@@ -13,6 +13,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
     private Task? _consumer;
     private int _started;
     private int _faulted;
+    private int _ingressInFlight;
 
     public TradingCoreEventLoop(CoreEventLoopOptions? options = null)
     {
@@ -37,7 +38,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
     public bool IsFaulted => Volatile.Read(ref _faulted) == 1;
 
-    public int IngressPendingCount => _ingress.Reader.CanCount ? _ingress.Reader.Count : 0;
+    /// <summary>Messages posted but not yet finished processing (queue + active handler).</summary>
+    public int IngressPendingCount => Volatile.Read(ref _ingressInFlight);
 
     public void Post<T>(T message)
         where T : notnull
@@ -60,6 +62,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
             MarkFaulted();
             throw new CoreIngressOverflowException(_options.IngressCapacity);
         }
+
+        Interlocked.Increment(ref _ingressInFlight);
     }
 
     public void Publish<T>(T message)
@@ -155,6 +159,10 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
                 MarkFaulted();
                 throw;
             }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _ingressInFlight);
         }
     }
 
