@@ -100,14 +100,15 @@ public sealed class BacktestEngine : IBacktestEngine
             }
         });
 
+        var strategy = _strategyFactory(request);
+        kernel.AttachStrategy(strategy);
         await kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         foreach (var instrument in request.Instruments)
         {
             kernel.DataEngine.Subscribe(instrument, MarketDataType.Bar);
         }
 
-        var strategy = _strategyFactory(request);
-        kernel.AttachStrategy(strategy);
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         var bars = await _barSource(request, cancellationToken).ConfigureAwait(false);
         for (var i = 0; i < bars.Count; i++)
         {

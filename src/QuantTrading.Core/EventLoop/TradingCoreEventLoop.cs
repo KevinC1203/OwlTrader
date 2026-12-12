@@ -14,6 +14,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
     private int _started;
     private int _faulted;
     private long _ingressPosted;
+    private readonly TaskCompletionSource _consumerStarted =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public TradingCoreEventLoop(CoreEventLoopOptions? options = null)
     {
@@ -96,7 +98,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         _consumer = Task.Run(() => RunConsumerAsync(linked.Token), CancellationToken.None);
-        return Task.CompletedTask;
+        return _consumerStarted.Task;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -137,6 +139,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
     private async Task RunConsumerAsync(CancellationToken cancellationToken)
     {
+        _consumerStarted.TrySetResult();
         try
         {
             await foreach (var message in _ingress.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
