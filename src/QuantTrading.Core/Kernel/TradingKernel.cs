@@ -25,6 +25,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
     private readonly Action<SubmitOrderCommand>? _onSimulatedSubmitLogged;
     private readonly Action<OrderId>? _onSimulatedBrokerAccepted;
+    private readonly UnknownOrderReconciliationWorker? _reconciliationWorker;
     private readonly List<IDisposable> _registrations = [];
     private bool _started;
     private bool _stopped;
@@ -44,7 +45,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         IExecutionClient executionClient,
         Func<OrderRequest, OrderId>? orderIdFactory,
         Action<SubmitOrderCommand>? onSimulatedSubmitLogged,
-        Action<OrderId>? onSimulatedBrokerAccepted)
+        Action<OrderId>? onSimulatedBrokerAccepted,
+        UnknownOrderReconciliationWorker? reconciliationWorker)
     {
         _loop = loop;
         _executionWorker = executionWorker;
@@ -53,6 +55,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         _orderIdFactory = orderIdFactory;
         _onSimulatedSubmitLogged = onSimulatedSubmitLogged;
         _onSimulatedBrokerAccepted = onSimulatedBrokerAccepted;
+        _reconciliationWorker = reconciliationWorker;
         TradingCache = tradingCache;
         MarketCache = marketCache;
         Execution = execution;
@@ -104,7 +107,20 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         var strategyHost = new StrategyHost();
         void PostIngress(IExecutionIngressEvent ingress) => loop.Post(ingress);
 
-        var executionWorker = new ExecutionIoWorker(options.ExecutionClient, PostIngress);
+        UnknownOrderReconciliationWorker? reconciliationWorker = null;
+        if (options.BrokerOrderQuery is not null && options.ReconciliationOptions is not null)
+        {
+            var reconciliationService = new UnknownOrderReconciliationService(
+                options.ReconciliationOptions,
+                options.BrokerOrderQuery);
+            reconciliationWorker = new UnknownOrderReconciliationWorker(reconciliationService, PostIngress);
+        }
+
+        var executionWorker = new ExecutionIoWorker(
+            options.ExecutionClient,
+            PostIngress,
+            eventJournal: options.EventJournal,
+            utcNowNs: () => clock.UtcNowNs);
         executionWorker.Start(options.ShutdownToken);
 
         var execution = new ExecutionEngine(
@@ -119,7 +135,10 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             },
             assertCoreThread: assertCore,
             orderIdFactory: options.OrderIdFactory,
-            outboundSink: executionWorker.Sink);
+            outboundSink: executionWorker.Sink,
+            instrumentSpecifications: options.InstrumentSpecifications,
+            sessionKind: options.SessionKind,
+            requireVerifiedProducts: options.RequireVerifiedProducts);
 
         var dataEngine = new DataEngine(
             marketCache,
@@ -141,7 +160,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             options.ExecutionClient,
             options.OrderIdFactory,
             options.OnSimulatedSubmitLogged,
-            options.OnSimulatedBrokerAccepted);
+            options.OnSimulatedBrokerAccepted,
+            reconciliationWorker);
 
         kernel.RegisterCoreHandlers();
         return kernel;
@@ -201,6 +221,10 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         await _executionWorker.CompleteOutboundAsync(cancellationToken).ConfigureAwait(false);
         await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
         await _executionWorker.DisposeAsync().ConfigureAwait(false);
+        if (_reconciliationWorker is not null)
+        {
+            await _reconciliationWorker.DisposeAsync().ConfigureAwait(false);
+        }
         foreach (var registration in _registrations)
         {
             registration.Dispose();
@@ -266,8 +290,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             Execution.ApplyCancelFailed(e.OrderId)));
         _registrations.Add(_loop.Subscribe<BrokerFillReceivedIngress>(e =>
             Execution.TryApplyFill(e.Fill, e.DeduplicationKey)));
-        _registrations.Add(_loop.Subscribe<BrokerOrderUnknownIngress>(e =>
-            Execution.ApplyUnknown(e.OrderId, e.Reason)));
+        _registrations.Add(_loop.Subscribe<BrokerOrderUnknownIngress>(HandleBrokerUnknown));
         _registrations.Add(_loop.Subscribe<BrokerRemainderCanceledIngress>(e =>
             Execution.ApplyRemainderCanceled(e.OrderId)));
         _registrations.Add(_loop.Subscribe<BrokerOrderReconciledIngress>(e =>
@@ -279,6 +302,41 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         }));
         _registrations.Add(_loop.Subscribe<OrderReconciliationEscalatedIngress>(e =>
             RiskEngine.DisableTrading(e.Reason)));
+        _registrations.Add(_loop.Subscribe<BrokerOrderReconciliationResultIngress>(e =>
+        {
+            if (e.Escalated)
+            {
+                RiskEngine.DisableTrading(e.Reason ?? "Reconciliation escalated.");
+                return;
+            }
+
+            Execution.ApplyReconciliationPlan(
+                e.OrderId,
+                new OrderReconciliationPlanner.Plan(e.Target, e.FillQuantityDelta, false, null));
+        }));
+    }
+
+    private void HandleBrokerUnknown(BrokerOrderUnknownIngress ingress)
+    {
+        Execution.ApplyUnknown(ingress.OrderId, ingress.Reason);
+        if (_reconciliationWorker is null)
+        {
+            return;
+        }
+
+        var order = Execution.GetOrder(ingress.OrderId);
+        if (order is null || order.Status != OrderStatus.Unknown)
+        {
+            return;
+        }
+
+        _reconciliationWorker.Enqueue(new UnknownReconciliationJob(
+            order.OrderId,
+            order.ClientOrderId,
+            order.OriginalQuantity.Value,
+            order.FilledQuantity.Value,
+            order.LeavesQuantity.Value,
+            order.ClosedQuantity.Value));
     }
 
     private void HandleMarketData(MarketDataEvent marketDataEvent)
@@ -336,4 +394,16 @@ public sealed class TradingKernelOptions
     public Action<SubmitOrderCommand>? OnSimulatedSubmitLogged { get; init; }
 
     public Action<OrderId>? OnSimulatedBrokerAccepted { get; init; }
+
+    public ITradingEventJournal? EventJournal { get; init; }
+
+    public IInstrumentSpecificationSource? InstrumentSpecifications { get; init; }
+
+    public Func<TradingSessionKind>? SessionKind { get; init; }
+
+    public bool RequireVerifiedProducts { get; init; }
+
+    public IBrokerOrderQuery? BrokerOrderQuery { get; init; }
+
+    public ExecutionReconciliationOptions? ReconciliationOptions { get; init; }
 }

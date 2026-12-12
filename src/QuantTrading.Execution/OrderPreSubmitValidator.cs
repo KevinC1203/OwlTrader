@@ -1,11 +1,18 @@
 namespace QuantTrading.Execution;
 
+using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
 /// <summary>REQ-002 §2 local checks before broker submission.</summary>
 public static class OrderPreSubmitValidator
 {
-    public static bool TryValidate(OrderRequest request, out string rejectionCode, out string reason)
+    public static bool TryValidate(
+        OrderRequest request,
+        out string rejectionCode,
+        out string reason,
+        IInstrumentSpecificationSource? instrumentSpecifications = null,
+        TradingSessionKind sessionKind = TradingSessionKind.Day,
+        bool requireVerifiedProducts = false)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -39,6 +46,17 @@ public static class OrderPreSubmitValidator
             rejectionCode = "REQ002_USERDEF_CHARSET";
             reason = "ClientOrderId must be alphanumeric ASCII.";
             return false;
+        }
+
+        if (instrumentSpecifications is not null)
+        {
+            var spec = instrumentSpecifications.ValidateOrder(request, sessionKind, requireVerifiedProducts);
+            if (!spec.IsValid)
+            {
+                rejectionCode = spec.Code;
+                reason = spec.Reason;
+                return false;
+            }
         }
 
         rejectionCode = string.Empty;
