@@ -254,6 +254,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         _registrations.Add(_loop.Subscribe<TradeMarketDataEvent>(HandleMarketData));
         _registrations.Add(_loop.Subscribe<BarMarketDataEvent>(HandleMarketData));
         _registrations.Add(_loop.Subscribe<AdvanceCoreTimeCommand>(HandleAdvanceTime));
+        _registrations.Add(_loop.Subscribe<TradingSessionEndedCommand>(_ =>
+            Execution.ExpireRodOrdersAtSessionEnd()));
         _registrations.Add(_loop.Subscribe<BrokerOrderAcceptedIngress>(e =>
             Execution.ApplyBrokerAccepted(e.OrderId)));
         _registrations.Add(_loop.Subscribe<BrokerOrderRejectedIngress>(e =>

@@ -24,6 +24,15 @@ public sealed class TaifexTradingCalendarTests
     }
 
     [Fact]
+    public void SessionEndPlanner_returns_day_and_night_boundaries()
+    {
+        var schedule = ProductSessionSchedule.FromTaifexStrings(["08:45", "13:45"], ["15:00", "05:00"]);
+        var ends = TaifexSessionEndPlanner.GetSessionEndTimes(new DateOnly(2024, 1, 2), schedule);
+        Assert.Equal(2, ends.Count);
+        Assert.True(ends[0].Value < ends[1].Value);
+    }
+
+    [Fact]
     public void InstrumentConfigValidator_requires_broker_symbols_for_live()
     {
         var path = RepoPath("docs", "config", "instruments.taifex.json");
