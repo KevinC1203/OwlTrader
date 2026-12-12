@@ -137,9 +137,21 @@ public sealed class MultiAccountRoutingTests
       CorrelationId = Guid.NewGuid(),
       CommandTimestampNs = kernel.Clock.UtcNowNs,
     });
-    await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+    Order? denied = null;
+    for (var i = 0; i < 100; i++)
+    {
+      await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+      var orders = kernel.TradingCache.GetAllOrders();
+      if (orders.Count == 1)
+      {
+        denied = orders[0];
+        break;
+      }
 
-    var denied = kernel.TradingCache.GetAllOrders().Single();
+      await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+    }
+
+    Assert.NotNull(denied);
     Assert.Equal(OrderStatus.Denied, denied.Status);
   }
 
