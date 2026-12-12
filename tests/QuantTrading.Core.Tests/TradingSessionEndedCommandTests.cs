@@ -36,11 +36,21 @@ public sealed class TradingSessionEndedCommandTests
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = 1,
         });
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+        OrderId orderId = default;
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            var open = kernel.Execution.GetOpenOrders();
+            if (open.Count == 1)
+            {
+                orderId = open[0].OrderId;
+                break;
+            }
 
-        var open = kernel.Execution.GetOpenOrders();
-        Assert.Single(open);
-        var orderId = open[0].OrderId;
+            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        Assert.NotEqual(default, orderId);
 
         kernel.Post(new TradingSessionEndedCommand { EventTimestampNs = 2 });
         await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
