@@ -173,20 +173,20 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         {
             tick = 0;
             TickStep? selected = null;
-            foreach (var step in TickTable)
+            foreach (var tickStep in TickTable)
             {
-                if (price >= step.FromPrice)
+                if (price >= tickStep.FromPrice)
                 {
-                    selected = step;
+                    selected = tickStep;
                 }
             }
 
-            if (selected is not { } step || step.Tick <= 0)
+            if (selected is not { } matched || matched.Tick <= 0)
             {
                 return false;
             }
 
-            tick = step.Tick;
+            tick = matched.Tick;
             return true;
         }
     }
