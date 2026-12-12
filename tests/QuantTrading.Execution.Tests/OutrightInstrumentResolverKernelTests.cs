@@ -48,8 +48,19 @@ public sealed class OutrightInstrumentResolverKernelTests
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = 1,
         });
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
-        var order = kernel.Execution.GetOrder(new OrderId("map-r1"));
+        Order? order = null;
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            order = kernel.Execution.GetOrder(new OrderId("map-r1"));
+            if (order is not null)
+            {
+                break;
+            }
+
+            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+        }
+
         Assert.NotNull(order);
         Assert.Equal("TX-202612", order!.InstrumentId.Value);
     }

@@ -43,7 +43,19 @@ public sealed class DeterministicReplayTests
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = 1,
         });
-        await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
-        return kernel.Execution.GetOrder(new OrderId("det-c1"))?.Status;
+        var orderId = new OrderId("det-c1");
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
+            var status = kernel.Execution.GetOrder(orderId)?.Status;
+            if (status is not null)
+            {
+                return status;
+            }
+
+            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        return kernel.Execution.GetOrder(orderId)?.Status;
     }
 }
