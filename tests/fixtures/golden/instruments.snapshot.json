@@ -1,0 +1,6 @@
+{
+  "note": "Minimal snapshot for golden pipeline tests; not a substitute for docs/config/instruments.taifex.json",
+  "productCode": "TX",
+  "multiplier": 200,
+  "currency": "TWD"
+}

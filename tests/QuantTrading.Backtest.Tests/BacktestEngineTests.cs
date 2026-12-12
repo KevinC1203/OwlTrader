@@ -1,0 +1,69 @@
+namespace QuantTrading.Backtest.Tests;
+
+using QuantTrading.Backtest;
+using QuantTrading.Backtest.Strategies;
+using QuantTrading.Domain;
+
+public sealed class BacktestEngineTests
+{
+    [Fact]
+    public async Task Req005_Ac05_SameInputsProduceIdenticalManifest()
+    {
+        var bars = new[]
+        {
+            Bar(1, 20_000, 20_005, 19_995, 20_002),
+            Bar(2, 20_010, 20_010, 19_999, 20_000),
+            Bar(3, 20_000, 20_002, 19_998, 20_001),
+        };
+        var request = SampleRequest();
+
+        var engine = new BacktestEngine(
+            (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
+            req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
+
+        var first = await engine.RunAsync(request, null, CancellationToken.None);
+        var second = await engine.RunAsync(request, null, CancellationToken.None);
+
+        Assert.Equal(
+            CanonicalizeManifestSet(first.ReproducibilityManifest),
+            CanonicalizeManifestSet(second.ReproducibilityManifest));
+        Assert.Single(first.Fills);
+        Assert.Equal(20_000m, first.Fills[0].Price.Value);
+    }
+
+    private static HashSet<string> CanonicalizeManifestSet(string manifest) =>
+        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+    private static BacktestRequest SampleRequest() =>
+        new()
+        {
+            StrategyId = new StrategyId("limit-next-bar"),
+            StrategyParameters = new Dictionary<string, string> { ["limit"] = "20000" },
+            Instruments = [new InstrumentId("TX")],
+            BarTypes = [new BarType("1m")],
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(10_000),
+            InitialCapital = new Money(1_000_000),
+            AccountCurrency = "TWD",
+            FeeModelConfiguration = "fees=0",
+            SlippageModelConfiguration = "slippage=0",
+            FillModelConfiguration = "slippage=0",
+            DataManifestVersion = "test",
+        };
+
+    private static Bar Bar(int index, decimal open, decimal high, decimal low, decimal close) =>
+        new()
+        {
+            InstrumentId = new InstrumentId("TX"),
+            BarType = new BarType("1m"),
+            Open = new Price(open),
+            High = new Price(high),
+            Low = new Price(low),
+            Close = new Price(close),
+            Volume = new Quantity(1),
+            StartTimestamp = new UtcNanoseconds(index * 1_000L),
+            EndTimestamp = new UtcNanoseconds(index * 1_000L + 999),
+            IsClosed = true,
+            Source = "test",
+        };
+}

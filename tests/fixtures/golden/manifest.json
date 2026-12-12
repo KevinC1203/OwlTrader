@@ -1,0 +1,17 @@
+{
+  "fixtureVersion": "0.1.0",
+  "schemaVersion": "golden-fixture-0.1",
+  "instrumentMetadataVersion": "synthetic-only",
+  "barTimestampConvention": "[TBD]",
+  "files": [
+    {
+      "path": "bars/TX_202401_1m.sample.csv",
+      "sha256": "9697b5610a7b45f5546881546043b878fe9720f74610cc96f63eb95297beb165"
+    },
+    {
+      "path": "instruments.snapshot.json",
+      "sha256": "c6860fd8dbfff257569597e418a0bc39b6df60928126444c091777b4d0002f35"
+    }
+  ],
+  "goldenExpected": null
+}

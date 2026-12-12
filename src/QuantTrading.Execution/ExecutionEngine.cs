@@ -1,0 +1,257 @@
+namespace QuantTrading.Execution;
+
+using QuantTrading.Abstractions;
+using QuantTrading.Cache;
+using QuantTrading.Domain;
+
+public sealed class ExecutionEngine : IExecutionEngine
+{
+    private readonly TradingCache _cache;
+    private readonly IRiskEngine _riskEngine;
+    private readonly IExecutionClient? _executionClient;
+    private readonly IOutboundExecutionSink? _outboundSink;
+    private readonly FillDeduplicator _fillDeduplicator = new();
+    private readonly Func<UtcNanoseconds> _clock;
+    private readonly Action<OrderEvent>? _publishOrderEvent;
+    private readonly Action<Fill>? _onFillAccepted;
+    private readonly Action _assertCoreThread;
+    private readonly Func<OrderRequest, OrderId>? _orderIdFactory;
+
+    public ExecutionEngine(
+        TradingCache cache,
+        IRiskEngine riskEngine,
+        Func<UtcNanoseconds> clock,
+        Action<OrderEvent>? publishOrderEvent = null,
+        Action<Fill>? onFillAccepted = null,
+        IExecutionClient? executionClient = null,
+        Action? assertCoreThread = null,
+        Func<OrderRequest, OrderId>? orderIdFactory = null,
+        IOutboundExecutionSink? outboundSink = null)
+    {
+        _assertCoreThread = assertCoreThread ?? (() => { });
+        _cache = cache;
+        _riskEngine = riskEngine;
+        _clock = clock;
+        _publishOrderEvent = publishOrderEvent;
+        _onFillAccepted = onFillAccepted;
+        _executionClient = executionClient;
+        _outboundSink = outboundSink;
+        _orderIdFactory = orderIdFactory;
+    }
+
+    public void SubmitOrder(SubmitOrderCommand command)
+    {
+        _assertCoreThread();
+        ArgumentNullException.ThrowIfNull(command);
+
+        var now = _clock();
+        var request = command.Request;
+
+        if (!OrderPreSubmitValidator.TryValidate(request, out var preCode, out var preReason))
+        {
+            var denied = CreateInitializedOrder(request, now);
+            ApplyTransition(denied, OrderStimulus.LocalValidationFailed, now, preReason);
+            return;
+        }
+
+        var risk = _riskEngine.ValidateOrder(request);
+        if (!risk.IsAccepted)
+        {
+            var denied = CreateInitializedOrder(request, now);
+            denied = denied with { RejectReason = risk.Reason };
+            ApplyTransition(denied, OrderStimulus.LocalValidationFailed, now, risk.Reason);
+            return;
+        }
+
+        var order = CreateInitializedOrder(request, now);
+        var pending = ApplyTransition(order, OrderStimulus.SubmittedToBroker, now, null);
+        if (pending.Order.Status != OrderStatus.PendingSubmit)
+        {
+            return;
+        }
+
+        DispatchOutboundSubmit(pending.Order);
+    }
+
+    public void CancelOrder(CancelOrderCommand command)
+    {
+        _assertCoreThread();
+        ArgumentNullException.ThrowIfNull(command);
+
+        var order = _cache.GetOrder(command.OrderId);
+        if (order is null)
+        {
+            return;
+        }
+
+        var now = _clock();
+        ApplyTransition(order, OrderStimulus.CancelRequested, now, null);
+        DispatchOutboundCancel(command.OrderId);
+    }
+
+    private void DispatchOutboundSubmit(Order order)
+    {
+        if (_outboundSink is not null)
+        {
+            _outboundSink.EnqueueSubmit(order);
+            return;
+        }
+
+        _ = _executionClient?.SubmitOrderAsync(order, CancellationToken.None);
+    }
+
+    private void DispatchOutboundCancel(OrderId orderId)
+    {
+        if (_outboundSink is not null)
+        {
+            _outboundSink.EnqueueCancel(orderId);
+            return;
+        }
+
+        _ = _executionClient?.CancelOrderAsync(orderId, CancellationToken.None);
+    }
+
+    public void ModifyOrder(ModifyOrderCommand command)
+    {
+        _assertCoreThread();
+        throw new NotSupportedException("Order modification is not supported in the MVP.");
+    }
+
+    public Order? GetOrder(OrderId orderId) => _cache.GetOrder(orderId);
+
+    public IReadOnlyList<Order> GetOpenOrders() => _cache.GetOpenOrders();
+
+    public OrderTransitionResult ApplyBrokerAccepted(OrderId orderId)
+    {
+        _assertCoreThread();
+        return ApplyToCached(orderId, OrderStimulus.BrokerAccepted);
+    }
+
+    public OrderTransitionResult ApplyBrokerRejected(OrderId orderId, string? reason = null)
+    {
+        _assertCoreThread();
+        var result = ApplyToCached(orderId, OrderStimulus.BrokerRejected);
+        if (reason is not null && _cache.GetOrder(orderId) is { } order)
+        {
+            _cache.UpsertOrder(order with { RejectReason = reason });
+        }
+
+        return result;
+    }
+
+    public OrderTransitionResult ApplyCancelSucceeded(OrderId orderId) =>
+        ApplyToCached(orderId, OrderStimulus.CancelSucceeded);
+
+    public OrderTransitionResult ApplyCancelFailed(OrderId orderId) =>
+        ApplyToCached(orderId, OrderStimulus.CancelFailed);
+
+    public bool TryApplyFill(Fill fill, string deduplicationKey)
+    {
+        _assertCoreThread();
+        ArgumentNullException.ThrowIfNull(fill);
+        if (!_fillDeduplicator.TryRegister(deduplicationKey))
+        {
+            return false;
+        }
+
+        var result = ApplyToCached(fill.OrderId, OrderStimulus.FillQuantityApplied, fill.Quantity.Value);
+        if (!result.InvalidTransition)
+        {
+            _onFillAccepted?.Invoke(fill);
+        }
+
+        return !result.InvalidTransition;
+    }
+
+    private OrderTransitionResult ApplyToCached(
+        OrderId orderId,
+        OrderStimulus stimulus,
+        decimal fillDelta = 0)
+    {
+        var order = _cache.GetOrder(orderId);
+        if (order is null)
+        {
+            throw new InvalidOperationException($"Order {orderId} was not found.");
+        }
+
+        return ApplyTransition(order, stimulus, _clock(), null, fillDelta);
+    }
+
+    private OrderTransitionResult ApplyTransition(
+        Order order,
+        OrderStimulus stimulus,
+        UtcNanoseconds eventTime,
+        string? reason = null,
+        decimal fillDelta = 0)
+    {
+        var result = OrderStateMachine.Apply(order, stimulus, eventTime, fillDelta);
+        if (result.InvalidTransition)
+        {
+            return result;
+        }
+
+        if (result.StateChanged || !ReferenceEquals(result.Order, order))
+        {
+            _cache.UpsertOrder(result.Order);
+            if (result.EmittedEventKind is not null)
+            {
+                EmitEvent(result.Order, result.EmittedEventKind.Value, eventTime, reason);
+            }
+        }
+
+        return result;
+    }
+
+    private void EmitEvent(Order order, OrderEventKind kind, UtcNanoseconds eventTime, string? reason)
+    {
+        if (_publishOrderEvent is null)
+        {
+            return;
+        }
+
+        var envelope = new EventEnvelope
+        {
+            EventId = EventId.New(),
+            EventTimestampNs = eventTime.Value,
+            ReceiveTimestampNs = eventTime.Value,
+            Source = "ExecutionEngine",
+        };
+        _publishOrderEvent.Invoke(new OrderEvent
+        {
+            Envelope = envelope,
+            Kind = kind,
+            Order = order,
+            Reason = reason,
+        });
+        _riskEngine.OnOrderEvent(new OrderEvent
+        {
+            Envelope = envelope,
+            Kind = kind,
+            Order = order,
+            Reason = reason,
+        });
+    }
+
+    private Order CreateInitializedOrder(OrderRequest request, UtcNanoseconds now)
+    {
+        return new Order
+        {
+            OrderId = _orderIdFactory?.Invoke(request) ?? new OrderId(Guid.NewGuid().ToString("N")),
+            ClientOrderId = request.ClientOrderId,
+            InstrumentId = request.InstrumentId,
+            Side = request.Side,
+            OrderType = request.OrderType,
+            OriginalQuantity = request.Quantity,
+            FilledQuantity = Quantity.Zero,
+            LeavesQuantity = request.Quantity,
+            ClosedQuantity = Quantity.Zero,
+            LimitPrice = request.LimitPrice,
+            TimeInForce = request.TimeInForce,
+            Status = OrderStatus.Initialized,
+            StrategyId = request.StrategyId,
+            AccountId = request.AccountId,
+            CreatedTimestamp = now,
+            UpdatedTimestamp = now,
+        };
+    }
+}

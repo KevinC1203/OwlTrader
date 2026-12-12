@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
+    <ProjectReference Include="..\QuantTrading.Adapters.Fubon\QuantTrading.Adapters.Fubon.csproj" />
+    <ProjectReference Include="..\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
+    <ProjectReference Include="..\QuantTrading.Core\QuantTrading.Core.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+    <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+    <ProjectReference Include="..\QuantTrading.Risk\QuantTrading.Risk.csproj" />
+  </ItemGroup>
+
+</Project>

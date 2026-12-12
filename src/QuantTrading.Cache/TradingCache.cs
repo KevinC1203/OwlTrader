@@ -1,0 +1,49 @@
+namespace QuantTrading.Cache;
+
+using QuantTrading.Domain;
+
+/// <summary>In-memory authoritative views; mutate only on the Trading Core thread.</summary>
+public sealed class TradingCache
+{
+    private readonly Dictionary<OrderId, Order> _orders = new();
+    private readonly Dictionary<(AccountId AccountId, InstrumentId InstrumentId), Position> _positions = new();
+    private AccountSnapshot? _account;
+
+    public void UpsertOrder(Order order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        OrderQuantityInvariant.Validate(order);
+        _orders[order.OrderId] = order;
+    }
+
+    public Order? GetOrder(OrderId orderId) =>
+        _orders.TryGetValue(orderId, out var order) ? order : null;
+
+    public IReadOnlyList<Order> GetOpenOrders() =>
+        _orders.Values
+            .Where(o => o.Status is not OrderStatus.Filled
+                and not OrderStatus.Canceled
+                and not OrderStatus.Rejected
+                and not OrderStatus.Denied
+                and not OrderStatus.Expired)
+            .ToList();
+
+    public IEnumerable<Order> GetAllOrders() => _orders.Values;
+
+    public void UpsertPosition(Position position)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        _positions[(position.AccountId, position.InstrumentId)] = position;
+    }
+
+    public Position? GetPosition(AccountId accountId, InstrumentId instrumentId) =>
+        _positions.TryGetValue((accountId, instrumentId), out var position) ? position : null;
+
+    public IReadOnlyList<Position> GetPositions(AccountId accountId) =>
+        _positions.Values.Where(p => p.AccountId == accountId).ToList();
+
+    public void SetAccount(AccountSnapshot account) => _account = account;
+
+    public AccountSnapshot? GetAccount(AccountId accountId) =>
+        _account?.AccountId == accountId ? _account : null;
+}
