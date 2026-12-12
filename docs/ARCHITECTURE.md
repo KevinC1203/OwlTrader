@@ -1,6 +1,7 @@
 # QuantTrading Architecture Specification
 
-**Status:** Draft v1.0\
+**Status:** Approved v1.0\
+**Approved:** 2026-12-12 (Asia/Taipei)\
 **Scope:** Native C#/.NET single-process desktop quantitative trading
 platform.\
 **Strategy runtime:** C# in MVP; Python integration is explicitly

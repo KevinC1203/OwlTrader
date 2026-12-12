@@ -1,6 +1,7 @@
 # QuantTrading Interface Specification
 
-**Status:** Draft v1.0\
+**Status:** Approved v1.0\
+**Approved:** 2026-12-12 (Asia/Taipei)\
 **Purpose:** Define stable contracts between domain, core engines,
 strategies, adapters, and application services.
 

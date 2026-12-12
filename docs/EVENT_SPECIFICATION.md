@@ -1,6 +1,7 @@
 # QuantTrading Event Specification
 
-**Status:** Draft v1.0\
+**Status:** Approved v1.0\
+**Approved:** 2026-12-12 (Asia/Taipei)\
 **Purpose:** Define event ordering, command processing, event envelopes,
 state transitions, and replay requirements.
 

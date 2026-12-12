@@ -64,14 +64,6 @@ public sealed class BacktestEngine : IBacktestEngine
         });
         kernelRef = kernel;
 
-        kernel.Subscribe<BarMarketDataEvent>(barEvent =>
-        {
-            if (barEvent.Kind == MarketDataEventKind.BarClosed)
-            {
-                eventLog.Add($"BAR {barEvent.Bar.StartTimestamp.Value} C={barEvent.Bar.Close.Value}");
-            }
-        });
-
         kernel.Subscribe<BacktestMatchBarIngress>(ingress =>
         {
             var fillOptions = BacktestFillOptions.FromRequest(ingress.FillModelConfiguration);
@@ -96,18 +88,19 @@ public sealed class BacktestEngine : IBacktestEngine
                     EventTimestamp = ingress.Bar.StartTimestamp,
                     ReceiveTimestamp = ingress.Bar.EndTimestamp,
                 };
-                kernel.Post(new BrokerFillReceivedIngress(fill, fill.FillId.Value));
+                _ = kernel.Execution.TryApplyFill(fill, fill.FillId.Value);
             }
         });
 
+        var strategy = _strategyFactory(request);
+        kernel.AttachStrategy(strategy);
         await kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         foreach (var instrument in request.Instruments)
         {
             kernel.DataEngine.Subscribe(instrument, MarketDataType.Bar);
         }
 
-        var strategy = _strategyFactory(request);
-        kernel.AttachStrategy(strategy);
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         var bars = await _barSource(request, cancellationToken).ConfigureAwait(false);
         for (var i = 0; i < bars.Count; i++)
         {
@@ -144,6 +137,7 @@ public sealed class BacktestEngine : IBacktestEngine
                 FractionComplete = (i + 1) / (double)bars.Count,
             });
             await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+            eventLog.Add($"BAR {bar.StartTimestamp.Value} C={bar.Close.Value}");
         }
 
         await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);

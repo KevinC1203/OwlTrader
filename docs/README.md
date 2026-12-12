@@ -48,7 +48,10 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 | 不變量測試 | `docs/requirements/REQ-009-trading-invariants-tests.md` |
 | Golden fixture | `docs/requirements/REQ-010-golden-tests-and-fixtures.md`、`tests/fixtures/golden/` |
 
-## 建議實作順序
-ADR 核准 → REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006
+## 治理核准紀錄
 
-工程品質文件（REQ-007～010）可與 Execution／Backtest 實作並行，但**自動化測試實作**須在對應 REQ-002／005 核准後依矩陣與不變量補齊。
+- **2026-12-12（Asia/Taipei）**：ADR-001～006 標為 Accepted；REQ-000～010 與架構規格（`ARCHITECTURE` 等）標為 Approved。`[TBD]` 未填寫前仍依本文件 §給 AI 的規則拒絕啟動。
+
+## 建議實作順序
+
+REQ-000 → REQ-002 → REQ-003 → REQ-004 → REQ-001 → REQ-005 → REQ-006（REQ-007～010 與 Execution／Backtest 並行補測試）

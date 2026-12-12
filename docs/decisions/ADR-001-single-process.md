@@ -1,5 +1,5 @@
 # ADR-001 單一 Process
-狀態：Proposed（待核准）
+狀態：Accepted（已接受，2026-12-12 Asia/Taipei）
 
 ## 背景
 單一使用者、單一帳號，優先求正確與可除錯。

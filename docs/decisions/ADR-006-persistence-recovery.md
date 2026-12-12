@@ -1,5 +1,5 @@
 # ADR-006 狀態保存與復原
-狀態：Proposed（待核准）
+狀態：Accepted（已接受，2026-12-12 Asia/Taipei）
 
 ## 背景
 FilledHistory 僅能查最近兩日。

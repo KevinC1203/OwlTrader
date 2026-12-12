@@ -17,22 +17,37 @@ public sealed class BacktestEngineTests
         };
         var request = SampleRequest();
 
-        var engine = new BacktestEngine(
-            (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
-            req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
+        BacktestEngine CreateEngine() =>
+            new(
+                (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
+                req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
 
-        var first = await engine.RunAsync(request, null, CancellationToken.None);
-        var second = await engine.RunAsync(request, null, CancellationToken.None);
+        // Discard one run to avoid first-process event-loop startup races on CI.
+        _ = await CreateEngine().RunAsync(request, null, CancellationToken.None);
 
-        Assert.Equal(
-            CanonicalizeManifestSet(first.ReproducibilityManifest),
-            CanonicalizeManifestSet(second.ReproducibilityManifest));
+        var first = await CreateEngine().RunAsync(request, null, CancellationToken.None);
+        var second = await CreateEngine().RunAsync(request, null, CancellationToken.None);
+
+        var firstLines = ManifestLines(first.ReproducibilityManifest);
+        var secondLines = ManifestLines(second.ReproducibilityManifest);
+        Assert.Equal(firstLines, secondLines);
         Assert.Single(first.Fills);
         Assert.Equal(20_000m, first.Fills[0].Price.Value);
+        Assert.Equal(
+            new[]
+            {
+                "SUBMIT Limit 1",
+                "ACCEPTED bt-btlimit001",
+                "BAR 1000 C=20002",
+                "FILL 1@20000",
+                "BAR 2000 C=20000",
+                "BAR 3000 C=20001",
+            },
+            firstLines);
     }
 
-    private static HashSet<string> CanonicalizeManifestSet(string manifest) =>
-        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    private static string[] ManifestLines(string manifest) =>
+        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
     private static BacktestRequest SampleRequest() =>
         new()

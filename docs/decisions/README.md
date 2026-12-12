@@ -19,12 +19,12 @@
 
 | 編號 | 標題 | 狀態 | 檔案 |
 | --- | --- | --- | --- |
-| ADR-001 | 單一 Process | Proposed | [ADR-001-single-process.md](ADR-001-single-process.md) |
-| ADR-002 | 單一 Trading Core Thread 與 Channel | Proposed | [ADR-002-event-loop.md](ADR-002-event-loop.md) |
-| ADR-003 | 金融計算使用 decimal | Proposed | [ADR-003-decimal-arithmetic.md](ADR-003-decimal-arithmetic.md) |
-| ADR-004 | 連續月未 back-adjust | Proposed | [ADR-004-unadjusted-continuous.md](ADR-004-unadjusted-continuous.md) |
-| ADR-005 | 時間與事件順序 | Proposed | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
-| ADR-006 | 狀態保存與復原 | Proposed | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
+| ADR-001 | 單一 Process | Accepted | [ADR-001-single-process.md](ADR-001-single-process.md) |
+| ADR-002 | 單一 Trading Core Thread 與 Channel | Accepted | [ADR-002-event-loop.md](ADR-002-event-loop.md) |
+| ADR-003 | 金融計算使用 decimal | Accepted | [ADR-003-decimal-arithmetic.md](ADR-003-decimal-arithmetic.md) |
+| ADR-004 | 連續月未 back-adjust | Accepted | [ADR-004-unadjusted-continuous.md](ADR-004-unadjusted-continuous.md) |
+| ADR-005 | 時間與事件順序 | Accepted | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
+| ADR-006 | 狀態保存與復原 | Accepted | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
 
 ## 新增 ADR
 

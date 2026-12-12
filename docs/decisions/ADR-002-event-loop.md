@@ -1,5 +1,5 @@
 # ADR-002 單一 Trading Core Thread 與 Channel
-狀態：Proposed（待核准）
+狀態：Accepted（已接受，2026-12-12 Asia/Taipei）
 
 ## 背景
 SDK callback 來自其他執行緒，委託與部位狀態不可競爭。

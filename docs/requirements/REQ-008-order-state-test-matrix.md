@@ -1,12 +1,12 @@
 # REQ-008 委託狀態機測試矩陣
 
-狀態：Draft v0.1（未經核准，不得據以實作狀態機；以核准後之 REQ-002 為準）
+狀態：Approved v0.1（已核准 2026-12-12 Asia/Taipei；得據以實作狀態機測試與補齊，以 REQ-002 為準）
 
 ## 1. 範圍
 
 為 **REQ-002** §3 委託狀態與 §4.2 券商 `status` 對照，建立可追蹤的**狀態轉換測試矩陣**，供 `QuantTrading.Execution.Tests` 與整合測試命名、覆蓋率審查使用。
 
-權威狀態名稱以 **REQ-002** 為準（例如 `PendingSubmit`，非 `EVENT_SPECIFICATION.md` 之 `Submitted`）。兩份文件不一致時，在 REQ-002 核准前停止並提問。
+權威狀態名稱以 **REQ-002** 為準（例如 `PendingSubmit`，非 `EVENT_SPECIFICATION.md` 之 `Submitted`）。兩份文件不一致時，停止並提問或新增 ADR 釐清。
 
 ## 2. 規則
 
@@ -84,8 +84,7 @@
 | 04 | REQ-002 §7 AC-01～26 | 至少一條測試或 STM 列引用對應 AC |
 | 05 | CI 執行 Execution 測試專案 | 全部通過且無被 skip 的 STM 列（除非 AC 標 Deferred 且已核准） |
 
-## 7. 核准前待確認
+## 7. 核准後仍待確認（實作邊界）
 
-- REQ-002 全文核准。
 - `Expired`、`[TBD]` status／刪單失敗 90 等列實作邊界。
 - 與 `EVENT_SPECIFICATION.md` §6 狀態名稱對齊策略（單一 enum 或明確映射表）。

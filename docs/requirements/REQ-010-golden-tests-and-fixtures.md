@@ -1,6 +1,6 @@
 # REQ-010 固定歷史行情與 Golden Test
 
-狀態：Draft v0.1（未經核准，不得據以實作）
+狀態：Approved v0.1（已核准 2026-12-12 Asia/Taipei；得據以實作）
 
 ## 1. 範圍
 
@@ -72,7 +72,7 @@ tests/fixtures/golden/
 | 05 | 變更 bar 或模型未更新 expected | Golden 測試失敗；**不得**改 expected 躲過（見 `AGENTS.md`） |
 | 06 | CI | Golden 與 invariant 測試在 `dotnet test` 中執行（專案就緒後） |
 
-## 8. 核准前待確認
+## 8. 核准後仍待確認（實作邊界）
 
 - K 線時間戳慣例（open vs close）。
 - 首個正式 golden 回測範圍（商品、期間、策略參數）。

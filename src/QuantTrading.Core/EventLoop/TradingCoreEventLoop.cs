@@ -13,6 +13,9 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
     private Task? _consumer;
     private int _started;
     private int _faulted;
+    private long _ingressPosted;
+    private readonly TaskCompletionSource _consumerStarted =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public TradingCoreEventLoop(CoreEventLoopOptions? options = null)
     {
@@ -37,7 +40,20 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
     public bool IsFaulted => Volatile.Read(ref _faulted) == 1;
 
-    public int IngressPendingCount => _ingress.Reader.CanCount ? _ingress.Reader.Count : 0;
+    public int IngressPendingCount
+    {
+        get
+        {
+            if (_ingress.Reader.CanCount)
+            {
+                return _ingress.Reader.Count;
+            }
+
+            var posted = Volatile.Read(ref _ingressPosted);
+            var processed = LastProcessedSequence;
+            return (int)Math.Max(0, posted - processed);
+        }
+    }
 
     public void Post<T>(T message)
         where T : notnull
@@ -60,6 +76,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
             MarkFaulted();
             throw new CoreIngressOverflowException(_options.IngressCapacity);
         }
+
+        Interlocked.Increment(ref _ingressPosted);
     }
 
     public void Publish<T>(T message)
@@ -80,7 +98,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         _consumer = Task.Run(() => RunConsumerAsync(linked.Token), CancellationToken.None);
-        return Task.CompletedTask;
+        return _consumerStarted.Task;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -121,6 +139,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
 
     private async Task RunConsumerAsync(CancellationToken cancellationToken)
     {
+        _consumerStarted.TrySetResult();
         try
         {
             await foreach (var message in _ingress.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
