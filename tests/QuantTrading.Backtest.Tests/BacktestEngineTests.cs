@@ -17,7 +17,7 @@ public sealed class BacktestEngineTests
         };
         var request = SampleRequest();
 
-        static BacktestEngine CreateEngine() =>
+        BacktestEngine CreateEngine() =>
             new(
                 (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
                 req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
