@@ -53,7 +53,7 @@ flowchart LR
 
 ## 完成定義（Epic）
 
-- [ ] TradingCalendar 模組進 solution 且 Risk/Backtest 無內嵌歸日邏輯
+- [x] TradingCalendar 模組進 solution（`QuantTrading.TradingCalendar` + `ITradingCalendar`）；Risk/Backtest 整合待後續 PR
 - [ ] Persistence journal 與 ADR-006 送單前寫入測試通過
 - [ ] Live 啟動 reconciliation fail-closed 測試通過
 - [ ] DataValidation 阻擋損壞 fixture；REQ-010 正式 golden 入庫
