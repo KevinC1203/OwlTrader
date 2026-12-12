@@ -53,7 +53,7 @@ public sealed class OrderReconciliationTests
     {
         var order = SampleOrder(OrderStatus.Unknown, filled: 0, leaves: 5);
         var options = ExecutionReconciliationOptions.GovernanceDefault;
-        var query = new StubBrokerOrderQuery(_ => Task.FromResult<BrokerOrderSnapshot?>(null));
+        var query = new StubBrokerOrderQuery((_, _) => Task.FromResult<BrokerOrderSnapshot?>(null));
         var delays = new List<TimeSpan>();
         var service = new UnknownOrderReconciliationService(
             options,
@@ -100,11 +100,12 @@ public sealed class OrderReconciliationTests
             UpdatedTimestamp = Now,
         };
 
-    private sealed class StubBrokerOrderQuery(Func<ClientOrderId, Task<BrokerOrderSnapshot?>> handler) : IBrokerOrderQuery
+    private sealed class StubBrokerOrderQuery(Func<AccountId, ClientOrderId, Task<BrokerOrderSnapshot?>> handler) : IBrokerOrderQuery
     {
         public Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(
+            AccountId accountId,
             ClientOrderId clientOrderId,
             CancellationToken cancellationToken) =>
-            handler(clientOrderId);
+            handler(accountId, clientOrderId);
     }
 }

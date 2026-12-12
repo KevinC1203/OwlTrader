@@ -27,6 +27,16 @@ public readonly record struct AccountId
     public override string ToString() => Value;
 }
 
+/// <summary>REQ-011 execution/data clientId within one live host.</summary>
+public readonly record struct BrokerClientId
+{
+    public string Value { get; }
+
+    public BrokerClientId(string value) => Value = DomainGuard.RequireNonWhitespace(value, nameof(value));
+
+    public override string ToString() => Value;
+}
+
 public readonly record struct VenueId
 {
     public string Value { get; }

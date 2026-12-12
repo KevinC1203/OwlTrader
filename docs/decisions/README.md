@@ -25,6 +25,7 @@
 | ADR-004 | 連續月未 back-adjust | Accepted | [ADR-004-unadjusted-continuous.md](ADR-004-unadjusted-continuous.md) |
 | ADR-005 | 時間與事件順序 | Accepted | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
 | ADR-006 | 狀態保存與復原 | Accepted | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
+| ADR-007 | 單核心多帳號與多上手路由 | Proposed | [ADR-007-multi-account-broker-routing.md](ADR-007-multi-account-broker-routing.md) |
 
 ## 新增 ADR
 

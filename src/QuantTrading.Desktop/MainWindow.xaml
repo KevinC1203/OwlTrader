@@ -1,19 +1,27 @@
 ﻿<Window x:Class="QuantTrading.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="OwlTrader (QuantTrading MVP)" Height="520" Width="840">
+        Title="OwlTrader (QuantTrading MVP)" Height="560" Width="900">
   <Grid Margin="16">
     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
     <TextBlock Grid.Row="0" Text="QuantTrading Desktop MVP" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
       <Button Content="Run sample backtest" Width="160" Command="{Binding RunBacktestCommand}" Padding="8,4"/>
+      <Button Content="Start multi-account demo" Width="180" Margin="8,0,0,0" Command="{Binding StartMultiAccountDemoCommand}" Padding="8,4"/>
       <TextBlock Text="{Binding StatusText}" Margin="16,4,0,0" VerticalAlignment="Center"/>
     </StackPanel>
-    <TextBox Grid.Row="2" Text="{Binding ResultText, Mode=OneWay}" IsReadOnly="True"
+    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
+      <TextBlock Text="Account:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <ComboBox Width="240" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}" DisplayMemberPath="DisplayName"/>
+      <Button Content="Refresh view" Width="100" Margin="8,0,0,0" Command="{Binding RefreshAccountViewCommand}" Padding="8,4"/>
+      <Button Content="Submit sample TX order" Width="160" Margin="8,0,0,0" Command="{Binding SubmitSampleOrderCommand}" Padding="8,4"/>
+    </StackPanel>
+    <TextBox Grid.Row="3" Text="{Binding ResultText, Mode=OneWay}" IsReadOnly="True"
              TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas"/>
   </Grid>
 </Window>

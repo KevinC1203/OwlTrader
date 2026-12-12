@@ -21,6 +21,9 @@ public sealed class ExecutionEngine : IExecutionEngine
     private readonly Func<DateOnly>? _tradingDay;
     private readonly Func<TradingSessionKind> _sessionKind;
     private readonly bool _requireVerifiedProducts;
+    private readonly IAccountBindingCatalog? _accountCatalog;
+    private readonly IOrderExecutionRoutingBook? _routingBook;
+    private readonly bool _requireAccountIdOnOrders;
 
     public ExecutionEngine(
         TradingCache cache,
@@ -36,7 +39,10 @@ public sealed class ExecutionEngine : IExecutionEngine
         IOutrightInstrumentResolver? outrightResolver = null,
         Func<DateOnly>? tradingDay = null,
         Func<TradingSessionKind>? sessionKind = null,
-        bool requireVerifiedProducts = false)
+        bool requireVerifiedProducts = false,
+        IAccountBindingCatalog? accountCatalog = null,
+        IOrderExecutionRoutingBook? routingBook = null,
+        bool requireAccountIdOnOrders = false)
     {
         _assertCoreThread = assertCoreThread ?? (() => { });
         _cache = cache;
@@ -52,6 +58,9 @@ public sealed class ExecutionEngine : IExecutionEngine
         _tradingDay = tradingDay;
         _sessionKind = sessionKind ?? (() => TradingSessionKind.Day);
         _requireVerifiedProducts = requireVerifiedProducts;
+        _accountCatalog = accountCatalog;
+        _routingBook = routingBook;
+        _requireAccountIdOnOrders = requireAccountIdOnOrders;
     }
 
     public void SubmitOrder(SubmitOrderCommand command)
@@ -61,6 +70,13 @@ public sealed class ExecutionEngine : IExecutionEngine
 
         var now = _clock();
         var request = MapOutright(command.Request);
+
+        if (!TryValidateAccountRouting(request, out var routeReason))
+        {
+            var deniedRoute = CreateInitializedOrder(request, now);
+            ApplyTransition(deniedRoute, OrderStimulus.LocalValidationFailed, now, routeReason);
+            return;
+        }
 
         if (!OrderPreSubmitValidator.TryValidate(
                 request,
@@ -107,11 +123,23 @@ public sealed class ExecutionEngine : IExecutionEngine
 
         var now = _clock();
         ApplyTransition(order, OrderStimulus.CancelRequested, now, null);
-        DispatchOutboundCancel(command.OrderId);
+        if (_routingBook is null || !_routingBook.TryGet(command.OrderId, out var clientId))
+        {
+            ApplyTransition(order, OrderStimulus.LocalValidationFailed, now, "Cancel routing: unknown execution client for order.");
+            return;
+        }
+
+        DispatchOutboundCancel(command.OrderId, clientId);
     }
 
     private void DispatchOutboundSubmit(Order order)
     {
+        if (_accountCatalog is not null && order.AccountId is { } accountId
+            && _accountCatalog.TryResolve(accountId, out var binding))
+        {
+            _routingBook?.Remember(order.OrderId, binding.ExecutionClientId);
+        }
+
         if (_outboundSink is not null)
         {
             _outboundSink.EnqueueSubmit(order);
@@ -121,15 +149,49 @@ public sealed class ExecutionEngine : IExecutionEngine
         _ = _executionClient?.SubmitOrderAsync(order, CancellationToken.None);
     }
 
-    private void DispatchOutboundCancel(OrderId orderId)
+    private void DispatchOutboundCancel(OrderId orderId, BrokerClientId executionClientId)
     {
         if (_outboundSink is not null)
         {
-            _outboundSink.EnqueueCancel(orderId);
+            _outboundSink.EnqueueCancel(orderId, executionClientId);
+            return;
+        }
+
+        if (_executionClient is IExecutionClientWithRoutedCancel routed)
+        {
+            _ = routed.CancelOrderAsync(orderId, executionClientId, CancellationToken.None);
             return;
         }
 
         _ = _executionClient?.CancelOrderAsync(orderId, CancellationToken.None);
+    }
+
+    private bool TryValidateAccountRouting(OrderRequest request, out string? reason)
+    {
+        reason = null;
+        if (!_requireAccountIdOnOrders)
+        {
+            return true;
+        }
+
+        if (request.AccountId is null)
+        {
+            reason = "AccountId is required in multi-account live mode.";
+            return false;
+        }
+
+        if (_accountCatalog is null)
+        {
+            return true;
+        }
+
+        if (!_accountCatalog.TryResolve(request.AccountId.Value, out _))
+        {
+            reason = $"Unknown account '{request.AccountId.Value}'.";
+            return false;
+        }
+
+        return true;
     }
 
     public void ModifyOrder(ModifyOrderCommand command)
@@ -141,6 +203,9 @@ public sealed class ExecutionEngine : IExecutionEngine
     public Order? GetOrder(OrderId orderId) => _cache.GetOrder(orderId);
 
     public IReadOnlyList<Order> GetOpenOrders() => _cache.GetOpenOrders();
+
+    public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) =>
+        _cache.GetOpenOrders().Where(o => o.AccountId == accountId).ToList();
 
     public OrderTransitionResult ApplyBrokerAccepted(OrderId orderId)
     {

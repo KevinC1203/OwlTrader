@@ -18,9 +18,11 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
     }
 
     public async Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(
+        AccountId accountId,
         ClientOrderId clientOrderId,
         CancellationToken cancellationToken)
     {
+        _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
         var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
         if (!response.isSuccess || response.data is null)

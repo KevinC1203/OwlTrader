@@ -7,7 +7,7 @@ public sealed class TradingCache
 {
     private readonly Dictionary<OrderId, Order> _orders = new();
     private readonly Dictionary<(AccountId AccountId, InstrumentId InstrumentId), Position> _positions = new();
-    private AccountSnapshot? _account;
+    private readonly Dictionary<AccountId, AccountSnapshot> _accounts = new();
 
     public void UpsertOrder(Order order)
     {
@@ -42,8 +42,14 @@ public sealed class TradingCache
     public IReadOnlyList<Position> GetPositions(AccountId accountId) =>
         _positions.Values.Where(p => p.AccountId == accountId).ToList();
 
-    public void SetAccount(AccountSnapshot account) => _account = account;
+    public void SetAccount(AccountSnapshot account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        _accounts[account.AccountId] = account;
+    }
 
     public AccountSnapshot? GetAccount(AccountId accountId) =>
-        _account?.AccountId == accountId ? _account : null;
+        _accounts.TryGetValue(accountId, out var snapshot) ? snapshot : null;
+
+    public IReadOnlyList<AccountSnapshot> GetAllAccounts() => _accounts.Values.ToList();
 }

@@ -12,7 +12,7 @@ public sealed class UnknownReconciliationWorkerTests
     [Fact]
     public async Task REQ002_AC11_background_reconciliation_resolves_unknown_to_filled()
     {
-        var query = new StubBrokerOrderQuery(_ =>
+        var query = new StubBrokerOrderQuery((_, _) =>
             Task.FromResult<BrokerOrderSnapshot?>(new BrokerOrderSnapshot
             {
                 ClientOrderId = new ClientOrderId("rc1"),
@@ -68,11 +68,12 @@ public sealed class UnknownReconciliationWorkerTests
         Assert.Fail("Reconciliation worker did not resolve Unknown order to Filled.");
     }
 
-    private sealed class StubBrokerOrderQuery(Func<ClientOrderId, Task<BrokerOrderSnapshot?>> handler) : IBrokerOrderQuery
+    private sealed class StubBrokerOrderQuery(Func<AccountId, ClientOrderId, Task<BrokerOrderSnapshot?>> handler) : IBrokerOrderQuery
     {
         public Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(
+            AccountId accountId,
             ClientOrderId clientOrderId,
             CancellationToken cancellationToken) =>
-            handler(clientOrderId);
+            handler(accountId, clientOrderId);
     }
 }

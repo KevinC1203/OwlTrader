@@ -1,0 +1,13 @@
+{
+  "_comment": "Maps trading accounts to broker clientId for execution and market data. No code defaults.",
+  "accounts": [
+    {
+      "accountId": null,
+      "displayName": null,
+      "executionClientId": null,
+      "dataClientId": null,
+      "liveTradingEnabled": null,
+      "riskLimitsRef": null
+    }
+  ]
+}

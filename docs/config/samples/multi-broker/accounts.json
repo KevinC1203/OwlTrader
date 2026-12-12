@@ -1,0 +1,20 @@
+{
+  "accounts": [
+    {
+      "accountId": "demo-a",
+      "displayName": "Demo Account A",
+      "executionClientId": "example-sim",
+      "dataClientId": "example-sim",
+      "liveTradingEnabled": true,
+      "riskLimitsRef": null
+    },
+    {
+      "accountId": "demo-b",
+      "displayName": "Demo Account B",
+      "executionClientId": "example-sim",
+      "dataClientId": "example-sim",
+      "liveTradingEnabled": true,
+      "riskLimitsRef": null
+    }
+  ]
+}

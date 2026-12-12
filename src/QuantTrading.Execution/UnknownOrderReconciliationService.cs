@@ -5,7 +5,10 @@ using QuantTrading.Domain;
 
 public interface IBrokerOrderQuery
 {
-    Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(ClientOrderId clientOrderId, CancellationToken cancellationToken);
+    Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(
+        AccountId accountId,
+        ClientOrderId clientOrderId,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Bounded retries for Unknown orders (REQ-002 §5).</summary>
@@ -49,7 +52,8 @@ public sealed class UnknownOrderReconciliationService
                     .ConfigureAwait(false);
             }
 
-            var snapshot = await _query.TryGetByClientOrderIdAsync(order.ClientOrderId, cancellationToken)
+            var accountId = order.AccountId ?? new AccountId("default");
+            var snapshot = await _query.TryGetByClientOrderIdAsync(accountId, order.ClientOrderId, cancellationToken)
                 .ConfigureAwait(false);
             if (snapshot is null)
             {
