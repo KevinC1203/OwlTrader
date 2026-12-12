@@ -1,0 +1,6 @@
+{
+  "_comment": "All keys required at Live/Backtest startup. No code defaults. Copy and fill before deploy.",
+  "barTimestampConvention": "open",
+  "marketDataMaxStalenessSeconds": null,
+  "coreQueueLatencyWarnMs": null
+}

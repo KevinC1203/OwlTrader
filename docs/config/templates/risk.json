@@ -1,0 +1,14 @@
+{
+  "_comment": "All keys required when risk engine is enabled. No code defaults.",
+  "killSwitch": {
+    "autoFlattenOnTrigger": null
+  },
+  "maxNetPositionPerInstrument": null,
+  "maxDailyLoss": null,
+  "maxOrdersPerSecond": null,
+  "limitPriceMaxDeviationPct": null,
+  "marginCheck": {
+    "enabled": null,
+    "marginSnapshotMaxAgeSeconds": null
+  }
+}
