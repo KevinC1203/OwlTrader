@@ -10,21 +10,19 @@ using QuantTrading.Domain;
 public sealed class ParquetDataCatalog : IDataCatalog
 {
     private readonly DataCatalogOptions _options;
-    private readonly FileDataCatalog _instrumentsCatalog;
     private readonly ParquetCatalogStore _store;
     private readonly DelimitedMarketDataParser _parser = new();
 
     public ParquetDataCatalog(DataCatalogOptions options)
     {
         _options = options;
-        _instrumentsCatalog = new FileDataCatalog(options);
         _store = new ParquetCatalogStore(options.RootDirectory);
     }
 
     public Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(
         InstrumentQuery query,
         CancellationToken cancellationToken) =>
-        _instrumentsCatalog.GetInstrumentsAsync(query, cancellationToken);
+        InstrumentsCatalogLoader.LoadAsync(_options.InstrumentsConfigPath, query, cancellationToken);
 
     public async Task ImportBarsAsync(BarImportRequest request, CancellationToken cancellationToken)
     {
