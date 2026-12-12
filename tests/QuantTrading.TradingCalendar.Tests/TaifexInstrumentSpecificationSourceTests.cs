@@ -1,5 +1,6 @@
 namespace QuantTrading.TradingCalendar.Tests;
 
+using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
 public sealed class TaifexInstrumentSpecificationSourceTests
