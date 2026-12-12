@@ -64,14 +64,6 @@ public sealed class BacktestEngine : IBacktestEngine
         });
         kernelRef = kernel;
 
-        kernel.Subscribe<BarMarketDataEvent>(barEvent =>
-        {
-            if (barEvent.Kind == MarketDataEventKind.BarClosed)
-            {
-                eventLog.Add($"BAR {barEvent.Bar.StartTimestamp.Value} C={barEvent.Bar.Close.Value}");
-            }
-        });
-
         kernel.Subscribe<BacktestMatchBarIngress>(ingress =>
         {
             var fillOptions = BacktestFillOptions.FromRequest(ingress.FillModelConfiguration);
@@ -145,6 +137,7 @@ public sealed class BacktestEngine : IBacktestEngine
                 FractionComplete = (i + 1) / (double)bars.Count,
             });
             await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+            eventLog.Add($"BAR {bar.StartTimestamp.Value} C={bar.Close.Value}");
         }
 
         await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);

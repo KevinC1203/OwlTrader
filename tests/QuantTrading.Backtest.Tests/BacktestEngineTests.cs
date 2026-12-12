@@ -17,12 +17,13 @@ public sealed class BacktestEngineTests
         };
         var request = SampleRequest();
 
-        var engine = new BacktestEngine(
-            (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
-            req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
+        static BacktestEngine CreateEngine() =>
+            new(
+                (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
+                req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
 
-        var first = await engine.RunAsync(request, null, CancellationToken.None);
-        var second = await engine.RunAsync(request, null, CancellationToken.None);
+        var first = await CreateEngine().RunAsync(request, null, CancellationToken.None);
+        var second = await CreateEngine().RunAsync(request, null, CancellationToken.None);
 
         var firstLines = ManifestLines(first.ReproducibilityManifest);
         var secondLines = ManifestLines(second.ReproducibilityManifest);
@@ -32,11 +33,11 @@ public sealed class BacktestEngineTests
         Assert.Equal(
             new[]
             {
-                "BAR 1000 C=20002",
                 "SUBMIT Limit 1",
                 "ACCEPTED bt-btlimit001",
-                "BAR 2000 C=20000",
+                "BAR 1000 C=20002",
                 "FILL 1@20000",
+                "BAR 2000 C=20000",
                 "BAR 3000 C=20001",
             },
             firstLines);
