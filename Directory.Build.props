@@ -10,6 +10,10 @@
     <!-- Analyzer job in CI uses -warnaserror; local builds stay permissive for IDE workflow. -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
+  <!-- Parquet.Net transitive; no fixed Snappier release on NuGet yet (GHSA-pggp-6c3x-2xmx). -->
+  <ItemGroup>
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-pggp-6c3x-2xmx" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers">
       <PrivateAssets>all</PrivateAssets>

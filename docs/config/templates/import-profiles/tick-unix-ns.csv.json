@@ -1,0 +1,16 @@
+{
+  "profileId": "tick-unix-ns-csv",
+  "targetKind": "tick",
+  "delimiter": ",",
+  "hasHeader": true,
+  "encoding": "utf-8",
+  "timestamp": {
+    "column": "event_time_ns",
+    "kind": "unix_ns",
+    "timeZone": "UTC"
+  },
+  "columns": {
+    "price": "price",
+    "quantity": "quantity"
+  }
+}

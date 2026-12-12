@@ -1,0 +1,4 @@
+{
+  "rootDirectory": "data/catalog",
+  "instrumentsConfigPath": "docs/config/instruments.taifex.json"
+}

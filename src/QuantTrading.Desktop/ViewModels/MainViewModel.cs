@@ -1,38 +1,96 @@
 namespace QuantTrading.Desktop.ViewModels;
 
+using System.IO;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Windows.Input;
+using Microsoft.Win32;
 using QuantTrading.Application;
+using QuantTrading.DataCatalog.Import;
 using QuantTrading.Domain;
 
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly BacktestApplicationService _backtestService;
     private readonly TradingApplicationService _tradingService;
+    private readonly CatalogImportApplicationService _importService;
     private string _statusText = "Ready";
     private string _resultText = string.Empty;
     private bool _isRunning;
     private AccountOption? _selectedAccount;
+    private MarketDataImportProfile? _selectedImportProfile;
+    private string _importSourceFilePath = string.Empty;
+    private InstrumentOption? _selectedImportInstrument;
 
     public MainViewModel(
         BacktestApplicationService backtestService,
-        TradingApplicationService tradingService)
+        TradingApplicationService tradingService,
+        CatalogImportApplicationService importService,
+        IEnumerable<MarketDataImportProfile> importProfiles,
+        IEnumerable<InstrumentOption> importInstruments)
     {
         _backtestService = backtestService;
         _tradingService = tradingService;
+        _importService = importService;
         Accounts = [];
+        ImportProfiles = new ObservableCollection<MarketDataImportProfile>(importProfiles);
+        ImportInstruments = new ObservableCollection<InstrumentOption>(importInstruments);
+        SelectedImportProfile = ImportProfiles.FirstOrDefault();
+        SelectedImportInstrument = ImportInstruments.FirstOrDefault();
         RunBacktestCommand = new RelayCommand(async _ => await RunBacktestAsync(), _ => !IsRunning);
         StartMultiAccountDemoCommand = new RelayCommand(async _ => await StartMultiAccountDemoAsync(), _ => !IsRunning);
         RefreshAccountViewCommand = new RelayCommand(async _ => await RefreshAccountViewAsync(), _ => !IsRunning);
         SubscribeSampleMarketDataCommand = new RelayCommand(async _ => await SubscribeSampleMarketDataAsync(), _ => !IsRunning && SelectedAccount is not null);
         SubmitSampleOrderCommand = new RelayCommand(async _ => await SubmitSampleOrderAsync(), _ => !IsRunning && SelectedAccount is not null);
+        BrowseImportFileCommand = new RelayCommand(_ => BrowseImportFile(), _ => !IsRunning);
+        RunImportCommand = new RelayCommand(async _ => await RunImportAsync(), _ => CanRunImport());
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<AccountOption> Accounts { get; }
+
+    public ObservableCollection<MarketDataImportProfile> ImportProfiles { get; }
+
+    public ObservableCollection<InstrumentOption> ImportInstruments { get; }
+
+    public MarketDataImportProfile? SelectedImportProfile
+    {
+        get => _selectedImportProfile;
+        set
+        {
+            if (SetField(ref _selectedImportProfile, value))
+            {
+                ((RelayCommand)RunImportCommand).RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public InstrumentOption? SelectedImportInstrument
+    {
+        get => _selectedImportInstrument;
+        set
+        {
+            if (SetField(ref _selectedImportInstrument, value))
+            {
+                ((RelayCommand)RunImportCommand).RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string ImportSourceFilePath
+    {
+        get => _importSourceFilePath;
+        set
+        {
+            if (SetField(ref _importSourceFilePath, value))
+            {
+                ((RelayCommand)RunImportCommand).RaiseCanExecuteChanged();
+            }
+        }
+    }
 
     public AccountOption? SelectedAccount
     {
@@ -71,6 +129,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ((RelayCommand)RefreshAccountViewCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)SubscribeSampleMarketDataCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)BrowseImportFileCommand).RaiseCanExecuteChanged();
+                ((RelayCommand)RunImportCommand).RaiseCanExecuteChanged();
             }
         }
     }
@@ -84,6 +144,100 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICommand SubscribeSampleMarketDataCommand { get; }
 
     public ICommand SubmitSampleOrderCommand { get; }
+
+    public ICommand BrowseImportFileCommand { get; }
+
+    public ICommand RunImportCommand { get; }
+
+    private bool CanRunImport() =>
+        !IsRunning
+        && SelectedImportProfile is not null
+        && SelectedImportInstrument is not null
+        && !string.IsNullOrWhiteSpace(ImportSourceFilePath)
+        && File.Exists(ImportSourceFilePath);
+
+    private Task BrowseImportFile()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "Text and CSV files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            ImportSourceFilePath = dialog.FileName;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task RunImportAsync()
+    {
+        if (SelectedImportProfile is null || SelectedImportInstrument is null)
+        {
+            return;
+        }
+
+        IsRunning = true;
+        StatusText = "Importing market data...";
+        try
+        {
+            var profilesDir = CatalogImportApplicationService.DefaultImportProfilesDirectory(FindRepoRootForImport());
+            var profilePath = Directory.EnumerateFiles(profilesDir, "*.json")
+                .FirstOrDefault(file =>
+                    string.Equals(
+                        ImportProfileLoader.LoadFromFile(file).ProfileId,
+                        SelectedImportProfile.ProfileId,
+                        StringComparison.Ordinal))
+                ?? throw new FileNotFoundException($"Profile file for '{SelectedImportProfile.ProfileId}' was not found.");
+
+            var request = new CatalogImportRequest
+            {
+                ProfilePath = profilePath,
+                SourceFilePath = ImportSourceFilePath,
+                InstrumentId = SelectedImportInstrument.InstrumentId,
+            };
+            var result = await _importService.ImportAsync(request, null, CancellationToken.None).ConfigureAwait(true);
+            var sb = new StringBuilder();
+            sb.AppendLine($"Accepted rows: {result.AcceptedRows}");
+            sb.AppendLine($"Rejected rows: {result.RejectedRows}");
+            sb.AppendLine($"Parquet: {result.OutputParquetPath ?? "(not written)"}");
+            sb.AppendLine($"Manifest version: {result.DatasetManifestVersion}");
+            sb.AppendLine("Issues (first 10):");
+            foreach (var issue in result.ValidationReport.Issues.Take(10))
+            {
+                sb.AppendLine($"  [{issue.Code}] line {issue.SourceLine}: {issue.Message}");
+            }
+
+            ResultText = sb.ToString();
+            StatusText = result.Succeeded ? "Import completed" : "Import completed with validation issues";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Import failed";
+            ResultText = ex.Message;
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+    private static string FindRepoRootForImport()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "QuantTrading.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        return Directory.GetCurrentDirectory();
+    }
 
     private async Task RunBacktestAsync()
     {
@@ -259,6 +413,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return true;
     }
 }
+
+public sealed record InstrumentOption(InstrumentId InstrumentId, string DisplayName);
 
 internal sealed class RelayCommand : ICommand
 {

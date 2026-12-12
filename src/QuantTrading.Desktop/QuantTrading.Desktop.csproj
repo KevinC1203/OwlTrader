@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Application\QuantTrading.Application.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
   </ItemGroup>
 
 </Project>

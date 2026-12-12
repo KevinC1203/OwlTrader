@@ -1,0 +1,368 @@
+namespace QuantTrading.DataCatalog.Storage;
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Parquet;
+using Parquet.Data;
+using Parquet.Schema;
+using QuantTrading.Domain;
+
+public sealed class ParquetCatalogStore
+{
+    private static readonly JsonSerializerOptions ManifestJsonOptions = new() { WriteIndented = true };
+    private static readonly ParquetSchema BarSchema = new(
+        new DataField<string>("instrument_id"),
+        new DataField<string>("bar_type"),
+        new DataField<long>("start_ns"),
+        new DataField<long>("end_ns"),
+        new DataField<string>("open"),
+        new DataField<string>("high"),
+        new DataField<string>("low"),
+        new DataField<string>("close"),
+        new DataField<string>("volume"),
+        new DataField<string>("source"));
+
+    private static readonly ParquetSchema TickSchema = new(
+        new DataField<string>("instrument_id"),
+        new DataField<long>("event_time_ns"),
+        new DataField<long>("receive_time_ns"),
+        new DataField<string>("price"),
+        new DataField<string>("quantity"),
+        new DataField<string>("source"));
+
+    private readonly string _rootDirectory;
+
+    public ParquetCatalogStore(string rootDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
+        _rootDirectory = Path.GetFullPath(rootDirectory);
+    }
+
+    public string RootDirectory => _rootDirectory;
+
+    public string ManifestPath => Path.Combine(_rootDirectory, "catalog.manifest.json");
+
+    public async Task<ParquetWriteResult> WriteBarsAsync(
+        IReadOnlyList<Bar> bars,
+        InstrumentId instrumentId,
+        BarType barType,
+        string sourceLabel,
+        string? profileId,
+        string sourceFilePath,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bars);
+        var relativePath = Path.Combine("bars", instrumentId.Value, barType.Value, "data.parquet");
+        var fullPath = Path.Combine(_rootDirectory, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+        var instrumentValues = bars.Select(_ => instrumentId.Value).ToArray();
+        var barTypeValues = bars.Select(_ => barType.Value).ToArray();
+        var startValues = bars.Select(b => b.StartTimestamp.Value).ToArray();
+        var endValues = bars.Select(b => b.EndTimestamp.Value).ToArray();
+        var openValues = bars.Select(b => b.Open.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var highValues = bars.Select(b => b.High.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var lowValues = bars.Select(b => b.Low.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var closeValues = bars.Select(b => b.Close.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var volumeValues = bars.Select(b => b.Volume.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var sourceValues = bars.Select(_ => sourceLabel).ToArray();
+
+        await WriteSchemaAsync(
+            fullPath,
+            BarSchema,
+            cancellationToken,
+            new DataColumn((DataField<string>)BarSchema.DataFields[0], instrumentValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[1], barTypeValues),
+            new DataColumn((DataField<long>)BarSchema.DataFields[2], startValues),
+            new DataColumn((DataField<long>)BarSchema.DataFields[3], endValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[4], openValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[5], highValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[6], lowValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[7], closeValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[8], volumeValues),
+            new DataColumn((DataField<string>)BarSchema.DataFields[9], sourceValues)).ConfigureAwait(false);
+
+        var sha = await ComputeSha256HexAsync(sourceFilePath, cancellationToken).ConfigureAwait(false);
+        var minNs = bars.Count > 0 ? bars.Min(b => b.StartTimestamp.Value) : (long?)null;
+        var maxNs = bars.Count > 0 ? bars.Max(b => b.EndTimestamp.Value) : (long?)null;
+        var manifestVersion = await UpsertDatasetEntryAsync(
+            new CatalogDatasetEntry
+            {
+                InstrumentId = instrumentId.Value,
+                Kind = "bar",
+                BarType = barType.Value,
+                ParquetPath = NormalizeRelativePath(relativePath),
+                RowCount = bars.Count,
+                MinTimeNs = minNs,
+                MaxTimeNs = maxNs,
+                ProfileId = profileId,
+                SourceSha256 = sha,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return new ParquetWriteResult(fullPath, manifestVersion);
+    }
+
+    public async Task<ParquetWriteResult> WriteTicksAsync(
+        IReadOnlyList<TradeTick> ticks,
+        InstrumentId instrumentId,
+        string sourceLabel,
+        string? profileId,
+        string sourceFilePath,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ticks);
+        var relativePath = Path.Combine("ticks", instrumentId.Value, "data.parquet");
+        var fullPath = Path.Combine(_rootDirectory, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+        var instrumentValues = ticks.Select(_ => instrumentId.Value).ToArray();
+        var eventValues = ticks.Select(t => t.EventTimestamp.Value).ToArray();
+        var receiveValues = ticks.Select(t => t.ReceiveTimestamp.Value).ToArray();
+        var priceValues = ticks.Select(t => t.Price.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var quantityValues = ticks.Select(t => t.Quantity.Value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var sourceValues = ticks.Select(_ => sourceLabel).ToArray();
+
+        await WriteSchemaAsync(
+            fullPath,
+            TickSchema,
+            cancellationToken,
+            new DataColumn((DataField<string>)TickSchema.DataFields[0], instrumentValues),
+            new DataColumn((DataField<long>)TickSchema.DataFields[1], eventValues),
+            new DataColumn((DataField<long>)TickSchema.DataFields[2], receiveValues),
+            new DataColumn((DataField<string>)TickSchema.DataFields[3], priceValues),
+            new DataColumn((DataField<string>)TickSchema.DataFields[4], quantityValues),
+            new DataColumn((DataField<string>)TickSchema.DataFields[5], sourceValues)).ConfigureAwait(false);
+
+        var sha = await ComputeSha256HexAsync(sourceFilePath, cancellationToken).ConfigureAwait(false);
+        var minNs = ticks.Count > 0 ? ticks.Min(t => t.EventTimestamp.Value) : (long?)null;
+        var maxNs = ticks.Count > 0 ? ticks.Max(t => t.EventTimestamp.Value) : (long?)null;
+        var manifestVersion = await UpsertDatasetEntryAsync(
+            new CatalogDatasetEntry
+            {
+                InstrumentId = instrumentId.Value,
+                Kind = "tick",
+                ParquetPath = NormalizeRelativePath(relativePath),
+                RowCount = ticks.Count,
+                MinTimeNs = minNs,
+                MaxTimeNs = maxNs,
+                ProfileId = profileId,
+                SourceSha256 = sha,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return new ParquetWriteResult(fullPath, manifestVersion);
+    }
+
+    public async IAsyncEnumerable<Bar> ReadBarsAsync(
+        BarQuery query,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var path = GetBarParquetPath(query.InstrumentId, query.BarType);
+        if (!File.Exists(path))
+        {
+            yield break;
+        }
+
+        await foreach (var bar in ReadBarParquet(path, query, cancellationToken).ConfigureAwait(false))
+        {
+            yield return bar;
+        }
+    }
+
+    public async IAsyncEnumerable<TradeTick> ReadTradesAsync(
+        TradeQuery query,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var path = GetTickParquetPath(query.InstrumentId);
+        if (!File.Exists(path))
+        {
+            yield break;
+        }
+
+        await foreach (var tick in ReadTickParquet(path, query, cancellationToken).ConfigureAwait(false))
+        {
+            yield return tick;
+        }
+    }
+
+    public string GetBarParquetPath(InstrumentId instrumentId, BarType barType) =>
+        Path.Combine(_rootDirectory, "bars", instrumentId.Value, barType.Value, "data.parquet");
+
+    public string GetTickParquetPath(InstrumentId instrumentId) =>
+        Path.Combine(_rootDirectory, "ticks", instrumentId.Value, "data.parquet");
+
+    private async Task<int> UpsertDatasetEntryAsync(CatalogDatasetEntry entry, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_rootDirectory);
+        CatalogManifestDocument manifest;
+        if (File.Exists(ManifestPath))
+        {
+            await using var read = File.OpenRead(ManifestPath);
+            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
+                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+        }
+        else
+        {
+            manifest = new CatalogManifestDocument();
+        }
+
+        manifest.Datasets.RemoveAll(d =>
+            string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
+            && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
+            && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
+        manifest.Datasets.Add(entry);
+        manifest.Version += 1;
+        await using var write = File.Create(ManifestPath);
+        await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+        return manifest.Version;
+    }
+
+    private static async Task WriteSchemaAsync(
+        string path,
+        ParquetSchema schema,
+        CancellationToken cancellationToken,
+        params DataColumn[] columns)
+    {
+        await using var stream = File.Create(path);
+        using var writer = await ParquetWriter.CreateAsync(schema, stream, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        using var group = writer.CreateRowGroup();
+        foreach (var column in columns)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await group.WriteColumnAsync(column, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async IAsyncEnumerable<Bar> ReadBarParquet(
+        string path,
+        BarQuery query,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        using var reader = await ParquetReader.CreateAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var schema = reader.Schema;
+        for (var groupIndex = 0; groupIndex < reader.RowGroupCount; groupIndex++)
+        {
+            using var group = reader.OpenRowGroupReader(groupIndex);
+            var starts = await ReadLongColumnAsync(group, schema, "start_ns", cancellationToken).ConfigureAwait(false);
+            var ends = await ReadLongColumnAsync(group, schema, "end_ns", cancellationToken).ConfigureAwait(false);
+            var opens = await ReadStringColumnAsync(group, schema, "open", cancellationToken).ConfigureAwait(false);
+            var highs = await ReadStringColumnAsync(group, schema, "high", cancellationToken).ConfigureAwait(false);
+            var lows = await ReadStringColumnAsync(group, schema, "low", cancellationToken).ConfigureAwait(false);
+            var closes = await ReadStringColumnAsync(group, schema, "close", cancellationToken).ConfigureAwait(false);
+            var volumes = await ReadStringColumnAsync(group, schema, "volume", cancellationToken).ConfigureAwait(false);
+            var sources = await ReadStringColumnAsync(group, schema, "source", cancellationToken).ConfigureAwait(false);
+            var barTypes = await ReadStringColumnAsync(group, schema, "bar_type", cancellationToken).ConfigureAwait(false);
+
+            for (var i = 0; i < starts.Length; i++)
+            {
+                if (starts[i] < query.StartInclusive.Value)
+                {
+                    continue;
+                }
+
+                if (starts[i] >= query.EndExclusive.Value)
+                {
+                    yield break;
+                }
+
+                if (!string.Equals(barTypes[i], query.BarType.Value, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                yield return new Bar
+                {
+                    InstrumentId = query.InstrumentId,
+                    BarType = query.BarType,
+                    StartTimestamp = new UtcNanoseconds(starts[i]),
+                    EndTimestamp = new UtcNanoseconds(ends[i]),
+                    Open = new Price(decimal.Parse(opens[i], CultureInfo.InvariantCulture)),
+                    High = new Price(decimal.Parse(highs[i], CultureInfo.InvariantCulture)),
+                    Low = new Price(decimal.Parse(lows[i], CultureInfo.InvariantCulture)),
+                    Close = new Price(decimal.Parse(closes[i], CultureInfo.InvariantCulture)),
+                    Volume = new Quantity(decimal.Parse(volumes[i], CultureInfo.InvariantCulture)),
+                    IsClosed = true,
+                    Source = sources[i],
+                };
+            }
+        }
+    }
+
+    private static async IAsyncEnumerable<TradeTick> ReadTickParquet(
+        string path,
+        TradeQuery query,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        using var reader = await ParquetReader.CreateAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var schema = reader.Schema;
+        for (var groupIndex = 0; groupIndex < reader.RowGroupCount; groupIndex++)
+        {
+            using var group = reader.OpenRowGroupReader(groupIndex);
+            var events = await ReadLongColumnAsync(group, schema, "event_time_ns", cancellationToken).ConfigureAwait(false);
+            var receives = await ReadLongColumnAsync(group, schema, "receive_time_ns", cancellationToken).ConfigureAwait(false);
+            var prices = await ReadStringColumnAsync(group, schema, "price", cancellationToken).ConfigureAwait(false);
+            var quantities = await ReadStringColumnAsync(group, schema, "quantity", cancellationToken).ConfigureAwait(false);
+
+            for (var i = 0; i < events.Length; i++)
+            {
+                if (events[i] < query.StartInclusive.Value)
+                {
+                    continue;
+                }
+
+                if (events[i] >= query.EndExclusive.Value)
+                {
+                    yield break;
+                }
+
+                yield return new TradeTick
+                {
+                    InstrumentId = query.InstrumentId,
+                    Price = new Price(decimal.Parse(prices[i], CultureInfo.InvariantCulture)),
+                    Quantity = new Quantity(decimal.Parse(quantities[i], CultureInfo.InvariantCulture)),
+                    EventTimestamp = new UtcNanoseconds(events[i]),
+                    ReceiveTimestamp = new UtcNanoseconds(receives[i]),
+                };
+            }
+        }
+    }
+
+    private static async Task<long[]> ReadLongColumnAsync(
+        ParquetRowGroupReader group,
+        ParquetSchema schema,
+        string name,
+        CancellationToken ct)
+    {
+        var field = schema.DataFields.First(f => string.Equals(f.Name, name, StringComparison.Ordinal));
+        var column = await group.ReadColumnAsync((DataField)field, ct).ConfigureAwait(false);
+        return ((long[])column.Data).ToArray();
+    }
+
+    private static async Task<string[]> ReadStringColumnAsync(
+        ParquetRowGroupReader group,
+        ParquetSchema schema,
+        string name,
+        CancellationToken ct)
+    {
+        var field = schema.DataFields.First(f => string.Equals(f.Name, name, StringComparison.Ordinal));
+        var column = await group.ReadColumnAsync((DataField)field, ct).ConfigureAwait(false);
+        return ((string[])column.Data).ToArray();
+    }
+
+    private static async Task<string> ComputeSha256HexAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static string NormalizeRelativePath(string path) => path.Replace('\\', '/');
+}
+
+public sealed record ParquetWriteResult(string ParquetPath, int ManifestVersion);
