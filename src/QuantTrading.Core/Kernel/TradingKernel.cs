@@ -140,6 +140,8 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             orderIdFactory: options.OrderIdFactory,
             outboundSink: executionWorker.Sink,
             instrumentSpecifications: options.InstrumentSpecifications,
+            outrightResolver: options.OutrightInstrumentResolver,
+            tradingDay: options.TradingDay,
             sessionKind: options.SessionKind,
             requireVerifiedProducts: options.RequireVerifiedProducts);
 
@@ -429,6 +431,10 @@ public sealed class TradingKernelOptions
     public ITradingEventJournal? EventJournal { get; init; }
 
     public IInstrumentSpecificationSource? InstrumentSpecifications { get; init; }
+
+    public IOutrightInstrumentResolver? OutrightInstrumentResolver { get; init; }
+
+    public Func<DateOnly>? TradingDay { get; init; }
 
     public Func<TradingSessionKind>? SessionKind { get; init; }
 

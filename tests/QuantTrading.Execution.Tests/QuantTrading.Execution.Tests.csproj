@@ -19,7 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Core\QuantTrading.Core.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Execution\QuantTrading.Execution.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Risk\QuantTrading.Risk.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Portfolio\QuantTrading.Portfolio.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Cache\QuantTrading.Cache.csproj" />
