@@ -1,5 +1,5 @@
 {
-  "_comment": "NON-BINDING example for paper/simulation only. Live trading requires operator-approved limits file.",
+  "_comment": "NON-BINDING example for paper/simulation only. Live trading requires operator-approved limits file. rejectMessages.confirmed[] only mirrors docs/integrations/*-execution.md section 6; unlisted broker errors stay Unknown.",
   "version": "paper-example-2026-12-12",
   "maxNetPositionLots": 5,
   "maxOrderLots": 5,

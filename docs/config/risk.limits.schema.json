@@ -59,10 +59,12 @@
     },
     "rejectMessages": {
       "type": "object",
+      "description": "Optional runtime mirror of broker rejection strings already documented in docs/integrations/*-execution.md section 6. Must not add strings absent from broker API evidence. Unlisted isSuccess=false messages default to Unknown (REQ-002 section 3.0).",
       "additionalProperties": false,
       "properties": {
         "confirmed": {
           "type": "array",
+          "description": "Each entry must match an approved row in the vendor integration errorMessage table.",
           "items": { "type": "string", "minLength": 1 }
         }
       }

@@ -222,6 +222,15 @@ Minimum statuses:
 `Unknown` represents uncertainty, not a terminal failure. It requires
 reconciliation before retry or replacement.
 
+**Authoritative broker mapping.** Working and terminal order transitions
+(except local `Denied` and calendar-driven `Expired`) must be justified by
+broker API observations: callbacks, synchronous submit/cancel responses,
+or reconciliation queries documented in `docs/integrations/`. Adapters map
+vendor `status` and error text per integration tables; they must not emit
+`Rejected` without a documented broker rejection signal. Unmapped status,
+unlisted error messages, or absent outbound responses default to `Unknown`
+and trigger reconciliation (REQ-002 §3.0).
+
 ## 6. Fills and executions
 
 `Fill` fields:

@@ -30,6 +30,8 @@ Callback 只做轉換並 `Post` ingress，不改核心狀態、不在 callback �
 
 ## 3. status 對照
 
+委託狀態以富邦 API 回報為準（REQ-002 §3.0）。下表為**已文件化**映射；**未列 status** → 核心 **Unknown**、告警並對帳。
+
 | status | 意義 | Ingress／核心處理 |
 |---|---|---|
 | 0 | 預約單 | 告警，不支援 |
@@ -60,8 +62,9 @@ Callback 只做轉換並 `Post` ingress，不改核心狀態、不在 callback �
 
 | 情境 | 處理 |
 |---|---|
-| 送單逾時 / status 9 | `Unknown`；以 `userDef` 比對 `GetOrderResults`；禁止自動重送 |
-| `isSuccess = false` | 見 §6 錯誤訊息表；未列者 → `Unknown` |
+| 送單逾時 / 無 API 回應 / status 9 | `Unknown`；以 `userDef` 比對 `GetOrderResults`；禁止自動重送 |
+| 未列於 §3 之 status | `Unknown` + 告警 + 對帳 |
+| `isSuccess = false` | 見 §6；**僅表內** → `BrokerOrderRejectedIngress`；其餘 → `Unknown` |
 | 查無此單 | 依 `execution-reconciliation.json` 重查後升級人工 |
 | 事件 300 斷線 | 進行中已送出 → `Unknown`；暫停新單；重連後對帳 |
 | 重連 | **勿**在 callback 內 `Login`；獨立流程退避（每日登入上限 1,000） |
@@ -69,15 +72,20 @@ Callback 只做轉換並 `Post` ingress，不改核心狀態、不在 callback �
 | 302、303、304 | 停止交易，不自動重連 |
 | 停機超過 FilledHistory 兩日 | 人工對帳 |
 
-## 6. 錯誤訊息（isSuccess = false）
+## 6. 券商 API 錯誤訊息對照（`isSuccess = false`）
 
-策略：**已列入下表** → `Rejected`；**其餘** → `Unknown`（可於上線前擴表）。
+`PlaceOrder`／`CancelOrder` 同步回應或附帶之 `errorMessage` 以**本表為唯一拒絕授權來源**（REQ-002 §3.0、§5）：
 
-| errorMessage（子字串或完整比對） | 結果 |
+- **僅**下表經 paper 實測填入且標為 `Rejected` 之列 → Adapter `Post(BrokerOrderRejectedIngress)`。
+- **表外**（含空字串、未觀測過之訊息）→ **Unknown** 並對帳；**不得**轉 Rejected。
+- 執行期 `rejectMessages.confirmed[]` 只能鏡射下表已核准列，不得單獨授權 Rejected。
+
+| errorMessage（子字串或完整比對，須附 paper 證據） | Adapter 結果 |
 |---|---|
-| （待實測補列常見「未受理」訊息） | Rejected |
 
-`unknownMessageBehavior` 固定為 `Unknown`。
+（初版無資料列：所有 `isSuccess=false` → Unknown。paper 實測後僅新增已觀測之拒絕訊息列。）
+
+**預設**：無可對照之券商回應訊息時，狀態為 **Unknown**（不可為 Rejected）。
 
 ## 7. 流量限制（本地須先節流）
 

@@ -113,7 +113,7 @@
 
 | Field | Value |
 | --- | --- |
-| **Decision** | Config whitelist `rejectMessages.confirmed[]`; only listed messages → Rejected, else Unknown. Initial list empty. |
+| **Decision** | Broker API primary (REQ-002 §3.0). Rejected only for `status` / `errorMessage` documented in `docs/integrations/*-execution.md` §3 and §6. All other messages or absent responses → **Unknown**. `rejectMessages.confirmed[]` may mirror approved integration rows only, not authorize new rejection strings. |
 
 ### B.9 Order not found on query
 

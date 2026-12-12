@@ -41,6 +41,28 @@
 - userDef 超過 10 字元會被截斷後照送（事件 400），含非英數字會被清空後照送（事件 401）。必須在送出前擋下。
 - **市價／範圍市價 price**：送券商 `price = 0`（除非 SDK 文件另有規定）；非 Limit 不得帶使用者限價。**盤前**：Market／MWP 僅於 `TradingCalendar` 連續交易時段接受，否則 Denied。**Tick**：REQ-000 `tickTable`。**漲跌停**：商品 `priceLimits` 每日更新或券商參考價 API（擇一設定）；缺資料則拒絕新 Limit 單。
 
+## 3.0 狀態與訊息權威
+
+委託狀態與可歸類之拒絕／失敗訊息，以**券商 API 回應**為準；核心不得僅憑本地推論改為終態（尤其 **Rejected**）。
+
+| 輸入類別 | 來源 | 核心處理 |
+|---|---|---|
+| 券商回報 | Callback（`OnFutoptOrder` 等）、`PlaceOrder`／`CancelOrder` 同步回應 | Adapter 依 `docs/integrations/<vendor>-execution.md` 對照表轉 ingress；核心狀態機套用 |
+| 對帳 | `GetOrderResults*`、`FilledHistory` | 自 **Unknown** 或待對帳標記依查詢結果更新狀態 |
+| 本地例外 | 送出前檢查、`TradingCalendar` 盤末 | **Denied**（未呼叫券商）、**Expired**（ROD 盤末，非券商 status） |
+
+**預設 Unknown**（觸發對帳，禁止自動重送同一委託）：
+
+- Outbound 逾時或無有效回應；`status 9`；未列於對照表之券商 `status`。
+- 斷線（事件 300）時已送出之進行中委託。
+- 刪單路徑收到 `status 90` 或無法分類之失敗（不得單憑此轉 Rejected）。
+- `isSuccess = false` 且 `errorMessage` **未**列於 integration §6（經 paper 實測核准之券商 API 訊息表）。
+- 對帳查無此單：重試後仍無（見 §5）。
+
+**Rejected** 僅當 adapter 已將**文件化之券商拒絕訊號**轉成 `BrokerOrderRejectedIngress`（例如新單語境之 `status 90`、integration §6 已列之 `errorMessage`）。設定檔 `rejectMessages.confirmed[]`（若使用）僅得**鏡射** integration 已核准條目，不得新增未在券商 API 出現過的字串。
+
+成交口數仍以 §4.3 成交明細為唯一權威來源；本節不變更該規則。
+
 ## 3. 狀態
 - 進行中：Initialized、PendingSubmit、Accepted、PartiallyFilled、PendingCancel、Unknown
 - 終態：Denied（本地拒絕）、Rejected（外部拒絕）、Filled、Canceled、Expired
@@ -49,7 +71,7 @@
 |---|---|---|
 | Initialized | 檢查失敗 | Denied |
 | Initialized | 送出 | PendingSubmit |
-| PendingSubmit | 接受 / 拒絕 | Accepted / Rejected |
+| PendingSubmit | 接受 / 拒絕 | Accepted / Rejected（拒絕僅當券商已回可映射之拒絕 ingress，見 §3.0） |
 | PendingSubmit、Accepted、PartiallyFilled | 部分成交 | PartiallyFilled |
 | 任何非 Denied、Rejected | 累計成交 = Quantity | Filled |
 | Accepted、PartiallyFilled | 要求刪單 | PendingCancel |
@@ -77,6 +99,9 @@
 Callback 只做轉換並寫入 Channel，不改狀態、不在其中呼叫 API。
 
 ### 4.2 status 對照
+
+以下為富邦 API **已回報**之 `status` 映射（§3.0）。**未列於表內之 status** → **Unknown**、記錄告警並對帳；不得自行對應 Rejected 或其他終態。
+
 | status | 意義 | 本系統處理 |
 |---|---|---|
 | 0 | 預約單 | 本版不支援，告警 |
@@ -111,7 +136,7 @@ Callback 只做轉換並寫入 Channel，不改狀態、不在其中呼叫 API�
 
 ## 5. 例外處理
 - **送單逾時或 status 9**：進入 Unknown，以 userDef 比對 GetOrderResults；禁止自動重送。
-- **isSuccess = false**：僅設定檔白名單 `rejectMessages.confirmed[]` 內之訊息可轉 Rejected，其餘轉 Unknown（初版白名單可為空）。
+- **isSuccess = false**：Adapter 依 `docs/integrations/fubon-execution.md` §3（status）與 §6（`errorMessage`）對照；**僅表內已文件化之券商訊號**可轉 `BrokerOrderRejectedIngress`（Rejected）；其餘（含空訊息、未列訊息）→ **Unknown**。`rejectMessages.confirmed[]` 僅作已核准 integration 條目之執行時鏡射，不得單獨授權 Rejected。
 - **查無此單**：不得直接視為失敗；重查 **3** 次，間隔 **500ms／1s／2s**（計入帳務查詢節流）；仍無則告警、維持 Unknown、停新單。
 - **斷線（事件 300）**：進行中且已送出的委託轉 Unknown，暫停新單。重連後先查委託與成交，對帳完成才恢復。
 - **重連方式**：不照官方範例在 callback 內直接 Login；改由獨立流程退避重試（每日登入上限 1,000 次）。
