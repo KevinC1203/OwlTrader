@@ -58,3 +58,6 @@ public sealed record BrokerOrderReconciliationResultIngress(
     decimal FillQuantityDelta,
     bool Escalated,
     string? Reason) : IExecutionIngressEvent;
+
+/// <summary>Local vs broker position net mismatch after startup/reconnect reconcile (REQ-003 §2).</summary>
+public sealed record PositionReconciliationFailedIngress(string Reason) : IExecutionIngressEvent;

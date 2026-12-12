@@ -44,6 +44,22 @@ public sealed class DataEngineTests
     }
 
     [Fact]
+    public void REQ001_AC05_Reconnect_marks_gap_and_accepts_new_serial_stream()
+    {
+        var cache = new MarketDataCache();
+        var engine = new DataEngine(cache);
+        engine.Subscribe(Instrument, MarketDataType.Trade);
+        engine.Process(WrapTrade(CreateTrade(1, 100, 1, sourceSequence: 2)));
+        Assert.False(cache.HasGap(Instrument));
+
+        engine.NotifyMarketDataReconnect(Instrument);
+        Assert.True(cache.HasGap(Instrument));
+
+        engine.Process(WrapTrade(CreateTrade(2, 101, 1, sourceSequence: 1)));
+        Assert.Equal(101, cache.GetLastTrade(Instrument)!.Price.Value);
+    }
+
+    [Fact]
     public void DataEngine_closed_bar_emitted_once_when_minute_rolls()
     {
         var cache = new MarketDataCache();

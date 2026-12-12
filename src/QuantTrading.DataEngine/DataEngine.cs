@@ -29,6 +29,24 @@ public sealed class DataEngine : IDataEngine
     public void Unsubscribe(InstrumentId instrumentId, MarketDataType dataType) =>
         _cache.Unsubscribe(instrumentId, dataType);
 
+    /// <summary>Call after market-data WebSocket reconnect; serial reset becomes a gap (REQ-001 AC-05).</summary>
+    public void NotifyMarketDataReconnect(InstrumentId instrumentId)
+    {
+        _assertCoreThread.Invoke();
+        _cache.ResetSourceSequenceAfterReconnect(instrumentId);
+        if (_publish is not null)
+        {
+            var envelope = new EventEnvelope
+            {
+                EventId = EventId.New(),
+                EventTimestampNs = 0,
+                ReceiveTimestampNs = 0,
+                Source = "DataEngine",
+            };
+            PublishGap(instrumentId, envelope);
+        }
+    }
+
     public void Process(MarketDataEvent marketDataEvent)
     {
         _assertCoreThread.Invoke();

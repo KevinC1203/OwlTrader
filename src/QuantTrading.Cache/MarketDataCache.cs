@@ -69,4 +69,13 @@ public sealed class MarketDataCache
     public void MarkGap(InstrumentId instrumentId) => _gapDetected.Add(instrumentId);
 
     public void ClearGap(InstrumentId instrumentId) => _gapDetected.Remove(instrumentId);
+
+    /// <summary>Reset serial tracking after reconnect; marks gap per REQ-001 §4.</summary>
+    public void ResetSourceSequenceAfterReconnect(InstrumentId instrumentId)
+    {
+        if (_lastSourceSequence.Remove(instrumentId))
+        {
+            MarkGap(instrumentId);
+        }
+    }
 }

@@ -5,6 +5,7 @@ using QuantTrading.Cache;
 using QuantTrading.Core.Clock;
 using QuantTrading.Core.EventLoop;
 using QuantTrading.Core.Execution;
+using QuantTrading.Core.Reconciliation;
 using QuantTrading.Core.Strategy;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
@@ -101,7 +102,9 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         var risk = new RiskEngine(
             tradingCache,
             options.RiskLimits,
-            () => new UtcNanoseconds(clock.UtcNowNs));
+            () => new UtcNanoseconds(clock.UtcNowNs),
+            marketCache,
+            options.SessionKind);
 
         var portfolioEngine = new PortfolioEngine(tradingCache, 1);
         var strategyHost = new StrategyHost();
@@ -314,7 +317,35 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
                 e.OrderId,
                 new OrderReconciliationPlanner.Plan(e.Target, e.FillQuantityDelta, false, null));
         }));
+        _registrations.Add(_loop.Subscribe<PositionReconciliationFailedIngress>(e =>
+            RiskEngine.DisableTrading(e.Reason)));
+        _registrations.Add(_loop.Subscribe<CoreIngressLatencyObserved>(e =>
+        {
+            if (e.Level == CoreIngressHealthLevel.Critical)
+            {
+                RiskEngine.DisableTrading(
+                    $"Core ingress latency {e.IngressAge.TotalMilliseconds:F0}ms exceeds critical SLA.");
+            }
+        }));
     }
+
+    public async Task<PositionReconciliationService.Result> ReconcilePositionsAsync(
+        IBrokerPositionQuery positionQuery,
+        CancellationToken cancellationToken)
+    {
+        await FlushAsync(cancellationToken).ConfigureAwait(false);
+        var service = new StartupPositionReconciliation(TradingCache, Execution, positionQuery, _accountId);
+        var result = await service.RunAsync(cancellationToken).ConfigureAwait(false);
+        if (!result.IsAligned && result.HaltTrading)
+        {
+            PostIngress(new PositionReconciliationFailedIngress(result.Reason ?? "Position reconciliation failed."));
+            await FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private void PostIngress(IExecutionIngressEvent ingress) => _loop.Post(ingress);
 
     private void HandleBrokerUnknown(BrokerOrderUnknownIngress ingress)
     {

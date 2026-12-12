@@ -5,21 +5,88 @@ using QuantTrading.Adapters.Fubon;
 using QuantTrading.Core.Clock;
 using QuantTrading.Core.Kernel;
 using QuantTrading.Domain;
+using QuantTrading.Execution;
+using QuantTrading.Persistence;
+using QuantTrading.Portfolio;
 using QuantTrading.Risk;
+using QuantTrading.TradingCalendar;
+
+public sealed record LiveTradingConfigPaths
+{
+    public required string InstrumentsConfigPath { get; init; }
+
+    public required string RiskLimitsPath { get; init; }
+
+    public required string HolidayCalendarPath { get; init; }
+}
+
+public sealed class LiveRuntimeConfig
+{
+    public required LiveTradingConfigPaths ConfigPaths { get; init; }
+
+    public required string EventJournalDbPath { get; init; }
+
+    public required AccountId AccountId { get; init; }
+
+    public Func<TradingSessionKind>? SessionKind { get; init; }
+
+    public ExecutionReconciliationOptions? ReconciliationOptions { get; init; }
+}
 
 public sealed class LiveRuntime : IAsyncDisposable
 {
     private readonly TradingKernel _kernel;
-    private readonly FubonFixtureMarketDataAdapter _marketData;
+    private readonly FubonFixtureMarketDataAdapter? _marketData;
+    private readonly IBrokerPositionQuery? _brokerPositionQuery;
     private readonly CancellationTokenSource _cts = new();
 
-    private LiveRuntime(TradingKernel kernel, FubonFixtureMarketDataAdapter marketData)
+    private LiveRuntime(TradingKernel kernel, FubonFixtureMarketDataAdapter? marketData, IBrokerPositionQuery? brokerPositionQuery)
     {
         _kernel = kernel;
         _marketData = marketData;
+        _brokerPositionQuery = brokerPositionQuery;
+    }
+
+    private LiveRuntime(TradingKernel kernel, IBrokerPositionQuery? brokerPositionQuery)
+        : this(kernel, null, brokerPositionQuery)
+    {
     }
 
     public ITradingKernel Kernel => _kernel;
+
+    public static LiveRuntime CreateFromConfig(
+        LiveRuntimeConfig config,
+        IExecutionClient executionClient,
+        IStrategy strategy,
+        IBrokerOrderQuery? brokerOrderQuery = null,
+        IBrokerPositionQuery? brokerPositionQuery = null)
+    {
+        ValidateLiveConfigOrThrow(config.ConfigPaths);
+        var riskDocument = RiskLimitsFile.LoadRequired(config.ConfigPaths.RiskLimitsPath);
+        var riskLimits = riskDocument.ToRiskLimits();
+        var specs = TaifexInstrumentSpecificationSource.LoadFromFile(config.ConfigPaths.InstrumentsConfigPath);
+        var journal = new SqliteTradingEventJournal(config.EventJournalDbPath);
+        var reconciliationOptions = config.ReconciliationOptions ?? ExecutionReconciliationOptions.GovernanceDefault;
+
+        var kernel = TradingKernel.Create(new TradingKernelOptions
+        {
+            Clock = new LiveClock(),
+            AccountId = config.AccountId,
+            RiskLimits = riskLimits,
+            ShutdownToken = CancellationToken.None,
+            ExecutionClient = executionClient,
+            EventJournal = journal,
+            InstrumentSpecifications = specs,
+            SessionKind = config.SessionKind,
+            RequireVerifiedProducts = true,
+            BrokerOrderQuery = brokerOrderQuery,
+            ReconciliationOptions = reconciliationOptions,
+        });
+        kernel.RiskEngine.DisableTrading("Live startup reconciliation required.");
+        kernel.AttachStrategy(strategy);
+
+        return new LiveRuntime(kernel, brokerPositionQuery);
+    }
 
     public static LiveRuntime Create(
         IStrategy strategy,
@@ -61,12 +128,33 @@ public sealed class LiveRuntime : IAsyncDisposable
 
         kernel.RiskEngine.DisableTrading("Live startup reconciliation required.");
         kernel.AttachStrategy(strategy);
-        return new LiveRuntime(kernel, marketData);
+        return new LiveRuntime(kernel, marketData, null);
+    }
+
+    public async Task<bool> TryCompleteStartupReconciliationAsync(CancellationToken cancellationToken)
+    {
+        if (_brokerPositionQuery is null)
+        {
+            return false;
+        }
+
+        var result = await _kernel.ReconcilePositionsAsync(_brokerPositionQuery, cancellationToken).ConfigureAwait(false);
+        if (result.IsAligned)
+        {
+            _kernel.RiskEngine.EnableTrading();
+        }
+
+        return result.IsAligned;
     }
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         await _kernel.StartAsync(cancellationToken).ConfigureAwait(false);
+        if (_marketData is null)
+        {
+            throw new InvalidOperationException("Fixture market data is not configured for this runtime.");
+        }
+
         await _marketData.PumpAsync(cancellationToken).ConfigureAwait(false);
         await _kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         _kernel.DetachStrategy();
@@ -76,6 +164,22 @@ public sealed class LiveRuntime : IAsyncDisposable
     public void EnableTradingAfterReconcile() => _kernel.RiskEngine.EnableTrading();
 
     public ValueTask DisposeAsync() => _kernel.DisposeAsync();
+
+    private static void ValidateLiveConfigOrThrow(LiveTradingConfigPaths paths)
+    {
+        var instruments = TaifexInstrumentConfigValidator.ValidateFile(
+            paths.InstrumentsConfigPath,
+            requireVerifiedForLive: true);
+        if (!instruments.IsValid)
+        {
+            throw new InvalidOperationException(
+                "Live startup blocked: instrument config invalid. "
+                + string.Join(" ", instruments.Errors));
+        }
+
+        _ = RiskLimitsFile.LoadRequired(paths.RiskLimitsPath);
+        _ = TaifexHolidayCalendar.LoadFromFile(paths.HolidayCalendarPath);
+    }
 
     private static async IAsyncEnumerable<MarketDataEvent> Replay(IReadOnlyList<MarketDataEvent> events)
     {

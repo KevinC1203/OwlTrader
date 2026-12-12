@@ -8,7 +8,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
     private readonly CoreEventLoopOptions _options;
     private readonly CoreSequencer _sequencer = new();
     private readonly InProcessMessageBus _bus = new();
-    private readonly Channel<object> _ingress;
+    private readonly Channel<IngressEnvelope> _ingress;
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _consumer;
     private int _started;
@@ -20,7 +20,7 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
     public TradingCoreEventLoop(CoreEventLoopOptions? options = null)
     {
         _options = options ?? new CoreEventLoopOptions();
-        _ingress = Channel.CreateBounded<object>(new BoundedChannelOptions(_options.IngressCapacity)
+        _ingress = Channel.CreateBounded<IngressEnvelope>(new BoundedChannelOptions(_options.IngressCapacity)
         {
             SingleReader = true,
             SingleWriter = false,
@@ -71,7 +71,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
             throw new InvalidOperationException("Core event loop is stopping and does not accept new messages.");
         }
 
-        if (!_ingress.Writer.TryWrite(message))
+        var envelope = new IngressEnvelope(message, DateTime.UtcNow);
+        if (!_ingress.Writer.TryWrite(envelope))
         {
             MarkFaulted();
             throw new CoreIngressOverflowException(_options.IngressCapacity);
@@ -142,9 +143,9 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
         _consumerStarted.TrySetResult();
         try
         {
-            await foreach (var message in _ingress.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var envelope in _ingress.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                ProcessMessage(message);
+                ProcessMessage(envelope);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -158,17 +159,24 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
         }
     }
 
-    private void ProcessMessage(object message)
+    private void ProcessMessage(IngressEnvelope envelope)
     {
         var sequence = _sequencer.Next();
         using var scope = CoreThreadContext.Enter(sequence);
+        var ingressAge = DateTime.UtcNow - envelope.EnqueuedUtc;
+        var level = CoreIngressSla.EvaluateLatency(ingressAge);
+        if (level != CoreIngressHealthLevel.Ok)
+        {
+            _bus.Publish(new CoreIngressLatencyObserved(ingressAge, level));
+        }
+
         try
         {
-            _bus.PublishUntyped(message);
+            _bus.PublishUntyped(envelope.Payload);
         }
         catch (Exception ex)
         {
-            OnHandlerFault(ex, message);
+            OnHandlerFault(ex, envelope.Payload);
             if (_options.FaultOnHandlerException)
             {
                 MarkFaulted();
@@ -204,6 +212,8 @@ public sealed class TradingCoreEventLoop : ICoreEventLoop, IMessageBus, IAsyncDi
         }
     }
 }
+
+private readonly record struct IngressEnvelope(object Payload, DateTime EnqueuedUtc);
 
 public sealed class CoreHandlerFaultedEventArgs : EventArgs
 {
