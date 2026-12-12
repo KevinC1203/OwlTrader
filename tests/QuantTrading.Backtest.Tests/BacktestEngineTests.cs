@@ -24,15 +24,16 @@ public sealed class BacktestEngineTests
         var first = await engine.RunAsync(request, null, CancellationToken.None);
         var second = await engine.RunAsync(request, null, CancellationToken.None);
 
-        Assert.Equal(
-            CanonicalizeManifestSet(first.ReproducibilityManifest),
-            CanonicalizeManifestSet(second.ReproducibilityManifest));
+        var firstLines = ManifestLines(first.ReproducibilityManifest);
+        var secondLines = ManifestLines(second.ReproducibilityManifest);
+        Assert.Equal(firstLines, secondLines);
         Assert.Single(first.Fills);
         Assert.Equal(20_000m, first.Fills[0].Price.Value);
+        Assert.Contains("FILL 1@20000", firstLines, StringComparer.Ordinal);
     }
 
-    private static HashSet<string> CanonicalizeManifestSet(string manifest) =>
-        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    private static string[] ManifestLines(string manifest) =>
+        manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
     private static BacktestRequest SampleRequest() =>
         new()
