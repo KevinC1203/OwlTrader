@@ -3,6 +3,11 @@
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
     <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataValidation\QuantTrading.DataValidation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Parquet.Net" />
   </ItemGroup>
 
   <PropertyGroup>

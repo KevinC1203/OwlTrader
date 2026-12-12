@@ -6,6 +6,7 @@ using System.Text.Json;
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
+[Obsolete("Use ParquetDataCatalog for authoritative Parquet storage.")]
 public sealed class FileDataCatalog : IDataCatalog
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -95,6 +96,22 @@ public sealed class FileDataCatalog : IDataCatalog
                 bar.Volume.Value.ToString(CultureInfo.InvariantCulture),
                 bar.Source)).ConfigureAwait(false);
         }
+    }
+
+    public Task<CatalogImportResult> ImportFromProfileAsync(
+        CatalogImportRequest request,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("ImportFromProfileAsync requires ParquetDataCatalog.");
+
+    public async IAsyncEnumerable<TradeTick> ReadTradesAsync(
+        TradeQuery query,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        throw new NotSupportedException("ReadTradesAsync requires ParquetDataCatalog.");
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
     }
 
     public async IAsyncEnumerable<Bar> ReadBarsAsync(

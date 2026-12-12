@@ -11,7 +11,7 @@ public sealed class BacktestApplicationService : IBacktestApplicationService
     private readonly IDataCatalog _catalog;
 
     public BacktestApplicationService(DataCatalogOptions catalogOptions)
-        : this(new FileDataCatalog(catalogOptions))
+        : this(new ParquetDataCatalog(catalogOptions))
     {
     }
 

@@ -19,7 +19,7 @@ public sealed class FileDataCatalogTests
                 "100,200,10,12,9,11,3,test",
             ]);
 
-            var catalog = new FileDataCatalog(new DataCatalogOptions
+            var catalog = new ParquetDataCatalog(new DataCatalogOptions
             {
                 RootDirectory = root,
                 InstrumentsConfigPath = FindRepoInstrumentsConfig(),
@@ -63,7 +63,7 @@ public sealed class FileDataCatalogTests
     [Fact]
     public async Task FileDataCatalog_loads_instruments_from_config()
     {
-        var catalog = new FileDataCatalog(new DataCatalogOptions
+        var catalog = new ParquetDataCatalog(new DataCatalogOptions
         {
             RootDirectory = Path.GetTempPath(),
             InstrumentsConfigPath = FindRepoInstrumentsConfig(),

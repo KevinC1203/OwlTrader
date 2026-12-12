@@ -1,0 +1,21 @@
+{
+  "profileId": "bar-1m-start-ns-csv",
+  "targetKind": "bar",
+  "barType": "1m",
+  "delimiter": ",",
+  "hasHeader": true,
+  "encoding": "utf-8",
+  "timestampConvention": "start",
+  "timestamp": {
+    "column": "start_ns",
+    "kind": "unix_ns",
+    "timeZone": "UTC"
+  },
+  "columns": {
+    "open": "open",
+    "high": "high",
+    "low": "low",
+    "close": "close",
+    "volume": "volume"
+  }
+}

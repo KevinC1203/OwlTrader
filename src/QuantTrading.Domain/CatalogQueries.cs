@@ -32,3 +32,54 @@ public sealed record BarQuery
 
     public required UtcNanoseconds EndExclusive { get; init; }
 }
+
+public sealed record TradeQuery
+{
+    public required InstrumentId InstrumentId { get; init; }
+
+    public required UtcNanoseconds StartInclusive { get; init; }
+
+    public required UtcNanoseconds EndExclusive { get; init; }
+}
+
+public sealed record CatalogImportRequest
+{
+    public string? ProfilePath { get; init; }
+
+    public string? ProfileId { get; init; }
+
+    public string? ImportProfilesDirectory { get; init; }
+
+    public required string SourceFilePath { get; init; }
+
+    public InstrumentId? InstrumentId { get; init; }
+}
+
+public sealed record CatalogValidationIssue(string Code, string Message, int? SourceLine = null);
+
+public sealed class CatalogImportValidationReport
+{
+    public CatalogImportValidationReport(IReadOnlyList<CatalogValidationIssue> issues)
+    {
+        Issues = issues ?? throw new ArgumentNullException(nameof(issues));
+    }
+
+    public IReadOnlyList<CatalogValidationIssue> Issues { get; }
+
+    public bool HasBlockingIssues => Issues.Count > 0;
+}
+
+public sealed record CatalogImportResult
+{
+    public required int AcceptedRows { get; init; }
+
+    public required int RejectedRows { get; init; }
+
+    public required CatalogImportValidationReport ValidationReport { get; init; }
+
+    public string? OutputParquetPath { get; init; }
+
+    public int DatasetManifestVersion { get; init; }
+
+    public bool Succeeded => OutputParquetPath is not null;
+}
