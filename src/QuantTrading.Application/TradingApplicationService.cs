@@ -18,8 +18,8 @@ public sealed class TradingApplicationService : ITradingApplicationService
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
         StartSimulationAsync(SimulationMarketDataMode.FakeLiveWebSocket, null, SampleTrade(), cancellationToken);
 
-    public Task StartSimulationReplayAsync(IReadOnlyList<Bar> bars, CancellationToken cancellationToken) =>
-        StartSimulationAsync(SimulationMarketDataMode.ReplayBars, bars, null, cancellationToken);
+    public Task StartSimulationReplayAsync(IReadOnlyList<TradeTick> trades, CancellationToken cancellationToken) =>
+        StartSimulationAsync(SimulationMarketDataMode.ReplayTrades, trades, null, cancellationToken);
 
     public Task StartLiveAsync(CancellationToken cancellationToken)
     {
@@ -160,14 +160,14 @@ public sealed class TradingApplicationService : ITradingApplicationService
 
     private async Task StartSimulationAsync(
         SimulationMarketDataMode mode,
-        IReadOnlyList<Bar>? bars,
+        IReadOnlyList<TradeTick>? trades,
         TradeTick? trade,
         CancellationToken cancellationToken)
     {
         await StopAsync(cancellationToken).ConfigureAwait(false);
         _simulation = SimulationRuntime.Create(
             mode,
-            bars,
+            trades,
             trade,
             new Strategies.NoOpLiveStrategy(),
             DefaultRiskLimits());

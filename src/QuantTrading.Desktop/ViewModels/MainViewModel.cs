@@ -247,7 +247,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             var request = new BacktestRequest
             {
-                StrategyId = new StrategyId("limit-next-bar"),
+                StrategyId = new StrategyId("limit-on-first-trade"),
                 StrategyParameters = new Dictionary<string, string> { ["limit"] = "20000" },
                 Instruments = [new InstrumentId("TX")],
                 BarTypes = [new BarType("1m")],

@@ -31,8 +31,15 @@ public sealed class StrategyContext : IStrategyContext
 
     public IPortfolioView Portfolio { get; }
 
-    public void Subscribe(InstrumentId instrumentId, MarketDataType dataType) =>
+    public void Subscribe(InstrumentId instrumentId, MarketDataType dataType)
+    {
+        if (dataType == MarketDataType.Bar)
+        {
+            return;
+        }
+
         _subscribe(instrumentId, dataType);
+    }
 
     public void SubmitOrder(OrderRequest request) => _submitOrder(request);
 

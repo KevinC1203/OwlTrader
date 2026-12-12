@@ -187,7 +187,8 @@ documented.
 -   Compare bar aggregation against an independent reference
     implementation.
 -   Test no look-ahead bias.
--   Test signal evaluation timing (bar close vs next bar).
+-   Test signal evaluation timing on non-trial trade ticks (`OnTrade`).
+-   Test tick fill rules and REQ-005 anti look-ahead (same-tick submit).
 -   Test market and limit fill rules.
 -   Test partial-fill assumptions if supported.
 -   Test fees and slippage independently.
@@ -199,7 +200,7 @@ documented.
 -   Verify backtest manifest captures all data and model versions.
 
 The MVP should begin with transparent, documented fill assumptions. Do
-not imply that a bar-based fill model reproduces queue position or real
+not imply that a tick-based fill model reproduces queue position or real
 exchange microstructure.
 
 ## 8. Fault injection

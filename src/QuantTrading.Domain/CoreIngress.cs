@@ -12,12 +12,12 @@ public sealed record TradingSessionEndedCommand
     public required long EventTimestampNs { get; init; }
 }
 
-/// <summary>Backtest-only: simulate venue matching for one bar before bar market event.</summary>
-public sealed record BacktestMatchBarIngress
+/// <summary>Backtest-only: simulate venue matching after OnTrade for one tick.</summary>
+public sealed record BacktestMatchTradeIngress
 {
-    public required int BarIndex { get; init; }
+    public required int TradeIndex { get; init; }
 
-    public required Bar Bar { get; init; }
+    public required TradeTick Trade { get; init; }
 
     public string? FillModelConfiguration { get; init; }
 }

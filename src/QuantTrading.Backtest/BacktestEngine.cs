@@ -8,15 +8,15 @@ using QuantTrading.Risk;
 
 public sealed class BacktestEngine : IBacktestEngine
 {
-    private readonly Func<BacktestRequest, CancellationToken, Task<IReadOnlyList<Bar>>> _barSource;
+    private readonly Func<BacktestRequest, CancellationToken, Task<IReadOnlyList<TradeTick>>> _tradeSource;
     private readonly Func<BacktestRequest, IStrategy> _strategyFactory;
     private int _stopRequested;
 
     public BacktestEngine(
-        Func<BacktestRequest, CancellationToken, Task<IReadOnlyList<Bar>>>? barSource = null,
+        Func<BacktestRequest, CancellationToken, Task<IReadOnlyList<TradeTick>>>? tradeSource = null,
         Func<BacktestRequest, IStrategy>? strategyFactory = null)
     {
-        _barSource = barSource ?? ((_, _) => Task.FromResult<IReadOnlyList<Bar>>(Array.Empty<Bar>()));
+        _tradeSource = tradeSource ?? ((_, _) => Task.FromResult<IReadOnlyList<TradeTick>>(Array.Empty<TradeTick>()));
         _strategyFactory = strategyFactory ?? (request => new Strategies.NoOpStrategy(request.StrategyId.Value));
     }
 
@@ -35,7 +35,7 @@ public sealed class BacktestEngine : IBacktestEngine
         var accountId = new AccountId("backtest");
         var clock = new BacktestClock(request.StartInclusive.Value);
         var venue = new SimulatedVenue();
-        var currentBarIndex = 0;
+        var currentTradeIndex = 0;
         TradingKernel? kernelRef = null;
         var kernel = TradingKernel.Create(new TradingKernelOptions
         {
@@ -58,16 +58,16 @@ public sealed class BacktestEngine : IBacktestEngine
                 var accepted = kernelRef!.Execution.GetOrder(orderId);
                 if (accepted is not null)
                 {
-                    venue.RegisterAcceptedOrder(accepted, currentBarIndex);
+                    venue.RegisterAcceptedOrder(accepted, currentTradeIndex);
                 }
             },
         });
         kernelRef = kernel;
 
-        kernel.Subscribe<BacktestMatchBarIngress>(ingress =>
+        kernel.Subscribe<BacktestMatchTradeIngress>(ingress =>
         {
             var fillOptions = BacktestFillOptions.FromRequest(ingress.FillModelConfiguration);
-            foreach (var simulated in venue.MatchBar(ingress.BarIndex, ingress.Bar, fillOptions))
+            foreach (var simulated in venue.MatchTrade(ingress.TradeIndex, ingress.Trade, fillOptions))
             {
                 var order = kernel.Execution.GetOrder(simulated.OrderId);
                 if (order is null)
@@ -77,7 +77,7 @@ public sealed class BacktestEngine : IBacktestEngine
 
                 var fill = new Fill
                 {
-                    FillId = new FillId($"{simulated.OrderId.Value}-b{ingress.BarIndex}"),
+                    FillId = new FillId($"{simulated.OrderId.Value}-t{ingress.TradeIndex}"),
                     OrderId = simulated.OrderId,
                     InstrumentId = order.InstrumentId,
                     Price = new Price(simulated.Price),
@@ -85,8 +85,8 @@ public sealed class BacktestEngine : IBacktestEngine
                     Side = order.Side,
                     Commission = Money.Zero,
                     Currency = request.AccountCurrency,
-                    EventTimestamp = ingress.Bar.StartTimestamp,
-                    ReceiveTimestamp = ingress.Bar.EndTimestamp,
+                    EventTimestamp = ingress.Trade.EventTimestamp,
+                    ReceiveTimestamp = ingress.Trade.ReceiveTimestamp,
                 };
                 _ = kernel.Execution.TryApplyFill(fill, fill.FillId.Value);
             }
@@ -97,12 +97,13 @@ public sealed class BacktestEngine : IBacktestEngine
         await kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         foreach (var instrument in request.Instruments)
         {
+            kernel.DataEngine.Subscribe(instrument, MarketDataType.Trade);
             kernel.DataEngine.Subscribe(instrument, MarketDataType.Bar);
         }
 
         await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
-        var bars = await _barSource(request, cancellationToken).ConfigureAwait(false);
-        for (var i = 0; i < bars.Count; i++)
+        var ticks = await _tradeSource(request, cancellationToken).ConfigureAwait(false);
+        for (var i = 0; i < ticks.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Volatile.Read(ref _stopRequested) == 1)
@@ -110,37 +111,38 @@ public sealed class BacktestEngine : IBacktestEngine
                 break;
             }
 
-            currentBarIndex = i;
-            var bar = bars[i];
-            kernel.Post(new AdvanceCoreTimeCommand { UtcNanoseconds = bar.EndTimestamp.Value });
-            kernel.Post(new BacktestMatchBarIngress
-            {
-                BarIndex = i,
-                Bar = bar,
-                FillModelConfiguration = request.FillModelConfiguration,
-            });
-            kernel.Post(new BarMarketDataEvent
+            currentTradeIndex = i;
+            var trade = ticks[i];
+            var eventTs = trade.EventTimestamp.Value;
+            kernel.Post(new AdvanceCoreTimeCommand { UtcNanoseconds = eventTs });
+            kernel.Post(new TradeMarketDataEvent
             {
                 Envelope = new EventEnvelope
                 {
                     EventId = EventId.New(),
-                    EventTimestampNs = bar.StartTimestamp.Value,
-                    ReceiveTimestampNs = bar.EndTimestamp.Value,
+                    EventTimestampNs = eventTs,
+                    ReceiveTimestampNs = trade.ReceiveTimestamp.Value,
                     Source = "Backtest",
                 },
-                Kind = MarketDataEventKind.BarClosed,
-                Bar = bar,
-            });
-            progress?.Report(new BacktestProgress
-            {
-                CurrentEventTime = bar.EndTimestamp,
-                FractionComplete = (i + 1) / (double)bars.Count,
+                Kind = MarketDataEventKind.TradeReceived,
+                Trade = trade,
             });
             await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
-            eventLog.Add($"BAR {bar.StartTimestamp.Value} C={bar.Close.Value}");
+            kernel.Post(new BacktestMatchTradeIngress
+            {
+                TradeIndex = i,
+                Trade = trade,
+                FillModelConfiguration = request.FillModelConfiguration,
+            });
+            await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+            progress?.Report(new BacktestProgress
+            {
+                CurrentEventTime = trade.EventTimestamp,
+                FractionComplete = (i + 1) / (double)ticks.Count,
+            });
+            eventLog.Add($"TRADE {trade.EventTimestamp.Value} P={trade.Price.Value}");
         }
 
-        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
         kernel.DetachStrategy();
         await kernel.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -156,5 +158,4 @@ public sealed class BacktestEngine : IBacktestEngine
             ReproducibilityManifest = eventLog.Serialize(),
         };
     }
-
 }

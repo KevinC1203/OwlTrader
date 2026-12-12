@@ -37,9 +37,6 @@ public sealed class StrategyHost
             case TradeMarketDataEvent trade when trade.Kind == MarketDataEventKind.TradeReceived:
                 _strategy.OnTrade(trade.Trade);
                 break;
-            case BarMarketDataEvent bar when bar.Kind == MarketDataEventKind.BarClosed:
-                _strategy.OnBar(bar.Bar);
-                break;
         }
     }
 

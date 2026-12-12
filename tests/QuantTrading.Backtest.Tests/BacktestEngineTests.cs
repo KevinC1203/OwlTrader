@@ -9,20 +9,19 @@ public sealed class BacktestEngineTests
     [Fact]
     public async Task Req005_Ac05_SameInputsProduceIdenticalManifest()
     {
-        var bars = new[]
+        var ticks = new[]
         {
-            Bar(1, 20_000, 20_005, 19_995, 20_002),
-            Bar(2, 20_010, 20_010, 19_999, 20_000),
-            Bar(3, 20_000, 20_002, 19_998, 20_001),
+            Trade(1_000, 20_002),
+            Trade(1_500, 20_010),
+            Trade(2_000, 19_999),
         };
         var request = SampleRequest();
 
         BacktestEngine CreateEngine() =>
             new(
-                (_, _) => Task.FromResult<IReadOnlyList<Bar>>(bars),
-                req => new LimitOnFirstBarStrategy(req.Instruments[0], 20_000));
+                (_, _) => Task.FromResult<IReadOnlyList<TradeTick>>(ticks),
+                req => new LimitOnFirstTradeStrategy(req.Instruments[0], 20_000));
 
-        // Discard one run to avoid first-process event-loop startup races on CI.
         _ = await CreateEngine().RunAsync(request, null, CancellationToken.None);
 
         var first = await CreateEngine().RunAsync(request, null, CancellationToken.None);
@@ -32,18 +31,54 @@ public sealed class BacktestEngineTests
         var secondLines = ManifestLines(second.ReproducibilityManifest);
         Assert.Equal(firstLines, secondLines);
         Assert.Single(first.Fills);
-        Assert.Equal(20_000m, first.Fills[0].Price.Value);
+        Assert.Equal(19_999m, first.Fills[0].Price.Value);
         Assert.Equal(
             new[]
             {
                 "SUBMIT Limit 1",
                 "ACCEPTED bt-btlimit001",
-                "BAR 1000 C=20002",
-                "FILL 1@20000",
-                "BAR 2000 C=20000",
-                "BAR 3000 C=20001",
+                "TRADE 1000 P=20002",
+                "TRADE 1500 P=20010",
+                "FILL 1@19999",
+                "TRADE 2000 P=19999",
             },
             firstLines);
+    }
+
+    [Fact]
+    public async Task REQ005_AC07_TickSubmitNotFilledSameTick()
+    {
+        var ticks = new[] { Trade(1_000, 20_000) };
+        var request = SampleRequest();
+
+        var result = await new BacktestEngine(
+                (_, _) => Task.FromResult<IReadOnlyList<TradeTick>>(ticks),
+                req => new LimitOnFirstTradeStrategy(req.Instruments[0], 20_000))
+            .RunAsync(request, null, CancellationToken.None);
+
+        Assert.Empty(result.Fills);
+        Assert.DoesNotContain(
+            ManifestLines(result.ReproducibilityManifest),
+            l => l.StartsWith("FILL", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task REQ005_AC07_SameLimitAsTick_fillsOnNextTick()
+    {
+        var ticks = new[]
+        {
+            Trade(1_000, 20_000),
+            Trade(2_000, 20_000),
+        };
+        var request = SampleRequest();
+
+        var result = await new BacktestEngine(
+                (_, _) => Task.FromResult<IReadOnlyList<TradeTick>>(ticks),
+                req => new LimitOnFirstTradeStrategy(req.Instruments[0], 20_000))
+            .RunAsync(request, null, CancellationToken.None);
+
+        Assert.Single(result.Fills);
+        Assert.Equal(20_000m, result.Fills[0].Price.Value);
     }
 
     private static string[] ManifestLines(string manifest) =>
@@ -52,7 +87,7 @@ public sealed class BacktestEngineTests
     private static BacktestRequest SampleRequest() =>
         new()
         {
-            StrategyId = new StrategyId("limit-next-bar"),
+            StrategyId = new StrategyId("limit-on-first-trade"),
             StrategyParameters = new Dictionary<string, string> { ["limit"] = "20000" },
             Instruments = [new InstrumentId("TX")],
             BarTypes = [new BarType("1m")],
@@ -66,19 +101,13 @@ public sealed class BacktestEngineTests
             DataManifestVersion = "test",
         };
 
-    private static Bar Bar(int index, decimal open, decimal high, decimal low, decimal close) =>
+    private static TradeTick Trade(long exchangeNs, decimal price) =>
         new()
         {
             InstrumentId = new InstrumentId("TX"),
-            BarType = new BarType("1m"),
-            Open = new Price(open),
-            High = new Price(high),
-            Low = new Price(low),
-            Close = new Price(close),
-            Volume = new Quantity(1),
-            StartTimestamp = new UtcNanoseconds(index * 1_000L),
-            EndTimestamp = new UtcNanoseconds(index * 1_000L + 999),
-            IsClosed = true,
-            Source = "test",
+            Price = new Price(price),
+            Quantity = new Quantity(1),
+            EventTimestamp = new UtcNanoseconds(exchangeNs),
+            ReceiveTimestamp = new UtcNanoseconds(exchangeNs + 1),
         };
 }

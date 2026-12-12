@@ -2,11 +2,11 @@ namespace QuantTrading.Backtest;
 
 using QuantTrading.Domain;
 
-public static class BarFillMatcher
+public static class TickFillMatcher
 {
     public static bool TryMatch(
         Order order,
-        Bar bar,
+        TradeTick trade,
         BacktestFillOptions options,
         out decimal fillPrice)
     {
@@ -18,18 +18,19 @@ public static class BarFillMatcher
 
         return order.Side switch
         {
-            OrderSide.Buy => TryMatchBuy(order, bar, options, out fillPrice),
-            OrderSide.Sell => TryMatchSell(order, bar, options, out fillPrice),
+            OrderSide.Buy => TryMatchBuy(order, trade, options, out fillPrice),
+            OrderSide.Sell => TryMatchSell(order, trade, options, out fillPrice),
             _ => false,
         };
     }
 
-    private static bool TryMatchBuy(Order order, Bar bar, BacktestFillOptions options, out decimal fillPrice)
+    private static bool TryMatchBuy(Order order, TradeTick trade, BacktestFillOptions options, out decimal fillPrice)
     {
         fillPrice = 0;
+        var tradePrice = trade.Price.Value;
         if (order.OrderType == OrderType.Market)
         {
-            fillPrice = bar.Open.Value + options.SlippagePoints;
+            fillPrice = tradePrice + options.SlippagePoints;
             return true;
         }
 
@@ -39,27 +40,22 @@ public static class BarFillMatcher
         }
 
         var limit = order.LimitPrice.Value.Value;
-        if (bar.Open.Value < limit)
+        if (tradePrice > limit)
         {
-            fillPrice = bar.Open.Value;
-            return true;
+            return false;
         }
 
-        if (bar.Low.Value < limit)
-        {
-            fillPrice = limit;
-            return true;
-        }
-
-        return false;
+        fillPrice = tradePrice < limit ? tradePrice : limit;
+        return true;
     }
 
-    private static bool TryMatchSell(Order order, Bar bar, BacktestFillOptions options, out decimal fillPrice)
+    private static bool TryMatchSell(Order order, TradeTick trade, BacktestFillOptions options, out decimal fillPrice)
     {
         fillPrice = 0;
+        var tradePrice = trade.Price.Value;
         if (order.OrderType == OrderType.Market)
         {
-            fillPrice = bar.Open.Value - options.SlippagePoints;
+            fillPrice = tradePrice - options.SlippagePoints;
             return true;
         }
 
@@ -69,18 +65,12 @@ public static class BarFillMatcher
         }
 
         var limit = order.LimitPrice.Value.Value;
-        if (bar.Open.Value > limit)
+        if (tradePrice < limit)
         {
-            fillPrice = bar.Open.Value;
-            return true;
+            return false;
         }
 
-        if (bar.High.Value > limit)
-        {
-            fillPrice = limit;
-            return true;
-        }
-
-        return false;
+        fillPrice = tradePrice > limit ? tradePrice : limit;
+        return true;
     }
 }

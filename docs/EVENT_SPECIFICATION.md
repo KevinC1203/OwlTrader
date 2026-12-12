@@ -59,9 +59,9 @@ A handler must not mutate authoritative state from a background thread.
 | Ingress type | Handler responsibility |
 | --- | --- |
 | `SubmitOrderCommand` / `CancelOrderCommand` | `ExecutionEngine` |
-| `MarketDataEvent` (`Quote` / `Trade` / `Bar`) | `DataEngine` → strategy callbacks |
+| `MarketDataEvent` (`Quote` / `Trade` / `Bar`) | `DataEngine`; non-trial `Trade` → `OnTrade` when subscribed; `Bar` cache only |
 | `AdvanceCoreTimeCommand` | `BacktestClock.AdvanceTo` when applicable |
-| `BacktestMatchBarIngress` | Backtest venue match → `BrokerFillReceivedIngress` posts |
+| `BacktestMatchTradeIngress` | Backtest venue match after `OnTrade` → fill ingress posts |
 | `BrokerOrderAcceptedIngress` etc. | `ExecutionEngine.Apply*` |
 | Outbound | `IOutboundExecutionSink` → `ExecutionIoWorker` → broker adapter → ingress |
 
@@ -232,6 +232,19 @@ Bar aggregation rules must define:
 
 Backtest and live aggregation must share the same implementation and
 configuration.
+
+### 9.1 Per-tick core ordering (backtest and live)
+
+For each non-trial trade tick with index `T` on the core thread:
+
+1. `AdvanceCoreTimeCommand` to tick exchange time.
+2. `DataEngine.Process(TradeReceived)` (cache, internal 1m bar roll-up).
+3. `IStrategy.OnTrade` when `MarketDataType.Trade` is subscribed.
+4. Backtest only: `BacktestMatchTradeIngress` for working orders with
+   `SubmittedTradeIndex < T`.
+
+Simulated accepts from step 3 set `SubmittedTradeIndex = T` and must not
+fill on tick `T`.
 
 ## 10. Event journal and replay
 

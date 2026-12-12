@@ -22,44 +22,35 @@ public sealed class SimulationRuntimeTests
             SimulationMarketDataMode.FakeLiveWebSocket,
             null,
             trade,
-            new LimitOnFirstBarStrategy(new InstrumentId("TX"), 20000),
+            new LimitOnFirstTradeStrategy(new InstrumentId("TX"), 20000, new AccountId("simulation")),
             new RiskLimits { MaxNetPosition = 10, MaxOrderQuantity = 10 });
-        await runtime.RunAsync(CancellationToken.None).ConfigureAwait(true);
+        await runtime.RunAsync(CancellationToken.None);
         var last = runtime.Kernel.MarketData.GetLastTrade(new InstrumentId("TX"));
         Assert.NotNull(last);
         Assert.Equal(20000, last.Price.Value);
     }
 
     [Fact]
-    public async Task Simulation_replay_bars_can_submit_order()
+    public async Task Simulation_replay_trades_can_submit_order()
     {
-        var bars = new[]
+        var trades = new[]
         {
-            MkBar(1, 20000),
+            new TradeTick
+            {
+                InstrumentId = new InstrumentId("TX"),
+                Price = new Price(20000),
+                Quantity = new Quantity(1),
+                EventTimestamp = new UtcNanoseconds(1000),
+                ReceiveTimestamp = new UtcNanoseconds(1001),
+            },
         };
         await using var runtime = SimulationRuntime.Create(
-            SimulationMarketDataMode.ReplayBars,
-            bars,
+            SimulationMarketDataMode.ReplayTrades,
+            trades,
             null,
-            new LimitOnFirstBarStrategy(new InstrumentId("TX"), 20000),
+            new LimitOnFirstTradeStrategy(new InstrumentId("TX"), 20000, new AccountId("simulation")),
             new RiskLimits { MaxNetPosition = 10, MaxOrderQuantity = 10 });
-        await runtime.RunAsync(CancellationToken.None).ConfigureAwait(true);
+        await runtime.RunAsync(CancellationToken.None);
         Assert.NotEmpty(runtime.Kernel.Execution.GetOpenOrders());
     }
-
-    private static Bar MkBar(int index, decimal close) =>
-        new()
-        {
-            InstrumentId = new InstrumentId("TX"),
-            BarType = new BarType("1m"),
-            Open = new Price(close),
-            High = new Price(close + 1),
-            Low = new Price(close - 1),
-            Close = new Price(close),
-            Volume = new Quantity(1),
-            StartTimestamp = new UtcNanoseconds(index * 1000L),
-            EndTimestamp = new UtcNanoseconds(index * 1000L + 999),
-            IsClosed = true,
-            Source = "test",
-        };
 }
