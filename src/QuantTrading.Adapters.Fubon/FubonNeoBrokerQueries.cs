@@ -101,6 +101,11 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
                 continue;
             }
 
+            if (string.IsNullOrWhiteSpace(row.symbol) || string.IsNullOrWhiteSpace(row.expiryDate))
+            {
+                continue;
+            }
+
             var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(row.symbol, row.expiryDate);
             var leaves = Math.Max(0, (row.lot ?? 0) - (row.filledLot ?? 0));
             rows.Add(new BrokerWorkingOrderSnapshot(
