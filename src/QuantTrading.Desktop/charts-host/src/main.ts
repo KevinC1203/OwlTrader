@@ -1,4 +1,4 @@
-import { darkTheme } from 'openalgo-charts';
+import { darkTheme, type SeriesMarkers } from 'openalgo-charts';
 import { createWidget, applyTokens, injectWidgetStyles, widgetTokens } from 'openalgo-charts/widget';
 import 'openalgo-charts/indicators';
 import { OrderEngine } from 'openalgo-charts/trade';
@@ -7,6 +7,8 @@ import { OwlTraderDataFeed } from './owlTraderDataFeed';
 import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
 import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi';
+import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
+import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 
 type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'system';
@@ -30,7 +32,8 @@ type InstrumentsDoc = {
   [key: string]: unknown;
 };
 
-let chartMounted = false;
+let chartShellMounted = false;
+let chartWidgetTeardown: (() => void) | undefined;
 let chartDestroy: (() => void) | undefined;
 let chartTradingUi: ChartTradingUiHandle | undefined;
 let chartTickSize = 1;
@@ -43,6 +46,10 @@ let chartSymbol = 'TX';
 let chartExchange = 'TAIFEX';
 let chartInterval = '1m';
 let chartSession = 'regular';
+let chartStrategyMarkers: SeriesMarkers | undefined;
+let pendingStrategyTradePoints: TradePointDto[] | null = null;
+let chartWidgetReady = false;
+let chartWidgetMountChain: Promise<void> = Promise.resolve();
 
 function setStatus(text: string): void {
   const el = document.getElementById('shell-status');
@@ -910,6 +917,34 @@ async function loadConfig(): Promise<{ tickSize: number; symbol: string; exchang
   }
 }
 
+function applyStrategyMarkers(points: TradePointDto[] | null): void {
+  pendingStrategyTradePoints = points;
+  if (!chartStrategyMarkers) return;
+  try {
+    chartStrategyMarkers.setMarkers(tradePointsToMarkers(points, chartInterval));
+  } catch (err) {
+    console.error('Failed to apply strategy markers', err);
+    chartStrategyMarkers.setMarkers([]);
+  }
+}
+
+function syncChartFromStrategy(entry: ChartStrategyEntry | null): void {
+  if (!entry) {
+    applyStrategyMarkers(null);
+    return;
+  }
+
+  chartSymbol = entry.instrumentId || chartSymbol;
+  chartInterval = entry.barType || chartInterval;
+  chartSession = entry.session === 'afterhours' ? 'afterhours' : entry.session === 'both' ? 'regular' : entry.session || chartSession;
+  applyChartToolbar();
+  if (!chartShellMounted || !chartWidgetReady) {
+    return;
+  }
+  const container = document.getElementById('terminal');
+  if (container) void enqueueMountChartWidget(container);
+}
+
 function mapSnapshot(snapshot: TradingSnapshot): TradingSyncPayload {
   const orders: TradingOrder[] = snapshot.orders.map((o: ChartOrderRow) => ({
     id: o.id,
@@ -932,26 +967,20 @@ function mapSnapshot(snapshot: TradingSnapshot): TradingSyncPayload {
   return { orders, positions };
 }
 
-async function mountChart(): Promise<void> {
-  if (chartMounted) return;
-  const container = document.getElementById('terminal');
-  const workspace = document.getElementById('chart-workspace');
-  if (!container || !workspace) throw new Error('Chart workspace not found');
-  chartMounted = true;
+function enqueueMountChartWidget(container: HTMLElement): Promise<void> {
+  chartWidgetMountChain = chartWidgetMountChain.then(() => mountChartWidget(container));
+  return chartWidgetMountChain;
+}
+
+async function mountChartWidget(container: HTMLElement): Promise<void> {
+  chartWidgetReady = false;
+  chartWidgetTeardown?.();
+  chartWidgetTeardown = undefined;
+  syncTradingSnapshot = undefined;
+  chartStrategyMarkers = undefined;
 
   const cfg = await loadConfig();
   chartTickSize = cfg.tickSize;
-  if (!chartSymbol) chartSymbol = cfg.symbol;
-  if (!chartExchange) chartExchange = cfg.exchange;
-  applyChartToolbar();
-
-  chartTradingUi = mountChartTradingUi(workspace, container, {
-    getSymbol: () => chartSymbol,
-    getExchange: () => chartExchange,
-    getAccountId: accountId,
-    getTickSize: () => chartTickSize,
-    onSnapshotChange: (snapshot) => syncTradingSnapshot?.(snapshot),
-  });
   const feed = new OwlTraderDataFeed();
   const orderFeed = new OwlTraderOrderFeed();
   const armed = (document.getElementById('chart-armed') as HTMLInputElement | null)?.checked === true
@@ -1007,6 +1036,8 @@ async function mountChart(): Promise<void> {
   await widget.ready;
   const chart = widget.chart;
   chart.setTimezone('Asia/Taipei');
+  chartStrategyMarkers = chart.primarySeries()?.createMarkers(() => chart.primaryBars()) ?? undefined;
+  applyStrategyMarkers(pendingStrategyTradePoints);
   chart.on('trading:order_cancel', (payload) => {
     const id = (payload as { id?: string }).id;
     if (id) void orderFeed.cancel(id);
@@ -1015,15 +1046,53 @@ async function mountChart(): Promise<void> {
   syncTradingSnapshot = (snapshot) => {
     chart.trading.syncState(mapSnapshot(snapshot));
   };
-  await chartTradingUi.refreshSnapshot();
+  await chartTradingUi?.refreshSnapshot();
+
+  chartWidgetTeardown = () => {
+    syncTradingSnapshot = undefined;
+    chartStrategyMarkers = undefined;
+    chartWidgetReady = false;
+    widget.destroy();
+  };
+  chartWidgetReady = true;
+}
+
+async function mountChart(): Promise<void> {
+  const container = document.getElementById('terminal');
+  const workspace = document.getElementById('chart-workspace');
+  if (!container || !workspace) throw new Error('Chart workspace not found');
+
+  const cfg = await loadConfig();
+  chartTickSize = cfg.tickSize;
+  if (!chartSymbol) chartSymbol = cfg.symbol;
+  if (!chartExchange) chartExchange = cfg.exchange;
+  applyChartToolbar();
+
+  if (chartShellMounted) {
+    await enqueueMountChartWidget(container);
+    return;
+  }
+
+  chartShellMounted = true;
+  chartTradingUi = mountChartTradingUi(workspace, container, {
+    getSymbol: () => chartSymbol,
+    getExchange: () => chartExchange,
+    getAccountId: accountId,
+    getTickSize: () => chartTickSize,
+    onSnapshotChange: (snapshot) => syncTradingSnapshot?.(snapshot),
+    onStrategySelected: (entry) => syncChartFromStrategy(entry),
+    onStrategySignals: (points) => applyStrategyMarkers(points),
+  });
 
   chartDestroy = () => {
-    syncTradingSnapshot = undefined;
-    widget.destroy();
+    chartWidgetTeardown?.();
+    chartWidgetTeardown = undefined;
     chartTradingUi?.destroy();
     chartTradingUi = undefined;
-    chartMounted = false;
+    chartShellMounted = false;
   };
+
+  await enqueueMountChartWidget(container);
 }
 
 async function bootstrap(): Promise<void> {

@@ -1,0 +1,63 @@
+using System.Text.Json;
+using QuantTrading.Charts;
+using QuantTrading.Charts.Settings;
+
+namespace QuantTrading.Charts.Tests;
+
+public sealed class ChartStrategyServiceTests
+{
+    [Fact]
+    public void REQ005_ChartStrategies_PersistsThroughSettingsDocument()
+    {
+        var repoRoot = FindRepoRoot();
+        var root = Path.Combine(Path.GetTempPath(), $"owl-strategies-{Guid.NewGuid():N}");
+        try
+        {
+            var layout = new DesktopConfigLayout(root, repoRoot);
+            var settings = new DesktopSettingsService(layout);
+            var service = new ChartStrategyService(settings, repoRoot);
+
+            var entry = ChartStrategyService.CreateDefaultEntry("TX");
+            entry.StartDateTaipei = "2026-01-01";
+            entry.EndDateTaipei = "2026-01-02";
+            var document = new ChartStrategyListDocument
+            {
+                SelectedEntryId = entry.Id,
+                Entries = [entry],
+            };
+
+            service.SaveDocument(document);
+            var reloaded = service.LoadDocument();
+
+            Assert.Single(reloaded.Entries);
+            Assert.Equal(entry.Id, reloaded.SelectedEntryId);
+            Assert.Equal("limit-on-first-trade", reloaded.Entries[0].StrategyId);
+            Assert.True(File.Exists(layout.ChartStrategiesPath));
+            using var json = JsonDocument.Parse(File.ReadAllText(layout.ChartStrategiesPath));
+            Assert.True(json.RootElement.TryGetProperty("entries", out var entries) && entries.GetArrayLength() == 1);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "QuantTrading.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Repository root not found.");
+    }
+}
