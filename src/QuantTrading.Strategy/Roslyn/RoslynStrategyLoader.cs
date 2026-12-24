@@ -1,7 +1,6 @@
 namespace QuantTrading.Strategy.Roslyn;
 
 using System.Reflection;
-using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
@@ -28,7 +27,6 @@ public sealed record LoadedStrategyType(
 public sealed class RoslynStrategyLoader
 {
     private readonly string _strategiesDirectory;
-    private readonly List<CollectibleContext> _contexts = [];
 
     public RoslynStrategyLoader(string strategiesDirectory) =>
         _strategiesDirectory = strategiesDirectory;
@@ -86,8 +84,11 @@ public sealed class RoslynStrategyLoader
             .ToList();
     }
 
-    public StrategyBase? CreateInstance(LoadedStrategyType type) =>
-        Activator.CreateInstance(type.ClrType) as StrategyBase;
+    public StrategyBase? CreateInstance(LoadedStrategyType type)
+    {
+        var created = Activator.CreateInstance(type.ClrType);
+        return created as StrategyBase;
+    }
 
     private RoslynStrategyLoadResult CompileInternal(string absolutePath, string source)
     {
@@ -123,9 +124,7 @@ public sealed class RoslynStrategyLoader
         }
 
         ms.Position = 0;
-        var context = new CollectibleContext();
-        _contexts.Add(context);
-        var assembly = context.LoadFromStream(ms);
+        var assembly = Assembly.Load(ms.ToArray());
         var types = DiscoverTypes(assembly, Path.GetFileName(absolutePath));
         return new RoslynStrategyLoadResult(true, diagnostics, types);
     }
@@ -230,30 +229,5 @@ public sealed class RoslynStrategyLoader
         }
 
         return false;
-    }
-
-    private sealed class CollectibleContext : AssemblyLoadContext
-    {
-        public CollectibleContext() : base(isCollectible: true)
-        {
-        }
-
-        protected override Assembly? Load(AssemblyName assemblyName)
-        {
-            var path = PathOf(assemblyName.Name);
-            return path is null ? null : LoadFromAssemblyPath(path);
-        }
-
-        private static string? PathOf(string? name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return null;
-            }
-
-            var loaded = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
-            return loaded is null || string.IsNullOrEmpty(loaded.Location) ? null : loaded.Location;
-        }
     }
 }

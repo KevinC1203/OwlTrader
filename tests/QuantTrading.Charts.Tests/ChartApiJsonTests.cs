@@ -22,4 +22,24 @@ public sealed class ChartApiJsonTests
         Assert.Equal(JsonValueKind.String, doc.RootElement.GetProperty("kind").ValueKind);
         Assert.Equal("longEntry", doc.RootElement.GetProperty("kind").GetString());
     }
+
+    [Fact]
+    public void REQ_ChartApiJson_PreservesStrategyParameterDictionaryKeyCasing()
+    {
+        var payload = new
+        {
+            strategyParameters = new Dictionary<string, string>
+            {
+                ["FastLength"] = "5",
+                ["SlowLength"] = "15",
+            },
+        };
+
+        var json = JsonSerializer.Serialize(payload, ChartApiJson.Options);
+        using var doc = JsonDocument.Parse(json);
+        var keys = doc.RootElement.GetProperty("strategyParameters").EnumerateObject().Select(p => p.Name).ToList();
+        Assert.Contains("FastLength", keys);
+        Assert.Contains("SlowLength", keys);
+        Assert.DoesNotContain("fastLength", keys);
+    }
 }

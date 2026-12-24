@@ -105,7 +105,7 @@ public sealed class BarModeStrategyBacktestEngine
             foreach (var intent in request.Strategy.DrainOrderIntents())
             {
                 var qty = intent.Quantity > 0 ? intent.Quantity : request.DefaultOrderQuantity;
-                var fill = TryFill(
+                var barFills = ExecuteIntent(
                     intent,
                     qty,
                     data1[i],
@@ -114,15 +114,16 @@ public sealed class BarModeStrategyBacktestEngine
                     ref entryPrice,
                     ref realized,
                     ref fees,
-                    fillIndex);
-                if (fill is null)
+                    ref fillIndex);
+                foreach (var fill in barFills)
                 {
-                    continue;
+                    fills.Add(fill);
                 }
 
-                fills.Add(fill);
-                fillIndex++;
-                request.Strategy.ApplyVirtualFill(intent.Kind, qty, fill.Price.Value);
+                if (barFills.Count > 0)
+                {
+                    request.Strategy.ApplyVirtualFill(intent.Kind, qty, barFills[^1].Price.Value);
+                }
             }
         }
 
@@ -140,7 +141,7 @@ public sealed class BarModeStrategyBacktestEngine
         };
     }
 
-    private static Fill? TryFill(
+    internal static IReadOnlyList<Fill> ExecuteIntent(
         StrategyOrderIntent intent,
         int qty,
         Bar bar,
@@ -149,110 +150,126 @@ public sealed class BarModeStrategyBacktestEngine
         ref decimal entryPrice,
         ref decimal realized,
         ref decimal fees,
-        int fillIndex)
+        ref int fillIndex)
     {
-        var slipPrice = request.SlippagePerUnit / request.PointValueTwd;
-        var commission = request.CommissionPerUnit * qty;
-        fees += commission;
-
-        var side = intent.Kind switch
-        {
-            StrategyOrderActionKind.Buy => OrderSide.Buy,
-            StrategyOrderActionKind.ExitShort => OrderSide.Buy,
-            StrategyOrderActionKind.SellShort => OrderSide.Sell,
-            StrategyOrderActionKind.ExitLong => OrderSide.Sell,
-            _ => OrderSide.Buy,
-        };
-
-        var price = side == OrderSide.Buy ? bar.Close.Value + slipPrice : bar.Close.Value - slipPrice;
-        var executedQty = qty;
+        var slip = request.SlippagePerUnit / request.PointValueTwd;
+        var fills = new List<Fill>();
 
         switch (intent.Kind)
         {
             case StrategyOrderActionKind.Buy:
                 if (position < 0)
                 {
-                    var cover = Math.Min(qty, Math.Abs(position));
+                    var cover = Math.Abs(position);
+                    var price = bar.Close.Value + slip;
                     realized += (entryPrice - price) * cover * request.PointValueTwd;
-                    position += cover;
-                    executedQty = cover;
-                    qty -= cover;
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, cover, slip, "cover-short");
+                    position = 0;
+                    entryPrice = 0m;
                 }
 
-                if (qty > 0 && position >= 0)
+                if (qty > 0)
                 {
                     if (position == 0)
                     {
-                        entryPrice = price;
+                        entryPrice = bar.Close.Value + slip;
                     }
 
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, qty, slip, "open-long");
                     position += qty;
-                    executedQty = intent.Kind == StrategyOrderActionKind.Buy && position < qty ? qty : Math.Max(executedQty, qty);
                 }
 
                 break;
             case StrategyOrderActionKind.SellShort:
                 if (position > 0)
                 {
-                    var close = Math.Min(qty, position);
-                    realized += (price - entryPrice) * close * request.PointValueTwd;
-                    position -= close;
-                    executedQty = close;
-                    qty -= close;
+                    var closeLong = position;
+                    var price = bar.Close.Value - slip;
+                    realized += (price - entryPrice) * closeLong * request.PointValueTwd;
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, closeLong, slip, "close-long");
+                    position = 0;
+                    entryPrice = 0m;
                 }
 
-                if (qty > 0 && position <= 0)
+                if (qty > 0)
                 {
                     if (position == 0)
                     {
-                        entryPrice = price;
+                        entryPrice = bar.Close.Value - slip;
                     }
 
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, qty, slip, "open-short");
                     position -= qty;
                 }
 
                 break;
             case StrategyOrderActionKind.ExitLong:
-                executedQty = Math.Min(qty, Math.Max(position, 0));
-                if (executedQty <= 0)
+                var longQty = Math.Min(qty, Math.Max(position, 0));
+                if (longQty <= 0)
                 {
-                    return null;
+                    return fills;
                 }
 
-                realized += (price - entryPrice) * executedQty * request.PointValueTwd;
-                position -= executedQty;
-                if (position == 0)
                 {
-                    entryPrice = 0;
+                    var price = bar.Close.Value - slip;
+                    realized += (price - entryPrice) * longQty * request.PointValueTwd;
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, longQty, slip, "exit-long");
+                    position -= longQty;
+                    if (position == 0)
+                    {
+                        entryPrice = 0m;
+                    }
                 }
 
                 break;
             case StrategyOrderActionKind.ExitShort:
-                executedQty = Math.Min(qty, Math.Max(-position, 0));
-                if (executedQty <= 0)
+                var shortQty = Math.Min(qty, Math.Max(-position, 0));
+                if (shortQty <= 0)
                 {
-                    return null;
+                    return fills;
                 }
 
-                realized += (entryPrice - price) * executedQty * request.PointValueTwd;
-                position += executedQty;
-                if (position == 0)
                 {
-                    entryPrice = 0;
+                    var price = bar.Close.Value + slip;
+                    realized += (entryPrice - price) * shortQty * request.PointValueTwd;
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, shortQty, slip, "exit-short");
+                    position += shortQty;
+                    if (position == 0)
+                    {
+                        entryPrice = 0m;
+                    }
                 }
 
                 break;
         }
 
+        return fills;
+    }
+
+    private static void AddFillLeg(
+        ref List<Fill> fills,
+        ref decimal fees,
+        ref int fillIndex,
+        StrategyOrderIntent intent,
+        Bar bar,
+        BarModeBacktestRequest request,
+        OrderSide side,
+        int executedQty,
+        decimal slip,
+        string legTag)
+    {
         if (executedQty <= 0)
         {
-            return null;
+            return;
         }
 
-        return new Fill
+        var price = side == OrderSide.Buy ? bar.Close.Value + slip : bar.Close.Value - slip;
+        var commission = request.CommissionPerUnit * executedQty;
+        fees += commission;
+        fills.Add(new Fill
         {
-            FillId = new FillId($"bar-{fillIndex}-{intent.Kind}"),
-            OrderId = new OrderId($"bar-order-{fillIndex}"),
+            FillId = new FillId($"bar-{fillIndex}-{intent.Kind}-{legTag}"),
+            OrderId = new OrderId($"bar-order-{fillIndex}-{legTag}"),
             InstrumentId = new InstrumentId(request.InstrumentIdForFills),
             Price = new Price(price),
             Quantity = new Quantity(executedQty),
@@ -261,6 +278,7 @@ public sealed class BarModeStrategyBacktestEngine
             Currency = "TWD",
             EventTimestamp = bar.EndTimestamp,
             ReceiveTimestamp = bar.EndTimestamp,
-        };
+        });
+        fillIndex++;
     }
 }

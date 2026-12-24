@@ -1,5 +1,6 @@
 namespace QuantTrading.Strategy;
 
+using System.Collections.Concurrent;
 using QuantTrading.Strategy.BuiltIn;
 using QuantTrading.Strategy.Roslyn;
 
@@ -14,6 +15,7 @@ public sealed record StrategyCatalogEntry(
 public sealed class StrategyCatalog
 {
     private readonly RoslynStrategyLoader? _roslyn;
+    private readonly ConcurrentDictionary<string, LoadedStrategyType> _roslynTypes = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<StrategyCatalogEntry> _cache = [];
 
     public StrategyCatalog(RoslynStrategyLoader? roslyn = null) => _roslyn = roslyn;
@@ -27,8 +29,10 @@ public sealed class StrategyCatalog
 
         if (_roslyn is not null)
         {
+            _roslynTypes.Clear();
             foreach (var loaded in _roslyn.LoadAllFromDirectory())
             {
+                _roslynTypes[loaded.StrategyId] = loaded;
                 if (entries.Any(e => string.Equals(e.Id, loaded.StrategyId, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
@@ -59,20 +63,23 @@ public sealed class StrategyCatalog
             return builtIn;
         }
 
-        if (_roslyn is null)
+        if (_roslynTypes.Count == 0 && _roslyn is not null)
+        {
+            Refresh();
+        }
+
+        if (!_roslynTypes.TryGetValue(strategyId, out var loaded) || _roslyn is null)
         {
             return null;
         }
 
-        var type = _roslyn.LoadAllFromDirectory()
-            .FirstOrDefault(t => string.Equals(t.StrategyId, strategyId, StringComparison.OrdinalIgnoreCase));
-        if (type is null)
+        var instance = _roslyn.CreateInstance(loaded);
+        if (instance is null)
         {
             return null;
         }
 
-        var instance = _roslyn.CreateInstance(type);
-        instance?.BindParameters(parameters);
+        instance.BindParameters(parameters);
         return instance;
     }
 

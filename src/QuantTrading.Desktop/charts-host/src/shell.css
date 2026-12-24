@@ -480,6 +480,10 @@ body,
   font-size: 10px;
 }
 
+.owl-strategy-modal[hidden] {
+  display: none !important;
+}
+
 .owl-strategy-modal {
   position: fixed;
   inset: 0;
@@ -560,6 +564,73 @@ body,
   font-size: 11px;
   color: var(--oac-danger, #f07178);
   white-space: pre-wrap;
+}
+
+.owl-strategy-modal__title,
+.owl-strategy-modal__section-title {
+  color: #e6edf3;
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.owl-strategy-modal__section-title {
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+.owl-strategy-modal__check {
+  color: #e6edf3;
+}
+
+.owl-strategy-modal__check span,
+.owl-strategy-modal__panel .owl-field > span {
+  color: #c9d1d9;
+}
+
+.owl-strategy-modal__input,
+.owl-strategy-modal__script {
+  color: #e6edf3;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+}
+
+.owl-strategy-modal__input {
+  min-height: 28px;
+}
+
+.owl-strategy-modal__panel .owl-field input,
+.owl-strategy-modal__panel .owl-field select,
+.owl-strategy-modal__panel .owl-ref-row input,
+.owl-strategy-modal__panel .owl-ref-row select {
+  width: 100%;
+}
+
+.oac-btn--primary {
+  background: #238636;
+  border-color: #2ea043;
+  color: #fff;
+}
+
+.oac-btn--secondary {
+  background: #21262d;
+  border: 1px solid #30363d;
+  color: #e6edf3;
+}
+
+.oac-btn--ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b949e;
+}
+
+.owl-strategy-modal__panel[hidden] {
+  display: none !important;
+}
+
+.owl-strategy-modal__body {
+  max-height: min(62vh, 560px);
 }
 
 .owl-chart-dock .oac-panel-dock__body {

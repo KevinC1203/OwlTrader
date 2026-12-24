@@ -29,7 +29,43 @@ public sealed class BarModeCommissionTests
 
         Assert.True(result.TotalFees > 0m);
         Assert.NotEmpty(result.Fills);
-        Assert.Equal(50m, result.TotalFees);
+        var filledContracts = result.Fills.Sum(f => f.Quantity.Value);
+        Assert.Equal(filledContracts * 50m, result.TotalFees);
+    }
+
+    [Fact]
+    public void REQ_BarModeBacktest_NoCommissionOnNoOpExit()
+    {
+        var bar = MakeBar(1);
+        var pos = 0;
+        var entry = 0m;
+        var realized = 0m;
+        var fees = 0m;
+        var idx = 0;
+        var request = new BarModeBacktestRequest
+        {
+            Strategy = new BuyOnceProbe(),
+            Data1 = new BarDataSeriesConfig("TX", "1m", "all"),
+            ReferenceSeries = [],
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(1),
+            CommissionPerUnit = 50m,
+            PointValueTwd = 200m,
+        };
+
+        var fills = BarModeStrategyBacktestEngine.ExecuteIntent(
+            new StrategyOrderIntent(StrategyOrderActionKind.ExitLong, 1, null, bar.EndTimestamp),
+            1,
+            bar,
+            request,
+            ref pos,
+            ref entry,
+            ref realized,
+            ref fees,
+            ref idx);
+
+        Assert.Empty(fills);
+        Assert.Equal(0m, fees);
     }
 
     private sealed class BuyOnceProbe : StrategyBase
