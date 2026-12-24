@@ -2,6 +2,8 @@ namespace QuantTrading.Charts;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
+using QuantTrading.Execution;
+using QuantTrading.Portfolio;
 
 public sealed class ChartTradingService
 {
@@ -18,47 +20,53 @@ public sealed class ChartTradingService
 
     public Func<string, bool>? DenyStockOrOption { get; init; }
 
-    public async Task<string> PlaceOrderAsync(ChartPlaceOrderRequest request, CancellationToken cancellationToken)
+    public Func<string, string?>? ResolveOutrightSymbol { get; init; }
+
+    public async Task<ManualTradingResult> PlaceOrderAsync(
+        ChartPlaceOrderRequest request,
+        CancellationToken cancellationToken)
     {
         if (DenyStockOrOption?.Invoke(request.Symbol) == true)
         {
-            throw new InvalidOperationException("Stock and option orders are denied until REQ-013 is approved.");
+            return ManualTradingResult.Reject("DENIED_ASSET", "Stock and option orders are denied until REQ-013 is approved.");
         }
 
         var account = ResolveAccountId(request.Account);
-        var orderRequest = ChartOrderMapper.ToOrderRequest(request, account);
-        await _trading.SubmitManualOrderAsync(orderRequest, cancellationToken).ConfigureAwait(false);
-        var match = _trading.GetOpenOrders(account)
-            .FirstOrDefault(o => o.ClientOrderId.Value == orderRequest.ClientOrderId.Value);
-        if (match is null)
-        {
-            match = _trading.GetOpenOrders(account)
-                .OrderByDescending(o => o.UpdatedTimestamp.Value)
-                .FirstOrDefault();
-        }
-
-        return match?.OrderId.Value ?? orderRequest.ClientOrderId.Value;
+        var symbol = ResolveOutrightSymbol?.Invoke(request.Symbol) ?? request.Symbol;
+        var normalized = request with { Symbol = symbol };
+        var orderRequest = ChartOrderMapper.ToOrderRequest(normalized, account);
+        return await _trading.SubmitManualOrderAsync(orderRequest, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task CancelOrderAsync(ChartCancelOrderRequest request, CancellationToken cancellationToken)
+    public async Task<ManualTradingResult> CancelOrderAsync(
+        ChartCancelOrderRequest request,
+        CancellationToken cancellationToken)
     {
         var account = ResolveAccountId(request.Account);
-        _ = account;
-        await _trading.CancelManualOrderAsync(new OrderId(request.OrderId), cancellationToken).ConfigureAwait(false);
+        return await _trading
+            .CancelManualOrderAsync(new OrderId(request.OrderId), account, cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    public ChartTradingSnapshotDto GetSnapshot(AccountId accountId)
+    public async Task<ChartTradingSnapshotDto> GetSnapshotAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
     {
         try
         {
+            var syncWarning = await TrySyncBrokerAsync(accountId, cancellationToken).ConfigureAwait(false);
             var exchange = _defaultExchange;
-            var orders = _trading.GetOpenOrders(accountId)
+            var localOrders = _trading.GetOpenOrders(accountId)
                 .Select(o => ChartOrderMapper.ToChartOrderRow(o, exchange))
                 .ToList();
-            var fills = _trading.GetOrdersWithFills(accountId)
-                .Select(o => ChartOrderMapper.ToChartFillRow(o, exchange))
+            var localFills = _trading.GetRecordedFills(accountId)
+                .Select(f => ChartOrderMapper.ToChartFillRow(f, exchange))
+                .Concat(_trading.GetOrdersWithFills(accountId)
+                    .Select(o => ChartOrderMapper.ToChartFillRow(o, exchange)))
+                .GroupBy(f => f.Id)
+                .Select(g => g.First())
                 .ToList();
-            var positions = _trading.GetPositions(accountId)
+            var localPositions = _trading.GetPositions(accountId)
                 .Select(p => new ChartPositionRowDto(
                     Symbol: p.InstrumentId.Value,
                     Exchange: exchange,
@@ -67,12 +75,34 @@ public sealed class ChartTradingService
                     AvgPrice: p.AverageEntryPrice.Value,
                     UnrealizedPnl: p.UnrealizedPnL.Value))
                 .ToList();
-            return new ChartTradingSnapshotDto(orders, positions, fills);
+
+            var brokerOrders = await _trading.QueryBrokerWorkingOrdersAsync(accountId, cancellationToken)
+                .ConfigureAwait(false);
+            var brokerFills = await _trading.QueryBrokerRecentFillsAsync(accountId, cancellationToken)
+                .ConfigureAwait(false);
+            var orders = ChartTradingBrokerMerge.MergeOrders(localOrders, brokerOrders, exchange);
+            var fills = ChartTradingBrokerMerge.MergeFills(localFills, brokerFills, exchange);
+            var positions = localPositions;
+            return new ChartTradingSnapshotDto(orders, positions, fills, syncWarning);
         }
         catch (InvalidOperationException)
         {
-            return new ChartTradingSnapshotDto([], [], []);
+            return new ChartTradingSnapshotDto([], [], [], null);
         }
+    }
+
+    public ChartTradingSnapshotDto GetSnapshot(AccountId accountId) =>
+        GetSnapshotAsync(accountId, CancellationToken.None).GetAwaiter().GetResult();
+
+    private async Task<string?> TrySyncBrokerAsync(AccountId accountId, CancellationToken cancellationToken)
+    {
+        if (!_trading.IsRuntimeActive)
+        {
+            return null;
+        }
+
+        var sync = await _trading.SyncBrokerTradingStateAsync(accountId, cancellationToken).ConfigureAwait(false);
+        return sync.Success ? null : sync.Warning;
     }
 
     private AccountId ResolveAccountId(string? accountValue)

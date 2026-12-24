@@ -90,6 +90,19 @@ public static class ChartHostFactory
             DenyStockOrOption = marketData is null
                 ? null
                 : symbol => marketData.LocalCatalog.IsStockOrOption(symbol),
+            ResolveOutrightSymbol = marketData is null
+                ? null
+                : symbol =>
+                {
+                    var local = marketData.LocalCatalog.TryGet(symbol);
+                    if (local?.Product is { Length: > 0 } product
+                        && local.ContractMonth is { Length: > 0 } month)
+                    {
+                        return $"{product}-{month}";
+                    }
+
+                    return null;
+                },
         };
         var liveHub = new ChartLiveBarHub(
             trading.TryGetActiveKernel,

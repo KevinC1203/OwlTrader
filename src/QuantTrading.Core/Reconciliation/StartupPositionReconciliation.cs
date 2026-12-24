@@ -9,24 +9,31 @@ public sealed class StartupPositionReconciliation
 {
     private readonly TradingCache _cache;
     private readonly ExecutionEngine _execution;
+    private readonly PortfolioEngine _portfolio;
     private readonly IBrokerPositionQuery _positionQuery;
     private readonly AccountId _accountId;
+    private readonly Func<UtcNanoseconds> _clock;
 
     public StartupPositionReconciliation(
         TradingCache cache,
         ExecutionEngine execution,
+        PortfolioEngine portfolioEngine,
         IBrokerPositionQuery positionQuery,
-        AccountId accountId)
+        AccountId accountId,
+        Func<UtcNanoseconds> clock)
     {
         _cache = cache;
         _execution = execution;
+        _portfolio = portfolioEngine;
         _positionQuery = positionQuery;
         _accountId = accountId;
+        _clock = clock;
     }
 
     public async Task<PositionReconciliationService.Result> RunAsync(CancellationToken cancellationToken)
     {
         var brokerLines = await _positionQuery.QueryPositionsAsync(_accountId, cancellationToken).ConfigureAwait(false);
+        BrokerPositionImporter.TryImportIfLocalFlat(_cache, _portfolio, _accountId, brokerLines, _clock);
         var local = BuildLocalSignedLots();
         var inFlight = BuildInFlightSnapshots();
         return PositionReconciliationService.Evaluate(local, brokerLines, inFlight);

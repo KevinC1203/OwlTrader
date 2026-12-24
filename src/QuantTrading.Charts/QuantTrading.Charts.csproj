@@ -16,6 +16,8 @@
     <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
     <ProjectReference Include="..\QuantTrading.DataEngine\QuantTrading.DataEngine.csproj" />
     <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+    <ProjectReference Include="..\QuantTrading.Execution\QuantTrading.Execution.csproj" />
+    <ProjectReference Include="..\QuantTrading.Portfolio\QuantTrading.Portfolio.csproj" />
   </ItemGroup>
 
 </Project>

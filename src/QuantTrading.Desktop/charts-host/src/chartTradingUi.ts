@@ -95,6 +95,7 @@ async function fetchTradingSnapshot(accountId: string | undefined): Promise<Trad
     orders: json.orders ?? [],
     positions: json.positions ?? [],
     fills: json.fills ?? [],
+    syncWarning: json.syncWarning ?? null,
   };
 }
 
@@ -449,10 +450,12 @@ export function mountChartTradingUi(
     if (!orderId) return;
     try {
       await orderFeed.cancel(orderId);
+      orderMsg.className = 'owl-order-entry__msg owl-ok';
+      orderMsg.textContent = '刪單已送出';
       await refreshSnapshot();
     } catch (err) {
       orderMsg.className = 'owl-order-entry__msg owl-error';
-      orderMsg.textContent = String(err);
+      orderMsg.textContent = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -463,9 +466,15 @@ export function mountChartTradingUi(
     const qty = row?.qty ?? 1;
     if (!globalThis.confirm(`以市價平倉 ${symbol}（${qty} 口）？`)) return;
     try {
-      await orderEngine.placeMarket(symbol, closeSide, qty, {
+      await orderFeed.place({
+        symbol,
         exchange: ctx.getExchange(),
+        side: closeSide,
+        type: 'MARKET',
+        qty,
         product: 'NRML',
+        duration: 'ioc',
+        mode: 'analyzer',
       });
       orderMsg.className = 'owl-order-entry__msg owl-ok';
       orderMsg.textContent = '平倉委託已送出';
@@ -518,6 +527,10 @@ export function mountChartTradingUi(
     runtimeActive = await fetchRuntimeActive();
     syncOrderEntryUi();
     snapshot = await fetchTradingSnapshot(ctx.getAccountId());
+    if (snapshot.syncWarning) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = snapshot.syncWarning;
+    }
     renderBottomTabs();
     renderBottomBody();
     ctx.onSnapshotChange?.(snapshot);

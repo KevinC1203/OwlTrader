@@ -18,18 +18,40 @@ function mapDuration(duration?: string): string {
   return 'DAY';
 }
 
+export type TradingCommandResult = {
+  accepted: boolean;
+  orderId?: string;
+  errorCode?: string;
+  message?: string;
+};
+
+function assertAccepted(result: TradingCommandResult, fallback: string): void {
+  if (result.accepted) return;
+  const message = result.message ?? result.errorCode ?? fallback;
+  throw Object.assign(new Error(message), { rejected: true });
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!response.ok) {
-    const text = await response.text();
-    const err = Object.assign(new Error(text || `HTTP ${response.status}`), { rejected: true });
-    throw err;
+  const text = await response.text();
+  let payload: unknown;
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { message: text };
   }
-  return (await response.json()) as T;
+  if (!response.ok) {
+    const message =
+      typeof payload === 'object' && payload !== null && 'detail' in payload
+        ? String((payload as { detail?: string }).detail ?? text)
+        : text || `HTTP ${response.status}`;
+    throw Object.assign(new Error(message), { rejected: true });
+  }
+  return payload as T;
 }
 
 export class OwlTraderOrderFeed implements OrderFeed {
@@ -42,7 +64,7 @@ export class OwlTraderOrderFeed implements OrderFeed {
       const err = Object.assign(new Error('Only MARKET and LIMIT orders are supported.'), { rejected: true });
       throw err;
     }
-    const result = await postJson<{ orderId: string }>('/api/trading/place', {
+    const result = await postJson<TradingCommandResult>('/api/trading/place', {
       symbol: req.symbol,
       exchange: req.exchange,
       side: req.side,
@@ -55,7 +77,11 @@ export class OwlTraderOrderFeed implements OrderFeed {
       account: req.account ?? accountId(),
       timeInForce: mapDuration(req.duration),
     });
-    return result;
+    assertAccepted(result, '委託遭拒絕');
+    if (!result.orderId) {
+      throw Object.assign(new Error('委託已送出但缺少 orderId'), { rejected: true });
+    }
+    return { orderId: result.orderId };
   }
 
   async modify(): Promise<void> {
@@ -64,9 +90,10 @@ export class OwlTraderOrderFeed implements OrderFeed {
   }
 
   async cancel(orderId: string): Promise<void> {
-    await postJson('/api/trading/cancel', {
+    const result = await postJson<TradingCommandResult>('/api/trading/cancel', {
       orderId,
       account: accountId(),
     });
+    assertAccepted(result, '刪單遭拒絕');
   }
 }

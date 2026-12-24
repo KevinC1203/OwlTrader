@@ -36,9 +36,18 @@ public interface ITradingApplicationService
 
     Task StopAsync(CancellationToken cancellationToken);
 
-    Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken);
+    Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken);
 
-    Task CancelManualOrderAsync(OrderId orderId, CancellationToken cancellationToken);
+    Task<ManualTradingResult> CancelManualOrderAsync(
+        OrderId orderId,
+        AccountId accountId,
+        CancellationToken cancellationToken);
+
+    Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken);
+
+    IReadOnlyList<Fill> GetRecordedFills(AccountId accountId);
 
     IReadOnlyList<TradingAccountBinding> GetTradingAccounts();
 
@@ -49,4 +58,14 @@ public interface ITradingApplicationService
     IReadOnlyList<Order> GetOpenOrders(AccountId accountId);
 
     IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId);
+
+    bool IsRuntimeActive { get; }
+
+    Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken);
 }

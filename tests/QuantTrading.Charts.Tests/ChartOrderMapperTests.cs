@@ -50,6 +50,26 @@ public sealed class ChartOrderMapperTests
     }
 
     [Fact]
+    public void REQ002_ChartOrderMapper_MarketOrder_DefaultsToIoc()
+    {
+        var account = new AccountId("acct-demo-1");
+        var request = new ChartPlaceOrderRequest(
+            Symbol: "TX",
+            Exchange: "TAIFEX",
+            Side: "SELL",
+            Type: "MARKET",
+            Qty: 1m,
+            Price: null,
+            ClientToken: "clsMkt",
+            Account: account.Value,
+            Mode: "analyzer");
+
+        var order = ChartOrderMapper.ToOrderRequest(request, account);
+
+        Assert.Equal(TimeInForce.ImmediateOrCancel, order.TimeInForce);
+    }
+
+    [Fact]
     public void REQ011_ChartOrderMapper_MapsIocTimeInForce()
     {
         var account = new AccountId("acct-demo-1");

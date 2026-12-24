@@ -390,7 +390,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 AccountId = SelectedAccount.AccountId,
                 ClientOrderId = new ClientOrderId($"ui-{Guid.NewGuid():N}"),
             };
-            await _tradingService.SubmitManualOrderAsync(request, CancellationToken.None).ConfigureAwait(true);
+            _ = await _tradingService.SubmitManualOrderAsync(request, CancellationToken.None).ConfigureAwait(true);
             await Task.Delay(50, CancellationToken.None).ConfigureAwait(true);
             await RefreshAccountViewAsync().ConfigureAwait(true);
             StatusText = "Order submitted";

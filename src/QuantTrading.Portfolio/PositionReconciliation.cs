@@ -12,7 +12,10 @@ public interface IBrokerPositionQuery
 public sealed record BrokerPositionLine(
     InstrumentId InstrumentId,
     decimal SignedLots,
-    bool IsSpread);
+    bool IsSpread,
+    decimal? AveragePrice = null,
+    decimal? UnrealizedProfit = null,
+    decimal? MarketPrice = null);
 
 public static class PositionReconciliationService
 {

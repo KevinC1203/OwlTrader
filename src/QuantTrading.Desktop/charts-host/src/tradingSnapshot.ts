@@ -3,6 +3,7 @@ export interface TradingSnapshot {
   orders: readonly ChartOrderRow[];
   positions: readonly ChartPositionRow[];
   fills: readonly ChartFillRow[];
+  syncWarning?: string | null;
 }
 
 export interface ChartOrderRow {
@@ -39,5 +40,5 @@ export interface ChartPositionRow {
 }
 
 export function emptyTradingSnapshot(): TradingSnapshot {
-  return { orders: [], positions: [], fills: [] };
+  return { orders: [], positions: [], fills: [], syncWarning: null };
 }

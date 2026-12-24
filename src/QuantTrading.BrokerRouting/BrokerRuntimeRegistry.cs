@@ -11,6 +11,8 @@ public sealed class BrokerRuntimeRegistry
     private readonly Dictionary<BrokerClientId, IExecutionClient> _execution = new();
     private readonly Dictionary<BrokerClientId, IDataClient> _marketData = new();
     private readonly Dictionary<BrokerClientId, IBrokerOrderQuery> _orderQueries = new();
+    private readonly Dictionary<BrokerClientId, IBrokerWorkingOrderQuery> _workingOrderQueries = new();
+    private readonly Dictionary<BrokerClientId, IBrokerFillHistoryQuery> _fillHistoryQueries = new();
     private readonly Dictionary<BrokerClientId, IBrokerPositionQuery> _positionQueries = new();
     private readonly Dictionary<BrokerClientId, IMarginRiskSnapshotProvider> _marginProviders = new();
 
@@ -31,6 +33,15 @@ public sealed class BrokerRuntimeRegistry
         if (orderQuery is not null)
         {
             _orderQueries[clientId] = orderQuery;
+            if (orderQuery is IBrokerWorkingOrderQuery working)
+            {
+                _workingOrderQueries[clientId] = working;
+            }
+
+            if (orderQuery is IBrokerFillHistoryQuery fills)
+            {
+                _fillHistoryQueries[clientId] = fills;
+            }
         }
 
         if (positionQuery is not null)
@@ -55,6 +66,15 @@ public sealed class BrokerRuntimeRegistry
 
     public CompositeBrokerPositionQuery CreateCompositePositionQuery(IAccountBindingCatalog catalog) =>
         new(_positionQueries, catalog);
+
+    public CompositeBrokerWorkingOrderQuery CreateCompositeWorkingOrderQuery(IAccountBindingCatalog catalog) =>
+        new(_workingOrderQueries, catalog);
+
+    public CompositeBrokerFillHistoryQuery CreateCompositeFillHistoryQuery(IAccountBindingCatalog catalog) =>
+        new(_fillHistoryQueries, catalog);
+
+    public bool TryGetExecution(BrokerClientId clientId, out IExecutionClient client) =>
+        _execution.TryGetValue(clientId, out client!);
 
     public CompositeMarginRiskSnapshotProvider CreateCompositeMarginProvider(IAccountBindingCatalog catalog) =>
         new(_marginProviders, catalog);
