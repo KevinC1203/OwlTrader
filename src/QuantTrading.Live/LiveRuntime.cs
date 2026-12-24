@@ -105,6 +105,10 @@ public sealed class LiveRuntime : IAsyncDisposable
         });
         kernel.RiskEngine.DisableTrading("Live startup reconciliation required.");
         kernel.AttachStrategy(strategy);
+        if (kernel.DataEngine is QuantTrading.DataEngine.DataEngine dataEngine)
+        {
+            dataEngine.ConfigureTaifexHolidays(holidays);
+        }
 
         return new LiveRuntime(kernel, brokerPositionQuery);
     }

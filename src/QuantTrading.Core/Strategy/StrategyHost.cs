@@ -2,6 +2,7 @@ namespace QuantTrading.Core.Strategy;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
+using QuantTrading.Strategy;
 
 public sealed class StrategyHost
 {
@@ -39,6 +40,13 @@ public sealed class StrategyHost
                 break;
             case BarMarketDataEvent barEvent when barEvent.Kind == MarketDataEventKind.BarClosed:
                 _strategy.OnBar(barEvent.Bar);
+                break;
+            case BarMarketDataEvent barUpdate when barUpdate.Kind == MarketDataEventKind.BarUpdated:
+                if (_strategy is StrategyBase tickStrategy && tickStrategy.EvaluateOnTick)
+                {
+                    tickStrategy.OnBar(barUpdate.Bar);
+                }
+
                 break;
         }
     }

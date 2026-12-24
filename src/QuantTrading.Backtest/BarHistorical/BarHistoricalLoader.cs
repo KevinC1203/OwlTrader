@@ -2,6 +2,7 @@ namespace QuantTrading.Backtest.BarHistorical;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public sealed record BarDataSeriesConfig(
     string InstrumentId,
@@ -11,8 +12,13 @@ public sealed record BarDataSeriesConfig(
 public sealed class BarHistoricalLoader
 {
     private readonly IDataCatalog _catalog;
+    private readonly TaifexHolidayCalendar? _holidays;
 
-    public BarHistoricalLoader(IDataCatalog catalog) => _catalog = catalog;
+    public BarHistoricalLoader(IDataCatalog catalog, TradingCalendar.TaifexHolidayCalendar? holidays = null)
+    {
+        _catalog = catalog;
+        _holidays = holidays;
+    }
 
     public async Task<IReadOnlyList<Bar>> LoadAsync(
         BarDataSeriesConfig config,
@@ -45,7 +51,7 @@ public sealed class BarHistoricalLoader
 
         if (ChartBarInterval.RequiresResample(config.Interval))
         {
-            raw = BarResampler.Resample(raw, minutes).ToList();
+            raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
         }
 
         raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();

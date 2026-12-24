@@ -23,6 +23,9 @@ public abstract class StrategyBase : IStrategy
 
     public virtual int MaxBarsBack { get; set; } = 50;
 
+    /// <summary>When true, strategy logic runs on intra-bar <c>BarUpdated</c> ticks as well as bar close.</summary>
+    public virtual bool EvaluateOnTick => false;
+
     public int MarketPosition => _marketPosition;
 
     public int CurrentContracts => _currentContracts;
@@ -47,7 +50,11 @@ public abstract class StrategyBase : IStrategy
         StrategyParameterDiscovery.BindParameters(this, parameters);
     }
 
-    internal void RunBarClose(int data1Index)
+    internal void RunBarClose(int data1Index) => RunBarEvaluation(data1Index, requireClosedBar: true);
+
+    internal void RunBarIntraBar(int data1Index) => RunBarEvaluation(data1Index, requireClosedBar: false);
+
+    private void RunBarEvaluation(int data1Index, bool requireClosedBar)
     {
         if (_dataSeries.Length == 0)
         {
@@ -78,6 +85,7 @@ public abstract class StrategyBase : IStrategy
             _initialized = true;
         }
 
+        _ = requireClosedBar;
         OnBarUpdate();
     }
 
@@ -170,6 +178,50 @@ public abstract class StrategyBase : IStrategy
 
     public virtual void OnStop()
     {
+    }
+
+    internal void ApplySignalFill(int signedSignalQuantityDelta, decimal fillPrice)
+    {
+        if (signedSignalQuantityDelta == 0)
+        {
+            return;
+        }
+
+        var previous = _currentContracts;
+        _currentContracts += signedSignalQuantityDelta;
+        _marketPosition = _currentContracts switch
+        {
+            > 0 => 1,
+            < 0 => -1,
+            _ => 0,
+        };
+
+        if (_currentContracts == 0)
+        {
+            _entryPrice = 0m;
+            return;
+        }
+
+        if (previous == 0 || Math.Sign(previous) != Math.Sign(_currentContracts))
+        {
+            _entryPrice = fillPrice;
+            return;
+        }
+
+        var total = (Math.Abs(previous) * _entryPrice) + (Math.Abs(signedSignalQuantityDelta) * fillPrice);
+        _entryPrice = total / Math.Abs(_currentContracts);
+    }
+
+    internal void RestoreSignalPosition(int netQuantity, decimal avgEntryPrice)
+    {
+        _currentContracts = netQuantity;
+        _marketPosition = netQuantity switch
+        {
+            > 0 => 1,
+            < 0 => -1,
+            _ => 0,
+        };
+        _entryPrice = netQuantity == 0 ? 0m : avgEntryPrice;
     }
 
     internal void ApplyVirtualFill(StrategyOrderActionKind kind, int quantity, decimal fillPrice)

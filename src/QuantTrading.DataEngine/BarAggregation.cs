@@ -12,6 +12,29 @@ public static class BarAggregation
 
     public static long FloorToMinute(long utcNanoseconds) =>
         utcNanoseconds / NanosecondsPerMinute * NanosecondsPerMinute;
+
+    public static bool TryParseInterval(string interval, out BarType barType, out int minutes)
+    {
+        var normalized = interval.Trim().ToLowerInvariant();
+        minutes = normalized switch
+        {
+            "1m" => 1,
+            "5m" => 5,
+            "15m" => 15,
+            "30m" => 30,
+            "60m" or "1h" => 60,
+            "1d" => 24 * 60,
+            _ => 0,
+        };
+        if (minutes <= 0)
+        {
+            barType = OneMinute;
+            return false;
+        }
+
+        barType = minutes >= 24 * 60 ? OneDay : new BarType(normalized);
+        return true;
+    }
 }
 
 public sealed class OneMinuteBarAggregator

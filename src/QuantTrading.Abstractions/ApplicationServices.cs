@@ -61,6 +61,11 @@ public interface ITradingApplicationService
 
     bool IsRuntimeActive { get; }
 
+    /// <summary>True when multi-broker live runtime (market-data routing and manual orders) is active — not simulation-only.</summary>
+    bool IsMultiBrokerLiveRuntimeActive { get; }
+
+    ITradingKernel? TryGetActiveKernel();
+
     Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
         AccountId accountId,
         CancellationToken cancellationToken);

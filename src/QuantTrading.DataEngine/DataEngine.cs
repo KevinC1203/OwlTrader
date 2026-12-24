@@ -3,11 +3,15 @@ namespace QuantTrading.DataEngine;
 using QuantTrading.Abstractions;
 using QuantTrading.Cache;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public sealed class DataEngine : IDataEngine
 {
     private readonly MarketDataCache _cache;
+    private TaifexHolidayCalendar? _taifexHolidays;
     private readonly Dictionary<InstrumentId, OneMinuteBarAggregator> _barAggregators = new();
+    private readonly Dictionary<(InstrumentId Instrument, BarType BarType), TaipeiSessionBarAggregator> _sessionAggregators = new();
+    private readonly Dictionary<InstrumentId, string> _defaultBarSessions = new();
     private readonly Action<MarketDataEvent>? _publish;
     private readonly Action _assertCoreThread;
 
@@ -28,6 +32,33 @@ public sealed class DataEngine : IDataEngine
 
     public void Unsubscribe(InstrumentId instrumentId, MarketDataType dataType) =>
         _cache.Unsubscribe(instrumentId, dataType);
+
+    public void ConfigureTaifexHolidays(TaifexHolidayCalendar holidays) =>
+        _taifexHolidays = holidays ?? throw new ArgumentNullException(nameof(holidays));
+
+    /// <summary>Register session-aware bar aggregation for an instrument (live multi-timeframe).</summary>
+    public void RegisterBarAggregation(
+        InstrumentId instrumentId,
+        BarType barType,
+        string session,
+        TaifexHolidayCalendar? holidaysForDaily = null)
+    {
+        if (!BarAggregation.TryParseInterval(barType.Value, out _, out var minutes))
+        {
+            throw new NotSupportedException($"Bar type '{barType.Value}' is not supported for live aggregation.");
+        }
+
+        var holidays = holidaysForDaily ?? _taifexHolidays;
+        _defaultBarSessions[instrumentId] = session;
+        _sessionAggregators[(instrumentId, barType)] = minutes == 1
+            ? new TaipeiSessionBarAggregator(barType, 1, session)
+            : new TaipeiSessionBarAggregator(
+                barType,
+                minutes,
+                session,
+                holidaysForDaily: minutes >= 24 * 60 ? holidays : null);
+        _cache.Subscribe(instrumentId, MarketDataType.Bar);
+    }
 
     /// <summary>Call after market-data WebSocket reconnect; serial reset becomes a gap (REQ-001 AC-05).</summary>
     public void NotifyMarketDataReconnect(InstrumentId instrumentId)
@@ -115,14 +146,7 @@ public sealed class DataEngine : IDataEngine
 
         if (_cache.IsSubscribed(trade.InstrumentId, MarketDataType.Bar) && !trade.IsTrial)
         {
-            var aggregator = GetAggregator(trade.InstrumentId);
-            foreach (var bar in aggregator.OnTrade(trade))
-            {
-                BarInvariants.Validate(bar);
-                _cache.SetLastBar(bar);
-                var kind = bar.IsClosed ? MarketDataEventKind.BarClosed : MarketDataEventKind.BarUpdated;
-                PublishBar(bar, kind, tradeEvent.Envelope);
-            }
+            PublishTradeBars(trade, tradeEvent.Envelope);
         }
     }
 
@@ -136,6 +160,43 @@ public sealed class DataEngine : IDataEngine
 
         BarInvariants.Validate(bar);
         _cache.SetLastBar(bar);
+    }
+
+    private void PublishTradeBars(TradeTick trade, EventEnvelope causation)
+    {
+        var publishedSession = false;
+        foreach (var pair in _sessionAggregators)
+        {
+            if (pair.Key.Instrument != trade.InstrumentId)
+            {
+                continue;
+            }
+
+            publishedSession = true;
+            foreach (var bar in pair.Value.OnTrade(trade))
+            {
+                PublishAggregatedBar(bar, causation);
+            }
+        }
+
+        if (publishedSession)
+        {
+            return;
+        }
+
+        var aggregator = GetAggregator(trade.InstrumentId);
+        foreach (var bar in aggregator.OnTrade(trade))
+        {
+            PublishAggregatedBar(bar, causation);
+        }
+    }
+
+    private void PublishAggregatedBar(Bar bar, EventEnvelope causation)
+    {
+        BarInvariants.Validate(bar);
+        _cache.SetLastBar(bar);
+        var kind = bar.IsClosed ? MarketDataEventKind.BarClosed : MarketDataEventKind.BarUpdated;
+        PublishBar(bar, kind, causation);
     }
 
     private OneMinuteBarAggregator GetAggregator(InstrumentId instrumentId)

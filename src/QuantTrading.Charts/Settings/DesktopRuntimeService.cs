@@ -22,6 +22,8 @@ public sealed class DesktopRuntimeService
     private object? _lastBacktest;
     private object? _lastImport;
 
+    public TradingApplicationService Trading => _trading;
+
     public DesktopRuntimeService(
         TradingApplicationService trading,
         DesktopSettingsService settings,

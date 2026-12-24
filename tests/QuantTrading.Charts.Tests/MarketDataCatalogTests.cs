@@ -340,6 +340,10 @@ public sealed class MarketDataCatalogTests
 
         public bool IsRuntimeActive => false;
 
+        public bool IsMultiBrokerLiveRuntimeActive => false;
+
+        public ITradingKernel? TryGetActiveKernel() => null;
+
         public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
             AccountId accountId,
             CancellationToken cancellationToken) =>

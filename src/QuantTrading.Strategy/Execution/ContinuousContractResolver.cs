@@ -6,7 +6,6 @@ using QuantTrading.TradingCalendar;
 public sealed class ContinuousContractResolver
 {
     private readonly TaifexContractRollover _rollover;
-    private readonly TaifexOutrightInstrumentResolver _outright;
     private readonly int _rolloverDaysOverride;
 
     public ContinuousContractResolver(
@@ -14,15 +13,19 @@ public sealed class ContinuousContractResolver
         int rolloverDaysBeforeSettlement)
     {
         _rollover = rollover;
-        _outright = new TaifexOutrightInstrumentResolver(rollover);
         _rolloverDaysOverride = rolloverDaysBeforeSettlement;
     }
 
     public InstrumentId ResolveContinuous(string continuousSymbol, DateOnly tradingDay)
     {
         var product = MapToProductCode(continuousSymbol);
-        return _outright.ResolveOutright(new InstrumentId(product), tradingDay);
+        var expiry = _rollover.SelectFrontMonthExpiry(product, tradingDay, _rolloverDaysOverride)
+            ?? throw new InvalidOperationException(
+                $"No outright contract available for {product} on trading day {tradingDay:yyyy-MM-dd}.");
+        return new InstrumentId($"{product}-{expiry}");
     }
+
+    public int RolloverDaysBeforeSettlement => _rolloverDaysOverride;
 
     public static string MapToProductCode(string symbol)
     {
