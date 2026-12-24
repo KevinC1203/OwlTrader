@@ -68,9 +68,10 @@ REQ-002 is **Approved v0.2** (2026-12-12 Asia/Taipei). Its tables are the bindin
 
 ## MVP scope (summary)
 
-- Taiwan futures **single-leg**; **multiple `AccountId`s in one Trading Core** (ADR-007); reference live adapter **Fubon Neo API (C#)**.
-- No options, spreads, or amend/replace orders in this version.
-- Instrument definitions come from **REQ-000 + `instruments.taifex.json`** — never hard-code symbols or tick sizes in code.
+- Trading: Taiwan futures **single-leg**; **multiple `AccountId`s in one Trading Core** (ADR-007); reference live adapter **Fubon Neo API (C#)**.
+- No options, spreads, or amend/replace orders in this version. Stock and option **orders** stay denied until REQ-013 is Approved.
+- Market data / local catalog may list and store Fubon futures, options, and stocks (ADR-008, REQ-012). Quote sessions must not start Live trading.
+- Instrument definitions come from **REQ-000 + `instruments.taifex.json`** plus the local `instruments.catalog.json` overlay — never hard-code symbols or tick sizes in code.
 
 Suggested build order (`docs/README.md`):
 

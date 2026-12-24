@@ -2,7 +2,9 @@
 
 狀態：**Approved v1.0**（參考實作）  
 核心行情規則：[REQ-001](../requirements/REQ-001-market-data.md)  
-對應專案：`QuantTrading.Adapters.Fubon`（Live：`FubonNeoMarketDataClient` WebSocket `trades`/`books`；帳務：`FubonNeoBrokerQueries`）
+對應專案：`QuantTrading.Adapters.Fubon`（Live：`FubonNeoMarketDataClient` WebSocket `trades`/`books`；看盤目錄／回補：`FubonNeoQuoteGateway`；帳務：`FubonNeoBrokerQueries`）
+
+證券行情見 [fubon-stock-market-data.md](fubon-stock-market-data.md)。選擇權歷史 K 使用 `futopt.historical.candles`（SDK ≥ 2.5.0，需 `strikePrice`＋`callPut`）。
 
 ## 1. 協定與訂閱
 

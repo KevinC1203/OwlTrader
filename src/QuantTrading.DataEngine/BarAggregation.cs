@@ -8,6 +8,8 @@ public static class BarAggregation
 
     public static readonly BarType OneMinute = new("1m");
 
+    public static readonly BarType OneDay = new("1d");
+
     public static long FloorToMinute(long utcNanoseconds) =>
         utcNanoseconds / NanosecondsPerMinute * NanosecondsPerMinute;
 }

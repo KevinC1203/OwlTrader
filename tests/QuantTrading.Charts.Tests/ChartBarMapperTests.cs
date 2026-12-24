@@ -32,4 +32,10 @@ public sealed class ChartBarMapperTests
         Assert.Equal(21000.5m, dto.Close);
         Assert.Equal(12m, dto.Volume);
     }
+
+    [Fact]
+    public void REQ012_AC06_IntervalToBarType_MapsOneDay()
+    {
+        Assert.Equal("1d", ChartBarMapper.IntervalToBarType("1d").Value);
+    }
 }

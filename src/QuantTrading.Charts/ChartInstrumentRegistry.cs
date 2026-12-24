@@ -35,11 +35,28 @@ public sealed class ChartInstrumentRegistry
 
                 var name = product.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
                 var tick = ResolveMinTick(product);
-                list.Add(new ChartSymbolEntry(code, exchange, name, tick));
+                list.Add(new ChartSymbolEntry(code, exchange, name, tick, "future"));
             }
         }
 
         return new ChartInstrumentRegistry(list);
+    }
+
+    public ChartInstrumentRegistry WithCatalogInstruments(
+        IEnumerable<(string Symbol, string Exchange, string? Name, string AssetClass)> extra)
+    {
+        var merged = _entries.ToList();
+        foreach (var item in extra)
+        {
+            if (merged.Any(e => string.Equals(e.Symbol, item.Symbol, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            merged.Add(new ChartSymbolEntry(item.Symbol, item.Exchange, item.Name, 1m, item.AssetClass));
+        }
+
+        return new ChartInstrumentRegistry(merged);
     }
 
     public decimal? TryGetTickSize(string symbol)
@@ -84,4 +101,9 @@ public sealed class ChartInstrumentRegistry
     }
 }
 
-public sealed record ChartSymbolEntry(string Symbol, string Exchange, string? Name, decimal TickSize);
+public sealed record ChartSymbolEntry(
+    string Symbol,
+    string Exchange,
+    string? Name,
+    decimal TickSize,
+    string AssetClass = "future");

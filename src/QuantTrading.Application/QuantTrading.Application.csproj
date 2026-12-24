@@ -8,6 +8,7 @@
     <ProjectReference Include="..\QuantTrading.Adapters.Fubon\QuantTrading.Adapters.Fubon.csproj" />
     <ProjectReference Include="..\QuantTrading.Portfolio\QuantTrading.Portfolio.csproj" />
     <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataValidation\QuantTrading.DataValidation.csproj" />
     <ProjectReference Include="..\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
     <ProjectReference Include="..\QuantTrading.Core\QuantTrading.Core.csproj" />
     <ProjectReference Include="..\QuantTrading.Execution\QuantTrading.Execution.csproj" />

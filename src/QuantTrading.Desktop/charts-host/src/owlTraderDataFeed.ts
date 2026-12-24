@@ -9,6 +9,10 @@ import type {
   UnsubscribeFn,
 } from 'openalgo-charts';
 
+function chartSession(): string {
+  return (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ ?? 'regular';
+}
+
 function apiBase(): string {
   const fromWindow = (globalThis as { __OWL_CHART_API__?: string }).__OWL_CHART_API__;
   if (fromWindow) return fromWindow.replace(/\/$/, '');
@@ -40,6 +44,7 @@ export class OwlTraderDataFeed implements DataFeed {
     if (req.from !== undefined) params.set('from', String(req.from));
     if (req.to !== undefined) params.set('to', String(req.to));
     if (req.countBack !== undefined) params.set('countBack', String(req.countBack));
+    params.set('session', chartSession());
     const data = await fetchJson<{ bars: OwlBar[] }>(`/api/bars?${params.toString()}`);
     return data.bars;
   }
@@ -52,6 +57,7 @@ export class OwlTraderDataFeed implements DataFeed {
       before: String(req.before),
       countBack: String(req.countBack),
     });
+    params.set('session', chartSession());
     return fetchJson<BarsPage>(`/api/bars/page?${params.toString()}`);
   }
 
@@ -74,6 +80,7 @@ export class OwlTraderDataFeed implements DataFeed {
     });
     const account = (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__;
     if (account) params.set('accountId', account);
+    params.set('session', chartSession());
 
     const source = new EventSource(`${apiBase()}/api/stream/bars?${params.toString()}`);
     source.onmessage = (event) => {

@@ -7,6 +7,7 @@
 | 整合 | 文件 | 狀態 | SDK／備註 |
 |---|---|---|---|
 | 富邦行情 | [fubon-market-data.md](fubon-market-data.md) | Approved v1.0 | 富邦期貨 WebSocket；試撮需 v1.1 / SDK ≥ 2.2.9 |
+| 富邦證券行情 | [fubon-stock-market-data.md](fubon-stock-market-data.md) | Approved v0.1 | 證券列表、歷史 K、當日逐筆與 Stock WebSocket；不含下單 |
 | 富邦交易 | [fubon-execution.md](fubon-execution.md) | Approved v1.0 | 富邦新一代期貨 API（C#）；索引 https://www.fbs.com.tw/TradeAPI/llms.txt |
 | OpenAlgo Charts | [openalgo-charts.md](openalgo-charts.md) | Desktop embed | npm `openalgo-charts@2.7.5`；自訂 DataFeed/OrderFeed + loopback API |
 

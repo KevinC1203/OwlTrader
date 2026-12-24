@@ -194,6 +194,109 @@ public sealed class ParquetCatalogStore
     public string GetTickParquetPath(InstrumentId instrumentId) =>
         Path.Combine(_rootDirectory, "ticks", instrumentId.Value, "data.parquet");
 
+    public async Task<IReadOnlyList<Bar>> ReadAllBarsAsync(
+        InstrumentId instrumentId,
+        BarType barType,
+        CancellationToken cancellationToken)
+    {
+        var query = new BarQuery
+        {
+            InstrumentId = instrumentId,
+            BarType = barType,
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(long.MaxValue),
+        };
+        var bars = new List<Bar>();
+        await foreach (var bar in ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
+        {
+            bars.Add(bar);
+        }
+
+        return bars;
+    }
+
+    public async Task<IReadOnlyList<TradeTick>> ReadAllTicksAsync(
+        InstrumentId instrumentId,
+        CancellationToken cancellationToken)
+    {
+        var query = new TradeQuery
+        {
+            InstrumentId = instrumentId,
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(long.MaxValue),
+        };
+        var ticks = new List<TradeTick>();
+        await foreach (var tick in ReadTradesAsync(query, cancellationToken).ConfigureAwait(false))
+        {
+            ticks.Add(tick);
+        }
+
+        return ticks;
+    }
+
+    public async Task<ParquetWriteResult> MergeBarsAsync(
+        IReadOnlyList<Bar> incoming,
+        InstrumentId instrumentId,
+        BarType barType,
+        string sourceLabel,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        var existing = await ReadAllBarsAsync(instrumentId, barType, cancellationToken).ConfigureAwait(false);
+        var merged = new Dictionary<long, Bar>();
+        foreach (var bar in existing)
+        {
+            merged[bar.StartTimestamp.Value] = bar;
+        }
+
+        foreach (var bar in incoming)
+        {
+            merged[bar.StartTimestamp.Value] = bar;
+        }
+
+        var ordered = merged.Values.OrderBy(b => b.StartTimestamp.Value).ToList();
+        return await WriteBarsAsync(
+            ordered,
+            instrumentId,
+            barType,
+            sourceLabel,
+            profileId: "merge",
+            sourceFilePath: GetBarParquetPath(instrumentId, barType),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ParquetWriteResult> MergeTicksAsync(
+        IReadOnlyList<TradeTick> incoming,
+        InstrumentId instrumentId,
+        string sourceLabel,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        var existing = await ReadAllTicksAsync(instrumentId, cancellationToken).ConfigureAwait(false);
+        var merged = new Dictionary<string, TradeTick>(StringComparer.Ordinal);
+        foreach (var tick in existing.Concat(incoming))
+        {
+            merged[TickKey(tick)] = tick;
+        }
+
+        var ordered = merged.Values
+            .OrderBy(t => t.EventTimestamp.Value)
+            .ThenBy(t => t.SourceSequence ?? 0)
+            .ToList();
+        return await WriteTicksAsync(
+            ordered,
+            instrumentId,
+            sourceLabel,
+            profileId: "merge",
+            sourceFilePath: GetTickParquetPath(instrumentId),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string TickKey(TradeTick tick) =>
+        tick.SourceSequence is { } serial
+            ? $"{tick.EventTimestamp.Value}|s|{serial}"
+            : $"{tick.EventTimestamp.Value}|p|{tick.Price.Value.ToString(CultureInfo.InvariantCulture)}|{tick.Quantity.Value.ToString(CultureInfo.InvariantCulture)}";
+
     private async Task<int> UpsertDatasetEntryAsync(CatalogDatasetEntry entry, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(_rootDirectory);

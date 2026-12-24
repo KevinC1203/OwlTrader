@@ -11,12 +11,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using QuantTrading.Charts.Settings;
+using System.Text.Json.Serialization;
 
 public sealed class ChartLoopbackHost : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
     };
 
     private readonly ChartReadService _read;
@@ -99,7 +101,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 ParseLong(q["from"]),
                 ParseLong(q["to"]),
                 ParseInt(q["countBack"]),
-                ct).ConfigureAwait(false);
+                ct,
+                q["session"]).ConfigureAwait(false);
             return Results.Json(new { bars });
         });
 
@@ -112,7 +115,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 q["interval"]!,
                 ParseLong(q["before"]) ?? 0,
                 ParseInt(q["countBack"]) ?? 200,
-                ct).ConfigureAwait(false);
+                ct,
+                q["session"]).ConfigureAwait(false);
             return Results.Json(page);
         });
 
@@ -188,6 +192,18 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             var symbol = q["symbol"].ToString();
             var exchange = q["exchange"].ToString();
             var interval = q["interval"].ToString();
+            var session = string.IsNullOrWhiteSpace(q["session"]) ? "regular" : q["session"].ToString();
+            if (_desktop?.MarketData is { IsQuoteSessionActive: true } marketData)
+            {
+                try
+                {
+                    await marketData.SubscribeAsync(symbol, session, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException)
+                {
+                }
+            }
+
             http.Response.Headers.ContentType = "text/event-stream";
             http.Response.Headers.CacheControl = "no-cache";
             await http.Response.StartAsync(ct).ConfigureAwait(false);
@@ -416,6 +432,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
+        MapMarketDataApi(app);
+
         app.MapPost("/api/dialog/open-file", async (HttpContext http, CancellationToken ct) =>
         {
             var body = await JsonSerializer.DeserializeAsync<OpenFileDialogRequest>(http.Request.Body, JsonOptions, ct)
@@ -447,6 +465,160 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         }
 
         await _liveHub.DisposeAsync().ConfigureAwait(false);
+        if (_desktop?.MarketData is not null)
+        {
+            await _desktop.MarketData.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private void MapMarketDataApi(WebApplication app)
+    {
+        var marketData = _desktop?.MarketData;
+        var runtime = _desktop?.Runtime;
+        if (marketData is null || runtime is null)
+        {
+            return;
+        }
+
+        app.MapGet("/api/marketdata/status", () => Results.Json(marketData.GetSessionStatus()));
+
+        app.MapPost("/api/marketdata/session/start", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<QuoteSessionStartRequest>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body?.ConnectionRef))
+                {
+                    return Results.BadRequest("connectionRef is required.");
+                }
+
+                var options = runtime.BuildQuoteConnection(body.ConnectionRef);
+                await marketData.StartQuoteSessionAsync(options, ct).ConfigureAwait(false);
+                return Results.Json(marketData.GetSessionStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/marketdata/session/stop", async (CancellationToken ct) =>
+        {
+            try
+            {
+                await marketData.StopQuoteSessionAsync(ct).ConfigureAwait(false);
+                return Results.Json(marketData.GetSessionStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/instruments/remote", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var assetClass = http.Request.Query["assetClass"].ToString();
+                var query = http.Request.Query["q"].ToString();
+                var rows = await marketData.ListRemoteAsync(assetClass, query, ct).ConfigureAwait(false);
+                return Results.Json(new { instruments = rows });
+            }
+            catch (Exception ex)
+            {
+                return QuoteFailure(ex);
+            }
+        });
+
+        app.MapGet("/api/instruments/local", () => Results.Json(new { instruments = marketData.ListLocal() }));
+
+        app.MapPost("/api/instruments/adopt", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var entry = await JsonSerializer.DeserializeAsync<QuantTrading.Adapters.Fubon.FubonDirectoryEntry>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (entry is null)
+                {
+                    return Results.BadRequest();
+                }
+
+                return Results.Json(marketData.Adopt(entry));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/marketdata/coverage", (HttpContext http) =>
+        {
+            var instrumentId = http.Request.Query["instrumentId"].ToString();
+            var kind = http.Request.Query["kind"].ToString();
+            if (string.IsNullOrWhiteSpace(instrumentId) || string.IsNullOrWhiteSpace(kind))
+            {
+                return Results.BadRequest("instrumentId and kind are required.");
+            }
+
+            return Results.Json(marketData.GetCoverage(instrumentId, kind));
+        });
+
+        app.MapPost("/api/marketdata/backfill", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var request = await JsonSerializer.DeserializeAsync<QuantTrading.Application.BackfillRequest>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    return Results.BadRequest();
+                }
+
+                var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
+                return Results.Json(status);
+            }
+            catch (Exception ex)
+            {
+                return QuoteFailure(ex);
+            }
+        });
+
+        app.MapGet("/api/marketdata/backfill/status", () => Results.Json(marketData.GetBackfillStatus()));
+
+        app.MapPost("/api/marketdata/subscribe", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<QuoteSubscribeRequest>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body?.InstrumentId) || string.IsNullOrWhiteSpace(body.Session))
+                {
+                    return Results.BadRequest("instrumentId and session are required.");
+                }
+
+                await marketData.SubscribeAsync(body.InstrumentId, body.Session, ct).ConfigureAwait(false);
+                return Results.Ok();
+            }
+            catch (Exception ex)
+            {
+                return QuoteFailure(ex);
+            }
+        });
+    }
+
+    private static IResult QuoteFailure(Exception ex)
+    {
+        if (ex is InvalidOperationException && ex.Message.Contains("Quote session is not connected", StringComparison.Ordinal))
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
     }
 
     private static int ReserveLoopbackPort()
@@ -486,5 +658,17 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         public string? Filter { get; init; }
 
         public string? Kind { get; init; }
+    }
+
+    private sealed class QuoteSessionStartRequest
+    {
+        public string? ConnectionRef { get; init; }
+    }
+
+    private sealed class QuoteSubscribeRequest
+    {
+        public string? InstrumentId { get; init; }
+
+        public string? Session { get; init; }
     }
 }

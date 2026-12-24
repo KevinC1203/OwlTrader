@@ -123,6 +123,17 @@ body,
 .owl-field input,
 .owl-field select,
 .owl-field textarea,
+.owl-chart-toolbar select,
+.owl-chart-toolbar input {
+  height: var(--oac-ctl-h, 28px);
+  padding: 0 8px;
+  border: 1px solid var(--oac-bd, #343b48);
+  border-radius: var(--oac-radius, 5px);
+  background: var(--oac-elev, #222833);
+  color: var(--oac-tx, #d9dfe8);
+  font: inherit;
+}
+
 .owl-chart-toolbar select {
   height: var(--oac-ctl-h, 28px);
   padding: 0 8px;
@@ -173,4 +184,21 @@ body,
 
 .owl-list button {
   text-align: left;
+}
+
+.owl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.owl-table th,
+.owl-table td {
+  border-bottom: 1px solid var(--oac-bd-soft, #2a3140);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.owl-table tr.is-selected td {
+  background: var(--oac-elev, #222833);
 }
