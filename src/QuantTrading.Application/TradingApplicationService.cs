@@ -25,6 +25,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private RoutingExecutionClient? _routingExecution;
     private CompositeBrokerPositionQuery? _positionQuery;
     private bool _requireAccountIdOnOrders;
+    private KernelIngressHolder? _ingressHolder;
 
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
         StartSimulationAsync(SimulationMarketDataMode.FakeLiveWebSocket, null, SampleTrade(), cancellationToken);
@@ -90,6 +91,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
         await StopAsync(cancellationToken).ConfigureAwait(false);
 
         var holder = new KernelIngressHolder();
+        _ingressHolder = holder;
         var livePaths = new MultiBrokerLivePaths
         {
             BrokersJsonPath = paths.BrokersJsonPath,
@@ -259,6 +261,17 @@ public sealed class TradingApplicationService : ITradingApplicationService
         _routingExecution = null;
         _positionQuery = null;
         _requireAccountIdOnOrders = false;
+        _ingressHolder = null;
+    }
+
+    public IDisposable AddMarketDataListener(Action<MarketDataEvent> listener)
+    {
+        if (_ingressHolder is null)
+        {
+            throw new InvalidOperationException("Market data listeners require an active multi-broker live runtime.");
+        }
+
+        return _ingressHolder.AddMarketDataListener(listener);
     }
 
     private static IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? ResolveFubonConnections(

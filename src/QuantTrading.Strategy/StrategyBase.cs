@@ -23,6 +23,9 @@ public abstract class StrategyBase : IStrategy
 
     public virtual int MaxBarsBack { get; set; } = 50;
 
+    /// <summary>When true, strategy logic runs on intra-bar <c>BarUpdated</c> ticks as well as bar close.</summary>
+    public virtual bool EvaluateOnTick => false;
+
     public int MarketPosition => _marketPosition;
 
     public int CurrentContracts => _currentContracts;
@@ -47,7 +50,11 @@ public abstract class StrategyBase : IStrategy
         StrategyParameterDiscovery.BindParameters(this, parameters);
     }
 
-    internal void RunBarClose(int data1Index)
+    internal void RunBarClose(int data1Index) => RunBarEvaluation(data1Index, requireClosedBar: true);
+
+    internal void RunBarIntraBar(int data1Index) => RunBarEvaluation(data1Index, requireClosedBar: false);
+
+    private void RunBarEvaluation(int data1Index, bool requireClosedBar)
     {
         if (_dataSeries.Length == 0)
         {
@@ -78,6 +85,7 @@ public abstract class StrategyBase : IStrategy
             _initialized = true;
         }
 
+        _ = requireClosedBar;
         OnBarUpdate();
     }
 

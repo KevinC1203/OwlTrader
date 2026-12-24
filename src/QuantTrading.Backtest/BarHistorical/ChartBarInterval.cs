@@ -13,7 +13,8 @@ public static class ChartBarInterval
             "1m" => 1,
             "5m" => 5,
             "15m" => 15,
-            "1h" => 60,
+            "30m" => 30,
+            "60m" or "1h" => 60,
             "1d" => 24 * 60,
             _ => 0,
         };

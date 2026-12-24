@@ -4,6 +4,7 @@ using QuantTrading.Abstractions;
 using QuantTrading.Core.Strategy;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
+using QuantTrading.Strategy;
 
 public sealed class StrategyHostBarForwardTests
 {
@@ -43,6 +44,60 @@ public sealed class StrategyHostBarForwardTests
         });
 
         Assert.Equal(1, probe.BarCount);
+    }
+
+    [Fact]
+    public void REQ002_StrategyHost_BarUpdated_WhenEvaluateOnTick_ForwardsToOnBar()
+    {
+        var probe = new TickBarProbeStrategy();
+        var host = new StrategyHost();
+        host.Attach(probe, new NullContext());
+        var bar = SampleBar(closed: false);
+        host.OnMarketData(new BarMarketDataEvent
+        {
+            Envelope = SampleEnvelope(bar.EndTimestamp.Value),
+            Kind = MarketDataEventKind.BarUpdated,
+            Bar = bar,
+        });
+        Assert.Equal(1, probe.BarCount);
+    }
+
+    private static EventEnvelope SampleEnvelope(long ts) =>
+        new()
+        {
+            EventId = EventId.New(),
+            EventTimestampNs = ts,
+            ReceiveTimestampNs = ts,
+            Source = "test",
+        };
+
+    private static Bar SampleBar(bool closed) =>
+        new()
+        {
+            InstrumentId = new InstrumentId("TX"),
+            BarType = BarAggregation.OneMinute,
+            Open = new Price(1),
+            High = new Price(1),
+            Low = new Price(1),
+            Close = new Price(1),
+            Volume = new Quantity(1),
+            StartTimestamp = new UtcNanoseconds(0),
+            EndTimestamp = new UtcNanoseconds(60_000_000_000L),
+            IsClosed = closed,
+            Source = "test",
+        };
+
+    private sealed class TickBarProbeStrategy : StrategyBase
+    {
+        public int BarCount { get; private set; }
+
+        public override bool EvaluateOnTick => true;
+
+        public override void OnBar(Bar bar) => BarCount++;
+
+        protected override void OnBarUpdate()
+        {
+        }
     }
 
     private sealed class BarProbeStrategy : IStrategy

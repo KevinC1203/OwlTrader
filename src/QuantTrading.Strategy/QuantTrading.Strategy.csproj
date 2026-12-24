@@ -20,6 +20,7 @@
     <InternalsVisibleTo Include="QuantTrading.Backtest" />
     <InternalsVisibleTo Include="QuantTrading.Backtest.Tests" />
     <InternalsVisibleTo Include="QuantTrading.Charts" />
+    <InternalsVisibleTo Include="QuantTrading.Strategy.Tests" />
   </ItemGroup>
 
 </Project>

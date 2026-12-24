@@ -450,6 +450,17 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             _trade);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
         var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
+        ChartStrategyLiveService? chartStrategyLive = null;
+        if (_desktop is not null)
+        {
+            chartStrategyLive = new ChartStrategyLiveService(
+                runtime.Trading,
+                strategyCatalog,
+                parquetCatalog,
+                chartStrategies,
+                settings.ResolveInstrumentsPath(),
+                settings.Layout.HolidayCalendarPath);
+        }
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
 
@@ -461,12 +472,89 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     .ConfigureAwait(false)
                     ?? new ChartStrategyListDocument();
                 var saved = chartStrategies.SaveDocument(body);
+                if (chartStrategyLive is not null)
+                {
+                    foreach (var entry in saved.Entries)
+                    {
+                        if (entry.LiveTradingEnabled)
+                        {
+                            await chartStrategyLive.StartAsync(entry.Id, ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await chartStrategyLive.StopAsync(entry.Id).ConfigureAwait(false);
+                        }
+                    }
+                }
+
                 return WriteJson(saved);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or JsonException)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
+        });
+
+        app.MapGet("/api/chart/strategies/live/status", () =>
+        {
+            if (chartStrategyLive is null)
+            {
+                return WriteJson(new { entries = Array.Empty<object>() });
+            }
+
+            var statuses = chartStrategyLive.GetAllStatuses()
+                .Select(pair => new
+                {
+                    entryId = pair.Key,
+                    state = pair.Value.State.ToString(),
+                    error = pair.Value.Error,
+                    virtualPosition = new
+                    {
+                        netQuantity = pair.Value.VirtualNetQuantity,
+                        avgEntryPrice = pair.Value.VirtualAvgEntryPrice,
+                    },
+                    strategyPosition = new
+                    {
+                        netQuantity = pair.Value.StrategyNetQuantity,
+                        entryPrice = pair.Value.StrategyEntryPrice,
+                    },
+                });
+            return WriteJson(new { entries = statuses });
+        });
+
+        app.MapPost("/api/chart/strategies/{entryId}/live/start", async (string entryId, CancellationToken ct) =>
+        {
+            if (chartStrategyLive is null)
+            {
+                return Results.Problem("Desktop runtime is required.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            try
+            {
+                var status = await chartStrategyLive.StartAsync(entryId, ct).ConfigureAwait(false);
+                return WriteJson(new
+                {
+                    entryId,
+                    state = status.State.ToString(),
+                    error = status.Error,
+                    virtualPosition = new { netQuantity = status.VirtualNetQuantity, avgEntryPrice = status.VirtualAvgEntryPrice },
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/chart/strategies/{entryId}/live/stop", async (string entryId) =>
+        {
+            if (chartStrategyLive is null)
+            {
+                return Results.Problem("Desktop runtime is required.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            await chartStrategyLive.StopAsync(entryId).ConfigureAwait(false);
+            return WriteJson(new { entryId, state = "stopped" });
         });
 
         app.MapPost("/api/chart/strategies/{entryId}/backtest", async (string entryId, CancellationToken ct) =>
