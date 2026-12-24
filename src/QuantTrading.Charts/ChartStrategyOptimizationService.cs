@@ -100,7 +100,66 @@ public sealed class ChartStrategyOptimizationService
         };
 
         var result = BarModeOptimizationOrchestrator.Run(domainRequest, runner, baseline);
+        var cache = ToReportCache(apiRequest, result);
+        _strategies.SaveOptimizationReport(entryId, cache);
         return ToApiPayload(result);
+    }
+
+    internal static ChartStrategyOptimizationReportCache ToReportCache(
+        ChartStrategyOptimizeApiRequest apiRequest,
+        BarModeOptimizationRunResult result)
+    {
+        var method = apiRequest.WalkForward.Enabled
+            ? "walkForward"
+            : string.Equals(apiRequest.Method, "genetic", StringComparison.OrdinalIgnoreCase)
+                ? "genetic"
+                : "exhaustive";
+
+        return new ChartStrategyOptimizationReportCache
+        {
+            Method = method,
+            WalkForwardEnabled = apiRequest.WalkForward.Enabled,
+            TotalCombinations = result.TotalCombinations,
+            EvaluatedCombinations = result.EvaluatedCombinations,
+            ElapsedMs = result.ElapsedMs,
+            RanAtUtc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            Results = result.Results.Select(static r => new ChartStrategyOptimizationResultRowDto
+            {
+                Rank = r.Rank,
+                Parameters = new Dictionary<string, string>(r.Parameters, StringComparer.Ordinal),
+                NetProfit = r.NetProfit,
+                TotalFees = r.TotalFees,
+                TradeCount = r.TradeCount,
+                WinRate = r.WinRate,
+                ProfitFactor = r.ProfitFactor,
+                MaxDrawdown = r.MaxDrawdown,
+                SharpeRatio = r.SharpeRatio,
+                ReturnOverMaxDrawdown = r.ReturnOverMaxDrawdown,
+            }).ToList(),
+            WalkForward = result.WalkForward is null
+                ? null
+                : new ChartStrategyWalkForwardReportDto
+                {
+                    CombinedOosNetProfit = result.WalkForward.CombinedOosNetProfit,
+                    CombinedOosTrades = result.WalkForward.CombinedOosTrades,
+                    CombinedOosMaxDrawdown = result.WalkForward.CombinedOosMaxDrawdown,
+                    EfficiencyRatio = result.WalkForward.EfficiencyRatio,
+                    Windows = result.WalkForward.Windows.Select(static w => new ChartStrategyWalkForwardWindowDto
+                    {
+                        Index = w.Index,
+                        IsStart = w.IsStart,
+                        IsEnd = w.IsEnd,
+                        OosStart = w.OosStart,
+                        OosEnd = w.OosEnd,
+                        BestParameters = new Dictionary<string, string>(w.BestParameters, StringComparer.Ordinal),
+                        IsNetProfit = w.IsNetProfit,
+                        OosNetProfit = w.OosNetProfit,
+                        OosTradeCount = w.OosTradeCount,
+                        OosWinRate = w.OosWinRate,
+                        OosMaxDrawdown = w.OosMaxDrawdown,
+                    }).ToList(),
+                },
+        };
     }
 
     private static object ToApiPayload(BarModeOptimizationRunResult result) =>

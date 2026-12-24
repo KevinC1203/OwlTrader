@@ -2,7 +2,10 @@ import { getJson, sendJson } from './settingsApi';
 import { formatBacktestRanAtTaipei } from './chartStrategyMarkers';
 import { mountStrategySettingsModal } from './strategySettingsModal';
 import { mountStrategyOptimizerModal } from './strategyOptimizerModal';
+import { mountStrategyBacktestReportModal } from './strategyBacktestReportModal';
+import { mountStrategyOptimizationReportModal } from './strategyOptimizationReportModal';
 import { mountStrategyScriptModal } from './strategyScriptModal';
+import type { BacktestPerformanceReport } from './strategyReportFormat';
 
 export type ChartReferenceDataConfig = {
   instrumentId: string;
@@ -161,6 +164,36 @@ export function mountStrategyListPanel(
     },
   });
 
+  let lastBacktestReport: BacktestPerformanceReport | null = null;
+
+  const backtestReportModal = mountStrategyBacktestReportModal(document.body, {
+    onRunBacktest: async (entry) => runBacktest(entry),
+  });
+
+  const optimizationReportModal = mountStrategyOptimizationReportModal(document.body, {
+    onApplyParameters: async (entry, parameters) => {
+      const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) {
+        strategyDoc.entries[idx] = { ...strategyDoc.entries[idx], strategyParameters: { ...parameters } };
+        await persist();
+      }
+    },
+    onOpenBacktestReport: async (entry, parameters) => {
+      const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) {
+        strategyDoc.entries[idx] = {
+          ...strategyDoc.entries[idx],
+          strategyParameters: { ...parameters },
+        };
+        await persist();
+        const updated = strategyDoc.entries[idx];
+        await runBacktest(updated);
+        return;
+      }
+      await backtestReportModal.open(entry, lastBacktestReport);
+    },
+  });
+
   const optimizerModal = mountStrategyOptimizerModal(document.body, {
     registered,
     onApplyParameters: async (entry, parameters) => {
@@ -171,6 +204,7 @@ export function mountStrategyListPanel(
       }
     },
     onRunBacktest: async (entry) => runBacktest(entry),
+    onOpenOptimizationReport: async (entry, cache) => optimizationReportModal.open(entry, cache ?? null),
   });
 
   const modal = mountStrategySettingsModal(document.body, {
@@ -237,12 +271,17 @@ export function mountStrategyListPanel(
       const result = await sendJson<{
         summary: ChartStrategyEntry['lastBacktest'];
         tradePoints: TradePointDto[];
+        report?: BacktestPerformanceReport;
       }>(`/api/chart/strategies/${encodeURIComponent(entry.id)}/backtest`, 'POST');
+      lastBacktestReport = result.report ?? null;
       const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
       if (idx >= 0) strategyDoc.entries[idx] = { ...strategyDoc.entries[idx], lastBacktest: result.summary ?? null };
       callbacks.onSignals(result.tradePoints ?? []);
       statusKind = 'ok';
       statusMsg = '回測完成';
+      if (result.report) {
+        void backtestReportModal.open(entry, result.report);
+      }
     } catch (err) {
       statusKind = 'error';
       statusMsg = err instanceof Error ? err.message : String(err);
@@ -287,6 +326,8 @@ export function mountStrategyListPanel(
       <button type="button" class="oac-btn" data-act="optimize">最佳化</button>
       <button type="button" class="oac-btn" data-act="script">撰寫策略</button>
       <button type="button" class="oac-btn" data-act="backtest">執行回測</button>
+      <button type="button" class="oac-btn" data-act="backtest-report">回測報表</button>
+      <button type="button" class="oac-btn" data-act="optimization-report">最佳化報表</button>
       <button type="button" class="oac-btn" data-act="delete">刪除</button>
     </div>`;
   }
@@ -317,6 +358,14 @@ export function mountStrategyListPanel(
       const entry = strategyDoc.entries.find((e) => e.id === selectedId);
       if (entry) void runBacktest(entry);
     });
+    root.querySelector('[data-act="backtest-report"]')?.addEventListener('click', () => {
+      const entry = strategyDoc.entries.find((e) => e.id === selectedId);
+      if (entry) void backtestReportModal.open(entry, lastBacktestReport);
+    });
+    root.querySelector('[data-act="optimization-report"]')?.addEventListener('click', () => {
+      const entry = strategyDoc.entries.find((e) => e.id === selectedId);
+      if (entry) void optimizationReportModal.open(entry);
+    });
     root.querySelector('[data-act="delete"]')?.addEventListener('click', () => {
       if (selectedId && globalThis.confirm('刪除此策略？')) {
         strategyDoc.entries = strategyDoc.entries.filter((e) => e.id !== selectedId);
@@ -341,6 +390,8 @@ export function mountStrategyListPanel(
     destroy: () => {
       modal.destroy();
       optimizerModal.destroy();
+      backtestReportModal.destroy();
+      optimizationReportModal.destroy();
       scriptModal.destroy();
       root.remove();
     },
