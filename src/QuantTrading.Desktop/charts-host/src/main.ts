@@ -32,6 +32,13 @@ type InstrumentsDoc = {
 let chartMounted = false;
 let chartDestroy: (() => void) | undefined;
 let selectedProductIndex = 0;
+let selectedRemoteIndex = 0;
+let selectedLocalIndex = 0;
+let remoteAssetClass: 'future' | 'option' | 'stock' = 'future';
+let chartSymbol = 'TX';
+let chartExchange = 'TAIFEX';
+let chartInterval = '1m';
+let chartSession = 'regular';
 
 function setStatus(text: string): void {
   const el = document.getElementById('shell-status');
@@ -372,6 +379,45 @@ async function runBacktest(): Promise<void> {
   }
 }
 
+type DirectoryRow = {
+  instrumentId: string;
+  assetClass: string | number;
+  brokerSymbol: string;
+  name: string;
+  product?: string | null;
+  contractMonth?: string | null;
+  strikePrice?: number | null;
+  callPut?: string | null;
+  exchange?: string | null;
+  endDate?: string | null;
+  continuous?: boolean;
+};
+
+type LocalRow = DirectoryRow & {
+  verified?: boolean;
+  tick?: { coveredDayCount?: number; minDay?: string | null; maxDay?: string | null };
+  oneMinute?: { coveredDayCount?: number; minDay?: string | null; maxDay?: string | null };
+  oneDay?: { coveredDayCount?: number; minDay?: string | null; maxDay?: string | null };
+};
+
+type QuoteStatus = {
+  quoteSessionActive: boolean;
+  tradingRuntimeActive: boolean;
+  historyApiCalls: number;
+};
+
+function assetClassLabel(value: string | number): string {
+  const raw = String(value).toLowerCase();
+  if (raw === '2' || raw === 'option') return 'option';
+  if (raw === '3' || raw === 'stock') return 'stock';
+  return 'future';
+}
+
+function coverageText(row?: { coveredDayCount?: number; minDay?: string | null; maxDay?: string | null }): string {
+  if (!row || !row.coveredDayCount) return '尚未回補';
+  return `${row.coveredDayCount} 日 ${row.minDay ?? ''}–${row.maxDay ?? ''}`;
+}
+
 async function renderInstruments(): Promise<void> {
   const root = document.getElementById('page-instruments');
   if (!root) return;
@@ -385,8 +431,88 @@ async function renderInstruments(): Promise<void> {
     const brokerSymbols = (product.brokerSymbols as Record<string, unknown> | undefined) ?? {};
     const rollover = (product.rolloverRule as Record<string, unknown> | undefined) ?? {};
     const maxQty = product.maxOrderQty ? JSON.stringify(product.maxOrderQty, null, 2) : '{}';
+    const brokers = JSON.parse(await getText('/api/settings/brokers')) as BrokerDoc;
+    const connectionRef = String(brokers.brokers[0]?.connectionRef ?? '');
+    let quote: QuoteStatus = { quoteSessionActive: false, tradingRuntimeActive: false, historyApiCalls: 0 };
+    try {
+      quote = await getJson<QuoteStatus>('/api/marketdata/status');
+    } catch {
+      // Desktop market-data API is unavailable on non-desktop hosts.
+    }
+    const local = await getJson<{ instruments: LocalRow[] }>('/api/instruments/local').catch(() => ({ instruments: [] as LocalRow[] }));
+    if (selectedLocalIndex >= local.instruments.length) selectedLocalIndex = 0;
+    const selectedLocal = local.instruments[selectedLocalIndex];
     root.innerHTML = `
       <div class="owl-panel">
+        <div class="owl-card">
+          <h2>看盤連線</h2>
+          <div class="owl-muted">只登入富邦行情，不會啟動 Live。connectionRef：${escapeAttr(connectionRef || '未設定')}</div>
+          <div class="owl-muted">行情 session：${quote.quoteSessionActive ? '已連線' : '未連線'} · Live：${quote.tradingRuntimeActive ? '執行中' : '未啟動'} · 歷史 API：${quote.historyApiCalls}</div>
+          <div class="owl-actions">
+            <button type="button" class="oac-btn" id="btn-quote-start">啟動看盤</button>
+            <button type="button" class="oac-btn" id="btn-quote-stop">停止看盤</button>
+          </div>
+          <div id="quote-msg" class="owl-muted"></div>
+        </div>
+        <div class="owl-card">
+          <h2>富邦商品目錄</h2>
+          <div class="owl-grid">
+            <label class="owl-field"><span>資產類別</span>
+              <select id="remote-asset">
+                <option value="future" ${remoteAssetClass === 'future' ? 'selected' : ''}>期貨</option>
+                <option value="option" ${remoteAssetClass === 'option' ? 'selected' : ''}>選擇權</option>
+                <option value="stock" ${remoteAssetClass === 'stock' ? 'selected' : ''}>證券</option>
+              </select>
+            </label>
+            ${field('搜尋', 'remote-q', '')}
+          </div>
+          <div class="owl-actions">
+            <button type="button" class="oac-btn" id="btn-remote-load">抓取商品列表</button>
+            <button type="button" class="oac-btn" id="btn-remote-adopt">加入本機</button>
+          </div>
+          <div id="remote-list" class="owl-muted">尚未載入遠端目錄。</div>
+        </div>
+        <div class="owl-card">
+          <h2>本機商品與回補</h2>
+          <table class="owl-table">
+            <thead><tr><th>代碼</th><th>名稱</th><th>類別</th><th>Tick</th><th>1分K</th><th>日K</th></tr></thead>
+            <tbody>
+              ${local.instruments.map((row, i) => `
+                <tr data-local-idx="${i}" class="${i === selectedLocalIndex ? 'is-selected' : ''}">
+                  <td>${escapeAttr(row.instrumentId)}</td>
+                  <td>${escapeAttr(row.name)}</td>
+                  <td>${escapeAttr(assetClassLabel(row.assetClass))}</td>
+                  <td>${coverageText(row.tick)}</td>
+                  <td>${coverageText(row.oneMinute)}</td>
+                  <td>${coverageText(row.oneDay)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+          <div class="owl-grid">
+            ${field('商品', 'bf-instrument', selectedLocal?.instrumentId ?? '')}
+            <label class="owl-field"><span>種類</span>
+              <select id="bf-kind">
+                <option value="1m">1分K</option>
+                <option value="1d">日K</option>
+                <option value="tick">Tick</option>
+              </select>
+            </label>
+            ${field('起日', 'bf-from', '', 'date')}
+            ${field('迄日', 'bf-to', '', 'date')}
+            <label class="owl-field"><span>盤別</span>
+              <select id="bf-session">
+                <option value="regular">日盤</option>
+                <option value="afterhours">夜盤</option>
+              </select>
+            </label>
+          </div>
+          <div class="owl-actions">
+            <button type="button" class="oac-btn" id="btn-backfill">回補並存 parquet</button>
+            <button type="button" class="oac-btn" id="btn-open-chart">開啟線圖</button>
+          </div>
+          <div class="owl-muted">證券與選擇權可看盤與存檔；下單須等 REQ-013 核准。連續月不會寫入回測權威 parquet。</div>
+          <div id="backfill-msg" class="owl-muted"></div>
+        </div>
         <div class="owl-card">
           <h2>商品 overlay</h2>
           <div class="owl-muted">只寫入本機設定目錄，不會覆寫 repo 內 instruments.taifex.json。</div>
@@ -422,6 +548,18 @@ async function renderInstruments(): Promise<void> {
           <div id="inst-msg" class="owl-muted"></div>
         </div>
       </div>`;
+    document.getElementById('btn-quote-start')?.addEventListener('click', () => void startQuoteSession(connectionRef));
+    document.getElementById('btn-quote-stop')?.addEventListener('click', () => void stopQuoteSession());
+    document.getElementById('btn-remote-load')?.addEventListener('click', () => void loadRemoteDirectory());
+    document.getElementById('btn-remote-adopt')?.addEventListener('click', () => void adoptRemote());
+    document.getElementById('btn-backfill')?.addEventListener('click', () => void runBackfill());
+    document.getElementById('btn-open-chart')?.addEventListener('click', () => openSelectedChart(selectedLocal));
+    document.querySelectorAll<HTMLTableRowElement>('[data-local-idx]').forEach((row) => {
+      row.addEventListener('click', () => {
+        selectedLocalIndex = Number(row.dataset.localIdx ?? '0');
+        void renderInstruments();
+      });
+    });
     document.getElementById('btn-import-template')?.addEventListener('click', () => void importTemplate());
     document.getElementById('btn-save-inst')?.addEventListener('click', () => void saveInstruments(doc));
     document.getElementById('p-verified')?.addEventListener('change', () => {
@@ -436,6 +574,118 @@ async function renderInstruments(): Promise<void> {
   } catch (err) {
     root.innerHTML = `<div class="owl-panel"><div class="owl-error">${String(err)}</div></div>`;
   }
+}
+
+let remoteRows: DirectoryRow[] = [];
+
+async function startQuoteSession(connectionRef: string): Promise<void> {
+  const msg = document.getElementById('quote-msg');
+  try {
+    if (!connectionRef) throw new Error('請先在登入頁設定 connectionRef');
+    await sendJson('/api/marketdata/session/start', 'POST', { connectionRef });
+    await renderInstruments();
+  } catch (err) {
+    if (msg) {
+      msg.className = 'owl-error';
+      msg.textContent = String(err);
+    }
+  }
+}
+
+async function stopQuoteSession(): Promise<void> {
+  await sendJson('/api/marketdata/session/stop', 'POST', {});
+  await renderInstruments();
+}
+
+async function loadRemoteDirectory(): Promise<void> {
+  const list = document.getElementById('remote-list');
+  try {
+    remoteAssetClass = (inputValue('remote-asset') as 'future' | 'option' | 'stock') || 'future';
+    const params = new URLSearchParams({ assetClass: remoteAssetClass, q: inputValue('remote-q') });
+    const payload = await getJson<{ instruments: DirectoryRow[] }>(`/api/instruments/remote?${params.toString()}`);
+    remoteRows = payload.instruments ?? [];
+    if (selectedRemoteIndex >= remoteRows.length) selectedRemoteIndex = 0;
+    if (list) {
+      list.className = '';
+      list.innerHTML = `
+        <table class="owl-table">
+          <thead><tr><th>代碼</th><th>名稱</th><th>商品</th><th>月份</th><th>交易所</th></tr></thead>
+          <tbody>
+            ${remoteRows.map((row, i) => `
+              <tr data-remote-idx="${i}" class="${i === selectedRemoteIndex ? 'is-selected' : ''}">
+                <td>${escapeAttr(row.instrumentId)}</td>
+                <td>${escapeAttr(row.name)}</td>
+                <td>${escapeAttr(row.product ?? '')}</td>
+                <td>${escapeAttr(row.contractMonth ?? '')}</td>
+                <td>${escapeAttr(row.exchange ?? '')}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+      list.querySelectorAll<HTMLTableRowElement>('[data-remote-idx]').forEach((row) => {
+        row.addEventListener('click', () => {
+          selectedRemoteIndex = Number(row.dataset.remoteIdx ?? '0');
+          list.querySelectorAll('tr').forEach((tr) => tr.classList.remove('is-selected'));
+          row.classList.add('is-selected');
+        });
+      });
+    }
+  } catch (err) {
+    if (list) {
+      list.className = 'owl-error';
+      list.textContent = String(err);
+    }
+  }
+}
+
+async function adoptRemote(): Promise<void> {
+  const row = remoteRows[selectedRemoteIndex];
+  if (!row) throw new Error('請先選擇遠端商品');
+  await sendJson('/api/instruments/adopt', 'POST', row);
+  await renderInstruments();
+}
+
+async function runBackfill(): Promise<void> {
+  const msg = document.getElementById('backfill-msg');
+  try {
+    const status = await sendJson<Record<string, unknown>>('/api/marketdata/backfill', 'POST', {
+      instrumentId: inputValue('bf-instrument'),
+      kind: inputValue('bf-kind'),
+      fromTaipei: inputValue('bf-from'),
+      toTaipei: inputValue('bf-to'),
+      session: inputValue('bf-session'),
+    });
+    if (msg) {
+      msg.className = 'owl-ok';
+      msg.textContent = JSON.stringify(status);
+    }
+    await renderInstruments();
+  } catch (err) {
+    if (msg) {
+      msg.className = 'owl-error';
+      msg.textContent = String(err);
+    }
+  }
+}
+
+function openSelectedChart(row?: LocalRow): void {
+  if (!row) return;
+  chartSymbol = row.instrumentId;
+  chartExchange = row.exchange || (assetClassLabel(row.assetClass) === 'stock' ? 'TWSE' : 'TAIFEX');
+  chartInterval = '1m';
+  chartSession = 'regular';
+  applyChartToolbar();
+  if (chartDestroy) chartDestroy();
+  showPage('chart');
+}
+
+function applyChartToolbar(): void {
+  const symbol = document.getElementById('chart-symbol') as HTMLInputElement | null;
+  const interval = document.getElementById('chart-interval') as HTMLSelectElement | null;
+  const session = document.getElementById('chart-session') as HTMLSelectElement | null;
+  if (symbol) symbol.value = chartSymbol;
+  if (interval) interval.value = chartInterval;
+  if (session) session.value = chartSession;
+  (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ = chartSession;
 }
 
 async function importTemplate(): Promise<void> {
@@ -679,6 +929,9 @@ async function mountChart(): Promise<void> {
   chartMounted = true;
 
   const cfg = await loadConfig();
+  if (!chartSymbol) chartSymbol = cfg.symbol;
+  if (!chartExchange) chartExchange = cfg.exchange;
+  applyChartToolbar();
   const feed = new OwlTraderDataFeed();
   const orderFeed = new OwlTraderOrderFeed();
   const armed = (document.getElementById('chart-armed') as HTMLInputElement | null)?.checked === true
@@ -703,23 +956,23 @@ async function mountChart(): Promise<void> {
 
   const widget = createWidget(container, {
     feed,
-    symbol: cfg.symbol,
-    exchange: cfg.exchange,
-    interval: '1m',
+    symbol: chartSymbol,
+    exchange: chartExchange,
+    interval: chartInterval,
     theme: 'dark',
     persist: 'owltrader',
     branding: false,
     onOrder: (request) => {
       const qty = 1;
       if (request.type === 'MARKET') {
-        void engine.placeMarket(cfg.symbol, request.side, qty, { exchange: cfg.exchange, product: 'NRML' });
+        void engine.placeMarket(chartSymbol, request.side, qty, { exchange: chartExchange, product: 'NRML' });
         return;
       }
 
       if (request.type === 'LIMIT' && request.price !== null) {
         void engine.placeOrder({
-          symbol: cfg.symbol,
-          exchange: cfg.exchange,
+          symbol: chartSymbol,
+          exchange: chartExchange,
           side: request.side,
           type: 'LIMIT',
           qty,
@@ -759,6 +1012,14 @@ async function bootstrap(): Promise<void> {
   applyTokens(shell, widgetTokens(darkTheme, 'dark'));
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
+  });
+  document.getElementById('btn-chart-apply')?.addEventListener('click', () => {
+    chartSymbol = inputValue('chart-symbol') || chartSymbol;
+    chartInterval = inputValue('chart-interval') || '1m';
+    chartSession = inputValue('chart-session') || 'regular';
+    applyChartToolbar();
+    if (chartDestroy) chartDestroy();
+    void mountChart();
   });
   document.getElementById('chart-account')?.addEventListener('change', () => {
     const value = (document.getElementById('chart-account') as HTMLSelectElement).value;

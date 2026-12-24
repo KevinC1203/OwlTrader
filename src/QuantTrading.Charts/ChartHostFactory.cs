@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts;
 
+using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
@@ -21,19 +22,28 @@ public static class ChartHostFactory
         string chartsDistDirectory,
         INativeFileDialog fileDialog,
         IDesktopSecretStore? secretStore = null,
-        string? configRootDirectory = null)
+        string? configRootDirectory = null,
+        IFubonQuoteGateway? quoteGateway = null)
     {
         ArgumentNullException.ThrowIfNull(fileDialog);
         var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
         var settings = new DesktopSettingsService(layout);
         var secrets = secretStore ?? DesktopSecretStoreFactory.CreateDefault();
         var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot);
+        var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot);
+        var marketData = new MarketDataCatalogApplicationService(
+            catalogOptions,
+            layout.InstrumentsCatalogPath,
+            layout.HolidayCalendarPath,
+            quoteGateway ?? new FubonNeoQuoteGateway(),
+            () => trading.IsRuntimeActive);
         var desktop = new DesktopHostServices
         {
             Settings = settings,
             Runtime = runtime,
             Secrets = secrets,
             FileDialog = fileDialog,
+            MarketData = marketData,
         };
         return CreateCore(
             trading,
@@ -62,11 +72,28 @@ public static class ChartHostFactory
         var instrumentsPath = instrumentsConfigPath
             ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
         var registry = ChartInstrumentRegistry.LoadFromFile(instrumentsPath);
-        var read = new ChartReadService(catalog, registry);
+        var marketData = desktop?.MarketData;
+        var read = new ChartReadService(
+            catalog,
+            registry,
+            marketData is null
+                ? null
+                : (symbol, interval, from, to, session, ct) =>
+                    marketData.EnsureHistoryAsync(symbol, interval, from, to, session, ct),
+            marketData is null
+                ? null
+                : query => SearchLocalCatalog(marketData, query));
         var trade = new ChartTradingService(
             trading,
-            registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX");
-        var liveHub = new ChartLiveBarHub(trading.TryGetActiveKernel);
+            registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX")
+        {
+            DenyStockOrOption = marketData is null
+                ? null
+                : symbol => marketData.LocalCatalog.IsStockOrOption(symbol),
+        };
+        var liveHub = new ChartLiveBarHub(
+            trading.TryGetActiveKernel,
+            marketData is null ? null : marketData.GetLastBar);
         var defaultSymbol = registry.Search(string.Empty).FirstOrDefault()?.Symbol ?? "TX";
         var defaultExchange = registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX";
         return new ChartLoopbackHost(
@@ -77,5 +104,23 @@ public static class ChartHostFactory
             defaultSymbol,
             defaultExchange,
             desktop);
+    }
+
+    private static IReadOnlyList<ChartSymbolEntry> SearchLocalCatalog(
+        MarketDataCatalogApplicationService marketData,
+        string query)
+    {
+        return marketData.LocalCatalog.List()
+            .Where(i =>
+                string.IsNullOrWhiteSpace(query)
+                || i.InstrumentId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || i.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Select(i => new ChartSymbolEntry(
+                i.InstrumentId,
+                i.Exchange ?? (string.Equals(i.AssetClass, "Stock", StringComparison.OrdinalIgnoreCase) ? "TWSE" : "TAIFEX"),
+                i.Name,
+                1m,
+                i.AssetClass.ToLowerInvariant()))
+            .ToList();
     }
 }

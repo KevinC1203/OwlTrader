@@ -7,11 +7,19 @@ public sealed class ChartReadService
 {
     private readonly IDataCatalog _catalog;
     private readonly ChartInstrumentRegistry _instruments;
+    private readonly Func<string, string, long, long, string?, CancellationToken, Task>? _ensureHistory;
+    private readonly Func<string, IReadOnlyList<ChartSymbolEntry>>? _extraSearch;
 
-    public ChartReadService(IDataCatalog catalog, ChartInstrumentRegistry instruments)
+    public ChartReadService(
+        IDataCatalog catalog,
+        ChartInstrumentRegistry instruments,
+        Func<string, string, long, long, string?, CancellationToken, Task>? ensureHistory = null,
+        Func<string, IReadOnlyList<ChartSymbolEntry>>? extraSearch = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _instruments = instruments ?? throw new ArgumentNullException(nameof(instruments));
+        _ensureHistory = ensureHistory;
+        _extraSearch = extraSearch;
     }
 
     public async Task<IReadOnlyList<object>> GetBarsAsync(
@@ -21,13 +29,28 @@ public sealed class ChartReadService
         long? fromUtcSeconds,
         long? toUtcSeconds,
         int? countBack,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? session = null)
     {
         _ = exchange;
         var barType = ChartBarMapper.IntervalToBarType(interval);
         var nowSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var toNs = ChartBarMapper.UtcSecondsToNanoseconds(toUtcSeconds ?? nowSeconds);
-        var fromNs = ChartBarMapper.UtcSecondsToNanoseconds(fromUtcSeconds ?? (nowSeconds - 7 * 86_400));
+        var fromSeconds = fromUtcSeconds ?? (nowSeconds - 7 * 86_400);
+        if (_ensureHistory is not null)
+        {
+            try
+            {
+                await _ensureHistory(symbol, interval, fromSeconds, toUtcSeconds ?? nowSeconds, session, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
+            {
+                // Chart still reads whatever parquet already has.
+            }
+        }
+
+        var fromNs = ChartBarMapper.UtcSecondsToNanoseconds(fromSeconds);
 
         var query = new BarQuery
         {
@@ -57,12 +80,26 @@ public sealed class ChartReadService
         string interval,
         long beforeUtcSeconds,
         int countBack,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? session = null)
     {
         _ = exchange;
         var barType = ChartBarMapper.IntervalToBarType(interval);
+        var startSeconds = beforeUtcSeconds - (countBack + 5) * IntervalSeconds(interval);
+        if (_ensureHistory is not null)
+        {
+            try
+            {
+                await _ensureHistory(symbol, interval, startSeconds, beforeUtcSeconds, session, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
+            {
+            }
+        }
+
         var endExclusive = ChartBarMapper.UtcSecondsToNanoseconds(beforeUtcSeconds);
-        var startInclusive = ChartBarMapper.UtcSecondsToNanoseconds(beforeUtcSeconds - (countBack + 5) * IntervalSeconds(interval));
+        var startInclusive = ChartBarMapper.UtcSecondsToNanoseconds(startSeconds);
 
         var query = new BarQuery
         {
@@ -93,16 +130,32 @@ public sealed class ChartReadService
         };
     }
 
-    public IReadOnlyList<object> SearchSymbols(string query) =>
-        _instruments.Search(query)
+    public IReadOnlyList<object> SearchSymbols(string query)
+    {
+        var matches = _instruments.Search(query).ToList();
+        if (_extraSearch is not null)
+        {
+            foreach (var extra in _extraSearch(query))
+            {
+                if (matches.Any(e => string.Equals(e.Symbol, extra.Symbol, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                matches.Add(extra);
+            }
+        }
+
+        return matches
             .Select(e => (object)new
             {
                 symbol = e.Symbol,
                 exchange = e.Exchange,
                 name = e.Name,
-                assetClass = "future",
+                assetClass = e.AssetClass,
             })
             .ToList();
+    }
 
     public object GetConfig(string defaultSymbol, string defaultExchange)
     {
@@ -130,6 +183,7 @@ public sealed class ChartReadService
         interval.Trim().ToLowerInvariant() switch
         {
             "1m" => 60,
+            "1d" => 86_400,
             _ => 60,
         };
 }

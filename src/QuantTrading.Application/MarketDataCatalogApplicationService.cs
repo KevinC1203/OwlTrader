@@ -1,0 +1,703 @@
+namespace QuantTrading.Application;
+
+using QuantTrading.Adapters.Fubon;
+using QuantTrading.DataCatalog;
+using QuantTrading.DataCatalog.Storage;
+using QuantTrading.DataValidation;
+using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
+
+public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
+{
+    private static readonly TimeZoneInfo Taipei = ResolveTaipei();
+    private readonly ParquetDataCatalog _catalog;
+    private readonly CatalogCoverageStore _coverage;
+    private readonly LocalInstrumentCatalogStore _localCatalog;
+    private readonly IFubonQuoteGateway _gateway;
+    private readonly TaifexTradingCalendar _calendar;
+    private readonly Func<bool> _runtimeActive;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, LiveInstrumentState> _live = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<TradeTick> _pendingTicks = [];
+    private BackfillStatus _backfill = BackfillStatus.Idle;
+    private Timer? _flushTimer;
+
+    public MarketDataCatalogApplicationService(
+        DataCatalogOptions catalogOptions,
+        string localCatalogPath,
+        string holidayCalendarPath,
+        IFubonQuoteGateway gateway,
+        Func<bool>? runtimeActive = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalogOptions);
+        _catalog = new ParquetDataCatalog(catalogOptions);
+        _coverage = new CatalogCoverageStore(catalogOptions.RootDirectory);
+        _localCatalog = new LocalInstrumentCatalogStore(localCatalogPath);
+        _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
+        _calendar = new TaifexTradingCalendar(TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath));
+        _runtimeActive = runtimeActive ?? (() => false);
+    }
+
+    public LocalInstrumentCatalogStore LocalCatalog => _localCatalog;
+
+    public bool IsQuoteSessionActive => _gateway.IsConnected;
+
+    public bool IsTradingRuntimeActive => _runtimeActive();
+
+    public object GetSessionStatus() =>
+        new
+        {
+            quoteSessionActive = _gateway.IsConnected,
+            tradingRuntimeActive = _runtimeActive(),
+            historyApiCalls = _gateway.HistoryApiCalls,
+        };
+
+    public async Task StartQuoteSessionAsync(FubonNeoConnectionOptions options, CancellationToken cancellationToken)
+    {
+        await _gateway.ConnectAsync(options, cancellationToken).ConfigureAwait(false);
+        _flushTimer ??= new Timer(_ => _ = FlushPendingTicksAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    public async Task StopQuoteSessionAsync(CancellationToken cancellationToken)
+    {
+        await FlushPendingTicksAsync().ConfigureAwait(false);
+        await _gateway.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<FubonDirectoryEntry>> ListRemoteAsync(
+        string assetClass,
+        string? query,
+        CancellationToken cancellationToken)
+    {
+        EnsureQuoteSession();
+        var parsed = ParseAssetClass(assetClass);
+        var rows = await _gateway.ListDirectoryAsync(parsed, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return rows;
+        }
+
+        return rows
+            .Where(r =>
+                r.InstrumentId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || r.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (r.Product?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            .ToList();
+    }
+
+    public IReadOnlyList<object> ListLocal()
+    {
+        return _localCatalog.List()
+            .Select(i => (object)new
+            {
+                i.InstrumentId,
+                i.AssetClass,
+                i.BrokerSymbol,
+                i.Name,
+                i.Product,
+                i.ContractMonth,
+                i.StrikePrice,
+                i.CallPut,
+                i.Exchange,
+                i.EndDate,
+                i.Continuous,
+                i.Verified,
+                tick = _coverage.GetSnapshot(i.InstrumentId, "tick"),
+                oneMinute = _coverage.GetSnapshot(i.InstrumentId, "1m"),
+                oneDay = _coverage.GetSnapshot(i.InstrumentId, "1d"),
+            })
+            .ToList();
+    }
+
+    public LocalCatalogInstrument Adopt(FubonDirectoryEntry entry) => _localCatalog.Adopt(entry);
+
+    public CatalogCoverageSnapshot GetCoverage(string instrumentId, string kind) =>
+        _coverage.GetSnapshot(instrumentId, kind);
+
+    public BackfillStatus GetBackfillStatus()
+    {
+        lock (_gate)
+        {
+            return _backfill;
+        }
+    }
+
+    public async Task<BackfillStatus> BackfillAsync(BackfillRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateBackfillRequest(request);
+        EnsureQuoteSession();
+        var instrument = ResolveInstrument(request.InstrumentId!);
+        if (instrument.Continuous || instrument.InstrumentId.Contains('!', StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Continuous symbols cannot be written to the authoritative backtest catalog.");
+        }
+
+        SetBackfill(new BackfillStatus("running", 0, 0, 0, null));
+        try
+        {
+            if (string.Equals(request.Kind, "tick", StringComparison.OrdinalIgnoreCase))
+            {
+                await BackfillTicksAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await BackfillBarsAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+            }
+
+            var done = new BackfillStatus("completed", _backfill.RowsWritten, _gateway.HistoryApiCalls, _backfill.RateLimitWaits, null);
+            SetBackfill(done);
+            return done;
+        }
+        catch (Exception ex)
+        {
+            SetBackfill(new BackfillStatus("failed", _backfill.RowsWritten, _gateway.HistoryApiCalls, _backfill.RateLimitWaits, ex.Message));
+            throw;
+        }
+    }
+
+    public async Task EnsureHistoryAsync(
+        string instrumentId,
+        string interval,
+        long fromUtcSeconds,
+        long toUtcSeconds,
+        string? session,
+        CancellationToken cancellationToken)
+    {
+        if (!_gateway.IsConnected
+            || _localCatalog.TryGet(instrumentId) is null
+            || string.IsNullOrWhiteSpace(session))
+        {
+            return;
+        }
+
+        var from = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(fromUtcSeconds), Taipei).DateTime);
+        var to = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(toUtcSeconds), Taipei).DateTime);
+        if (to < from)
+        {
+            return;
+        }
+
+        var kind = string.Equals(interval, "1d", StringComparison.OrdinalIgnoreCase) ? "1d" : "1m";
+        await BackfillAsync(
+            new BackfillRequest
+            {
+                InstrumentId = instrumentId,
+                Kind = kind,
+                FromTaipei = from.ToString("yyyy-MM-dd"),
+                ToTaipei = to.ToString("yyyy-MM-dd"),
+                Session = session,
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SubscribeAsync(string instrumentId, string session, CancellationToken cancellationToken)
+    {
+        EnsureQuoteSession();
+        var instrument = ResolveInstrument(instrumentId);
+        await _gateway.SubscribeTradesAsync(instrument, session, OnLiveTrade, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Bar? GetLastBar(InstrumentId instrumentId, BarType barType)
+    {
+        lock (_gate)
+        {
+            if (!_live.TryGetValue(instrumentId.Value, out var state))
+            {
+                return null;
+            }
+
+            return string.Equals(barType.Value, "1d", StringComparison.Ordinal) ? state.LastDaily : state.LastMinute;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _flushTimer?.Dispose();
+        await FlushPendingTicksAsync().ConfigureAwait(false);
+        await _gateway.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private async Task BackfillBarsAsync(
+        FubonDirectoryEntry instrument,
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
+        var from = DateOnly.Parse(request.FromTaipei!);
+        var to = DateOnly.Parse(request.ToTaipei!);
+        var kind = request.Kind!;
+        var session = NormalizeSession(instrument, request.Session!);
+        var missing = MissingDays(instrument.InstrumentId, kind, session, from, to);
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        var rangeStart = missing[0];
+        var rangeEnd = missing[^1];
+        foreach (var chunk in ChunkDays(rangeStart, rangeEnd, 364))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var history = await _gateway.GetHistoricalBarsAsync(
+                new FubonHistoryQuery
+                {
+                    Instrument = instrument,
+                    Kind = kind,
+                    FromTaipei = chunk.From,
+                    ToTaipei = chunk.To,
+                    Session = session,
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            if (history.NotFound || history.Rows.Count == 0)
+            {
+                foreach (var day in EnumerateTradingDays(chunk.From, chunk.To))
+                {
+                    _coverage.MarkNoData(instrument.InstrumentId, kind, session, day.ToString("yyyy-MM-dd"));
+                }
+
+                continue;
+            }
+
+            var bars = history.Rows
+                .Select(row => ToBar(instrument, kind, row))
+                .GroupBy(b => b.StartTimestamp.Value)
+                .Select(g => g.Last())
+                .OrderBy(b => b.StartTimestamp.Value)
+                .ToList();
+            foreach (var bar in bars)
+            {
+                BarInvariants.Validate(bar);
+            }
+
+            var report = BarSeriesValidator.Validate(bars);
+            if (report.Issues.Count > 0)
+            {
+                throw new InvalidDataException($"Bar series validation failed: {report.Issues[0].Code}");
+            }
+
+            await _catalog.MergeBarsAsync(
+                bars,
+                new InstrumentId(instrument.InstrumentId),
+                new BarType(kind),
+                "fubon-history",
+                cancellationToken).ConfigureAwait(false);
+            AddRows(bars.Count);
+            foreach (var day in bars.Select(b => TaipeiDay(b.StartTimestamp)).Distinct())
+            {
+                _coverage.MarkCovered(instrument.InstrumentId, kind, session, day);
+            }
+        }
+
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Taipei).DateTime);
+        if (kind == "1m" && to >= today)
+        {
+            var intra = await _gateway.GetIntradayBarsAsync(instrument, session, cancellationToken).ConfigureAwait(false);
+            if (!intra.NotFound && intra.Rows.Count > 0)
+            {
+                var bars = intra.Rows.Select(row => ToBar(instrument, "1m", row)).ToList();
+                await _catalog.MergeBarsAsync(
+                    bars,
+                    new InstrumentId(instrument.InstrumentId),
+                    new BarType("1m"),
+                    "fubon-intraday",
+                    cancellationToken).ConfigureAwait(false);
+                AddRows(bars.Count);
+                _coverage.MarkCovered(instrument.InstrumentId, "1m", session, today.ToString("yyyy-MM-dd"));
+            }
+        }
+    }
+
+    private async Task BackfillTicksAsync(
+        FubonDirectoryEntry instrument,
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
+        var from = DateOnly.Parse(request.FromTaipei!);
+        var to = DateOnly.Parse(request.ToTaipei!);
+        var latest = LatestTradingDay();
+        if (from < latest || to < latest)
+        {
+            throw new InvalidOperationException("Fubon does not provide historical ticks before the latest trading session.");
+        }
+
+        var session = NormalizeSession(instrument, request.Session!);
+        if (_coverage.IsCovered(instrument.InstrumentId, "tick", session, latest.ToString("yyyy-MM-dd")))
+        {
+            return;
+        }
+
+        var result = await _gateway.GetLatestSessionTicksAsync(instrument, session, cancellationToken).ConfigureAwait(false);
+        if (result.NotFound || result.Rows.Count == 0)
+        {
+            _coverage.MarkNoData(instrument.InstrumentId, "tick", session, latest.ToString("yyyy-MM-dd"));
+            return;
+        }
+
+        var receive = new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
+        var ticks = result.Rows
+            .Select(row => FubonHistoryJsonParser.ToTradeTick(instrument, row, receive))
+            .OrderBy(t => t.EventTimestamp.Value)
+            .ToList();
+        await _catalog.MergeTicksAsync(
+            ticks,
+            new InstrumentId(instrument.InstrumentId),
+            "fubon-intraday-trades",
+            cancellationToken).ConfigureAwait(false);
+        AddRows(ticks.Count);
+        _coverage.MarkCovered(instrument.InstrumentId, "tick", session, latest.ToString("yyyy-MM-dd"));
+    }
+
+    private void OnLiveTrade(TradeTick trade)
+    {
+        if (trade.IsTrial || trade.Price.Value <= 0 || trade.Quantity.Value <= 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (!_live.TryGetValue(trade.InstrumentId.Value, out var state))
+            {
+                state = new LiveInstrumentState();
+                _live[trade.InstrumentId.Value] = state;
+            }
+
+            state.LastMinute = ApplyMinute(state.LastMinute, trade);
+            state.LastDaily = ApplyDaily(state.LastDaily, trade);
+            _pendingTicks.Add(trade);
+            if (_pendingTicks.Count >= 50)
+            {
+                var snapshot = _pendingTicks.ToList();
+                _pendingTicks.Clear();
+                _ = FlushTicksAsync(snapshot);
+            }
+        }
+    }
+
+    private Bar ApplyMinute(Bar? forming, TradeTick trade)
+    {
+        var start = trade.EventTimestamp.Value / 60_000_000_000L * 60_000_000_000L;
+        var end = start + 60_000_000_000L;
+        if (forming is null || forming.StartTimestamp.Value != start)
+        {
+            return NewBar(trade, "1m", start, end);
+        }
+
+        return forming with
+        {
+            High = new Price(Math.Max(forming.High.Value, trade.Price.Value)),
+            Low = new Price(Math.Min(forming.Low.Value, trade.Price.Value)),
+            Close = trade.Price,
+            Volume = new Quantity(forming.Volume.Value + trade.Quantity.Value),
+        };
+    }
+
+    private Bar ApplyDaily(Bar? forming, TradeTick trade)
+    {
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(trade.EventTimestamp.Value / 1_000_000L),
+            Taipei).DateTime);
+        var start = TaipeiMidnightNs(day);
+        var end = TaipeiMidnightNs(NextTradingDay(day));
+        if (forming is null || forming.StartTimestamp.Value != start.Value)
+        {
+            return NewBar(trade, "1d", start.Value, end.Value);
+        }
+
+        return forming with
+        {
+            High = new Price(Math.Max(forming.High.Value, trade.Price.Value)),
+            Low = new Price(Math.Min(forming.Low.Value, trade.Price.Value)),
+            Close = trade.Price,
+            Volume = new Quantity(forming.Volume.Value + trade.Quantity.Value),
+        };
+    }
+
+    private static Bar NewBar(TradeTick trade, string barType, long start, long end) =>
+        new()
+        {
+            InstrumentId = trade.InstrumentId,
+            BarType = new BarType(barType),
+            Open = trade.Price,
+            High = trade.Price,
+            Low = trade.Price,
+            Close = trade.Price,
+            Volume = trade.Quantity,
+            StartTimestamp = new UtcNanoseconds(start),
+            EndTimestamp = new UtcNanoseconds(end),
+            IsClosed = false,
+            Source = "fubon-live",
+        };
+
+    private async Task FlushPendingTicksAsync()
+    {
+        List<TradeTick> snapshot;
+        lock (_gate)
+        {
+            if (_pendingTicks.Count == 0)
+            {
+                return;
+            }
+
+            snapshot = _pendingTicks.ToList();
+            _pendingTicks.Clear();
+        }
+
+        await FlushTicksAsync(snapshot).ConfigureAwait(false);
+    }
+
+    private async Task FlushTicksAsync(IReadOnlyList<TradeTick> ticks)
+    {
+        foreach (var group in ticks.GroupBy(t => t.InstrumentId.Value))
+        {
+            await _catalog.MergeTicksAsync(
+                group.ToList(),
+                new InstrumentId(group.Key),
+                "fubon-live",
+                CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private Bar ToBar(FubonDirectoryEntry instrument, string kind, FubonHistoryBar row)
+    {
+        UtcNanoseconds start;
+        UtcNanoseconds end;
+        if (kind == "1d")
+        {
+            var day = DateOnly.FromDateTime(row.StartTaipei.DateTime);
+            start = TaipeiMidnightNs(day);
+            end = TaipeiMidnightNs(NextTradingDay(day));
+        }
+        else
+        {
+            start = new UtcNanoseconds(row.StartTaipei.ToUnixTimeMilliseconds() * 1_000_000L);
+            end = new UtcNanoseconds(start.Value + 60_000_000_000L);
+        }
+
+        return new Bar
+        {
+            InstrumentId = new InstrumentId(instrument.InstrumentId),
+            BarType = new BarType(kind),
+            Open = new Price(row.Open),
+            High = new Price(row.High),
+            Low = new Price(row.Low),
+            Close = new Price(row.Close),
+            Volume = new Quantity(row.Volume),
+            StartTimestamp = start,
+            EndTimestamp = end,
+            IsClosed = true,
+            Source = "fubon-history",
+        };
+    }
+
+    private List<DateOnly> MissingDays(string instrumentId, string kind, string session, DateOnly from, DateOnly to)
+    {
+        var missing = new List<DateOnly>();
+        foreach (var day in EnumerateTradingDays(from, to))
+        {
+            if (!_coverage.IsCovered(instrumentId, kind, session, day.ToString("yyyy-MM-dd")))
+            {
+                missing.Add(day);
+            }
+        }
+
+        return missing;
+    }
+
+    private IEnumerable<DateOnly> EnumerateTradingDays(DateOnly from, DateOnly to)
+    {
+        for (var day = from; day <= to; day = day.AddDays(1))
+        {
+            if (_calendar.IsTradingDay(day))
+            {
+                yield return day;
+            }
+        }
+    }
+
+    private static IEnumerable<(DateOnly From, DateOnly To)> ChunkDays(DateOnly from, DateOnly to, int maxSpan)
+    {
+        var cursor = from;
+        while (cursor <= to)
+        {
+            var end = cursor.AddDays(maxSpan - 1);
+            if (end > to)
+            {
+                end = to;
+            }
+
+            yield return (cursor, end);
+            cursor = end.AddDays(1);
+        }
+    }
+
+    private FubonDirectoryEntry ResolveInstrument(string instrumentId)
+    {
+        var local = _localCatalog.TryGet(instrumentId);
+        if (local is not null)
+        {
+            return _localCatalog.ToDirectoryEntry(local);
+        }
+
+        return new FubonDirectoryEntry
+        {
+            InstrumentId = instrumentId,
+            AssetClass = instrumentId.All(char.IsDigit) ? FubonQuoteAssetClass.Stock : FubonQuoteAssetClass.Future,
+            BrokerSymbol = instrumentId,
+            Name = instrumentId,
+            Product = instrumentId.Length >= 3 ? instrumentId[..3] : instrumentId,
+            Continuous = instrumentId.Contains('!', StringComparison.Ordinal),
+        };
+    }
+
+    private DateOnly LatestTradingDay()
+    {
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Taipei).DateTime);
+        var cursor = today;
+        while (!_calendar.IsTradingDay(cursor))
+        {
+            cursor = cursor.AddDays(-1);
+        }
+
+        return cursor;
+    }
+
+    private DateOnly NextTradingDay(DateOnly day)
+    {
+        var cursor = day.AddDays(1);
+        while (!_calendar.IsTradingDay(cursor))
+        {
+            cursor = cursor.AddDays(1);
+        }
+
+        return cursor;
+    }
+
+    private UtcNanoseconds TaipeiMidnightNs(DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue);
+        var utc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), Taipei);
+        return new UtcNanoseconds(new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L);
+    }
+
+    private string TaipeiDay(UtcNanoseconds timestamp)
+    {
+        var local = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(timestamp.Value / 1_000_000L),
+            Taipei);
+        return DateOnly.FromDateTime(local.DateTime).ToString("yyyy-MM-dd");
+    }
+
+    private static string NormalizeSession(FubonDirectoryEntry instrument, string session)
+    {
+        if (instrument.AssetClass == FubonQuoteAssetClass.Stock)
+        {
+            return "regular";
+        }
+
+        if (string.Equals(session, "afterhours", StringComparison.OrdinalIgnoreCase))
+        {
+            return "afterhours";
+        }
+
+        if (string.Equals(session, "regular", StringComparison.OrdinalIgnoreCase))
+        {
+            return "regular";
+        }
+
+        throw new InvalidOperationException("Session must be regular or afterhours.");
+    }
+
+    private static void ValidateBackfillRequest(BackfillRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.InstrumentId)
+            || string.IsNullOrWhiteSpace(request.Kind)
+            || string.IsNullOrWhiteSpace(request.FromTaipei)
+            || string.IsNullOrWhiteSpace(request.ToTaipei)
+            || string.IsNullOrWhiteSpace(request.Session))
+        {
+            throw new InvalidOperationException("Backfill requires instrumentId, kind, from, to, and session.");
+        }
+
+        if (request.Kind is not ("tick" or "1m" or "1d"))
+        {
+            throw new InvalidOperationException("Backfill kind must be tick, 1m, or 1d.");
+        }
+    }
+
+    private static FubonQuoteAssetClass ParseAssetClass(string assetClass) =>
+        assetClass.Trim().ToLowerInvariant() switch
+        {
+            "future" or "futures" => FubonQuoteAssetClass.Future,
+            "option" or "options" => FubonQuoteAssetClass.Option,
+            "stock" or "stocks" => FubonQuoteAssetClass.Stock,
+            _ => throw new InvalidOperationException("assetClass must be future, option, or stock."),
+        };
+
+    private void EnsureQuoteSession()
+    {
+        if (!_gateway.IsConnected)
+        {
+            throw new InvalidOperationException("Quote session is not connected. Start market-data login first.");
+        }
+    }
+
+    private void SetBackfill(BackfillStatus status)
+    {
+        lock (_gate)
+        {
+            _backfill = status;
+        }
+    }
+
+    private void AddRows(int count)
+    {
+        lock (_gate)
+        {
+            _backfill = _backfill with { RowsWritten = _backfill.RowsWritten + count };
+        }
+    }
+
+    private static TimeZoneInfo ResolveTaipei()
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Taipei Standard Time");
+        }
+    }
+
+    private sealed class LiveInstrumentState
+    {
+        public Bar? LastMinute { get; set; }
+
+        public Bar? LastDaily { get; set; }
+    }
+}
+
+public sealed class BackfillRequest
+{
+    public string? InstrumentId { get; init; }
+
+    public string? Kind { get; init; }
+
+    public string? FromTaipei { get; init; }
+
+    public string? ToTaipei { get; init; }
+
+    public string? Session { get; init; }
+}
+
+public sealed record BackfillStatus(
+    string State,
+    int RowsWritten,
+    int ApiCalls,
+    int RateLimitWaits,
+    string? Error)
+{
+    public static BackfillStatus Idle { get; } = new("idle", 0, 0, 0, null);
+}

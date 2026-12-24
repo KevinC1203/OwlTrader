@@ -33,6 +33,8 @@ public sealed class DesktopConfigLayout
 
     public string InstrumentsOverlayPath => Path.Combine(RootDirectory, InstrumentsFileName);
 
+    public string InstrumentsCatalogPath => Path.Combine(RootDirectory, "instruments.catalog.json");
+
     public string BacktestProfilePath => Path.Combine(RootDirectory, "backtest.profile.json");
 
     public string HolidayCalendarPath => Path.Combine(RepoRoot, "docs", "config", "taifex-holidays-2026.json");

@@ -20,7 +20,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\QuantTrading.Charts\QuantTrading.Charts.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Application\QuantTrading.Application.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Adapters.Fubon\QuantTrading.Adapters.Fubon.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
   </ItemGroup>
 
 </Project>

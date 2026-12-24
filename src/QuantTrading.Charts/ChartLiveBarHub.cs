@@ -7,13 +7,19 @@ using System.Threading.Channels;
 public sealed class ChartLiveBarHub : IAsyncDisposable
 {
     private readonly Func<QuantTrading.Abstractions.ITradingKernel?> _kernelAccessor;
+    private readonly Func<QuantTrading.Domain.InstrumentId, QuantTrading.Domain.BarType, QuantTrading.Domain.Bar?>? _quoteBars;
     private readonly ConcurrentDictionary<string, ChannelWriter<byte[]>> _subscribers = new();
     private readonly ConcurrentDictionary<string, string> _lastSerialized = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _pumpTask;
 
-    public ChartLiveBarHub(Func<QuantTrading.Abstractions.ITradingKernel?> kernelAccessor) =>
+    public ChartLiveBarHub(
+        Func<QuantTrading.Abstractions.ITradingKernel?> kernelAccessor,
+        Func<QuantTrading.Domain.InstrumentId, QuantTrading.Domain.BarType, QuantTrading.Domain.Bar?>? quoteBars = null)
+    {
         _kernelAccessor = kernelAccessor;
+        _quoteBars = quoteBars;
+    }
 
     public void Start() =>
         _pumpTask ??= Task.Run(() => PumpAsync(_cts.Token));
@@ -52,7 +58,7 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
             try
             {
                 var kernel = _kernelAccessor();
-                if (kernel is not null)
+                if (kernel is not null || _quoteBars is not null)
                 {
                     foreach (var key in _subscribers.Keys.ToArray())
                     {
@@ -74,7 +80,9 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
                             continue;
                         }
 
-                        var bar = kernel.MarketData.GetLastBar(new QuantTrading.Domain.InstrumentId(symbol), barType);
+                        var instrumentId = new QuantTrading.Domain.InstrumentId(symbol);
+                        var bar = kernel?.MarketData.GetLastBar(instrumentId, barType)
+                            ?? _quoteBars?.Invoke(instrumentId, barType);
                         if (bar is null)
                         {
                             continue;

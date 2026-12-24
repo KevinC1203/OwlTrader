@@ -3,6 +3,7 @@ namespace QuantTrading.Charts.Settings;
 using System.Globalization;
 using System.Text.Json;
 using QuantTrading.Abstractions;
+using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.BrokerRouting;
 using QuantTrading.DataCatalog;
@@ -149,6 +150,15 @@ public sealed class DesktopRuntimeService
                 await _trading.StopAsync(cancellationToken).ConfigureAwait(false);
                 SetStatus("Runtime stopped");
             }).ConfigureAwait(false);
+    }
+
+    public FubonNeoConnectionOptions BuildQuoteConnection(string connectionRef)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        return DesktopFubonCredentialAssembler.BuildForConnectionRef(
+            _settings.Layout.BrokersPath,
+            connectionRef,
+            _secrets.Get);
     }
 
     public async Task TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)

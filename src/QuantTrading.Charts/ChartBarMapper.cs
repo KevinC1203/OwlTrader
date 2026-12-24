@@ -24,7 +24,8 @@ public static class ChartBarMapper
         interval.Trim().ToLowerInvariant() switch
         {
             "1m" => BarAggregation.OneMinute,
-            _ => throw new NotSupportedException($"Interval '{interval}' is not supported yet. Use 1m."),
+            "1d" => BarAggregation.OneDay,
+            _ => throw new NotSupportedException($"Interval '{interval}' is not supported yet. Use 1m or 1d."),
         };
 }
 

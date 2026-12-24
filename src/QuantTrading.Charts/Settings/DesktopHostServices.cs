@@ -1,5 +1,7 @@
 namespace QuantTrading.Charts.Settings;
 
+using QuantTrading.Application;
+
 public sealed class DesktopHostServices
 {
     public required DesktopSettingsService Settings { get; init; }
@@ -9,4 +11,6 @@ public sealed class DesktopHostServices
     public required IDesktopSecretStore Secrets { get; init; }
 
     public required INativeFileDialog FileDialog { get; init; }
+
+    public MarketDataCatalogApplicationService? MarketData { get; init; }
 }

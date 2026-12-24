@@ -16,8 +16,15 @@ public sealed class ChartTradingService
         _defaultExchange = defaultExchange;
     }
 
+    public Func<string, bool>? DenyStockOrOption { get; init; }
+
     public async Task<string> PlaceOrderAsync(ChartPlaceOrderRequest request, CancellationToken cancellationToken)
     {
+        if (DenyStockOrOption?.Invoke(request.Symbol) == true)
+        {
+            throw new InvalidOperationException("Stock and option orders are denied until REQ-013 is approved.");
+        }
+
         var account = ResolveAccountId(request.Account);
         var orderRequest = ChartOrderMapper.ToOrderRequest(request, account);
         await _trading.SubmitManualOrderAsync(orderRequest, cancellationToken).ConfigureAwait(false);

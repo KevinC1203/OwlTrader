@@ -26,6 +26,7 @@
 | ADR-005 | 時間與事件順序 | Accepted | [ADR-005-time-and-ordering.md](ADR-005-time-and-ordering.md) |
 | ADR-006 | 狀態保存與復原 | Accepted | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
 | ADR-007 | 單核心多帳號與多上手路由 | Accepted | [ADR-007-multi-account-broker-routing.md](ADR-007-multi-account-broker-routing.md) |
+| ADR-008 | 富邦全商品行情與本機 Parquet | Accepted | [ADR-008-fubon-all-product-market-data.md](ADR-008-fubon-all-product-market-data.md) |
 
 ## 新增 ADR
 

@@ -20,6 +20,22 @@
       <main class="owl-main">
         <section class="owl-page" data-page="chart" id="page-chart">
           <div class="owl-chart-toolbar">
+            <label>商品
+              <input id="chart-symbol" type="text" value="TX" />
+            </label>
+            <label>週期
+              <select id="chart-interval">
+                <option value="1m">1分K</option>
+                <option value="1d">日K</option>
+              </select>
+            </label>
+            <label>盤別
+              <select id="chart-session">
+                <option value="regular">日盤</option>
+                <option value="afterhours">夜盤</option>
+              </select>
+            </label>
+            <button type="button" class="oac-btn" id="btn-chart-apply">套用</button>
             <label>帳號
               <select id="chart-account"></select>
             </label>

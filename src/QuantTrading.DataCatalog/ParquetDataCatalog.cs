@@ -124,6 +124,34 @@ public sealed class ParquetDataCatalog : IDataCatalog
     public IAsyncEnumerable<TradeTick> ReadTradesAsync(TradeQuery query, CancellationToken cancellationToken) =>
         _store.ReadTradesAsync(query, cancellationToken);
 
+    public ParquetCatalogStore Store => _store;
+
+    public Task<IReadOnlyList<Bar>> ReadAllBarsAsync(
+        InstrumentId instrumentId,
+        BarType barType,
+        CancellationToken cancellationToken) =>
+        _store.ReadAllBarsAsync(instrumentId, barType, cancellationToken);
+
+    public Task<IReadOnlyList<TradeTick>> ReadAllTicksAsync(
+        InstrumentId instrumentId,
+        CancellationToken cancellationToken) =>
+        _store.ReadAllTicksAsync(instrumentId, cancellationToken);
+
+    public Task<ParquetWriteResult> MergeBarsAsync(
+        IReadOnlyList<Bar> bars,
+        InstrumentId instrumentId,
+        BarType barType,
+        string sourceLabel,
+        CancellationToken cancellationToken) =>
+        _store.MergeBarsAsync(bars, instrumentId, barType, sourceLabel, cancellationToken);
+
+    public Task<ParquetWriteResult> MergeTicksAsync(
+        IReadOnlyList<TradeTick> ticks,
+        InstrumentId instrumentId,
+        string sourceLabel,
+        CancellationToken cancellationToken) =>
+        _store.MergeTicksAsync(ticks, instrumentId, sourceLabel, cancellationToken);
+
     private static void ValidateImportRequest(CatalogImportRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.SourceFilePath) || !File.Exists(request.SourceFilePath))
