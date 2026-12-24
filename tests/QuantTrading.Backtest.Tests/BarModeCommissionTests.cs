@@ -4,17 +4,16 @@ using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Backtest.BarMode;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
-using QuantTrading.Strategy.BuiltIn;
+using QuantTrading.Strategy;
 
 public sealed class BarModeCommissionTests
 {
     [Fact]
     public void REQ_BarModeBacktest_AppliesCommissionAndSlippage()
     {
-        var bars = Enumerable.Range(1, 80).Select(MakeBar).ToList();
+        var bars = Enumerable.Range(1, 20).Select(MakeBar).ToList();
         var engine = new BarModeStrategyBacktestEngine(new BarHistoricalLoader(new StubCatalog()));
-        var strategy = new SmaCrossStrategy { FastLength = 3, SlowLength = 6 };
-        strategy.MaxBarsBack = 10;
+        var strategy = new BuyOnceProbe { MaxBarsBack = 5 };
 
         var result = engine.RunWithLoadedSeries(new BarModeBacktestRequest
         {
@@ -30,6 +29,18 @@ public sealed class BarModeCommissionTests
 
         Assert.True(result.TotalFees > 0m);
         Assert.NotEmpty(result.Fills);
+        Assert.Equal(50m, result.TotalFees);
+    }
+
+    private sealed class BuyOnceProbe : StrategyBase
+    {
+        protected override void OnBarUpdate()
+        {
+            if (Data1.CurrentBar == MaxBarsBack - 1)
+            {
+                Buy(1);
+            }
+        }
     }
 
     private static Bar MakeBar(int i)
