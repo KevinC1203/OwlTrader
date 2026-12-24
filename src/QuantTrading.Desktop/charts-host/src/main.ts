@@ -76,6 +76,18 @@ function checked(id: string): boolean {
   return (document.getElementById(id) as HTMLInputElement | null)?.checked === true;
 }
 
+type FubonUiLoginMode = 'password' | 'apiKey';
+
+function normalizeFubonUiLoginMode(raw: unknown): FubonUiLoginMode {
+  return raw === 'apiKey' ? 'apiKey' : 'password';
+}
+
+function syncFubonLoginFieldVisibility(): void {
+  const mode = normalizeFubonUiLoginMode(inputValue('fubon-mode'));
+  document.getElementById('fubon-row-password')?.classList.toggle('owl-hidden', mode === 'apiKey');
+  document.getElementById('fubon-row-apiKey')?.classList.toggle('owl-hidden', mode === 'password');
+}
+
 async function renderLogin(): Promise<void> {
   const root = document.getElementById('page-login');
   if (!root) return;
@@ -87,6 +99,7 @@ async function renderLogin(): Promise<void> {
     const broker = brokers.brokers[0] ?? {};
     const account = accounts.accounts[0] ?? {};
     const fubon = (broker.fubonAccount as Record<string, unknown> | undefined) ?? {};
+    const fubonLoginMode = normalizeFubonUiLoginMode(fubon.loginMode);
     const connectionRef = String(broker.connectionRef ?? '');
     const secrets = connectionRef
       ? await getJson<Record<string, unknown>>(`/api/settings/secrets/${encodeURIComponent(connectionRef)}`)
@@ -123,22 +136,21 @@ async function renderLogin(): Promise<void> {
           <div class="owl-grid">
             <label class="owl-field"><span>登入模式</span>
               <select id="fubon-mode">
-                <option value="certificate" ${fubon.loginMode !== 'apiKey' ? 'selected' : ''}>憑證登入</option>
-                <option value="apiKey" ${fubon.loginMode === 'apiKey' ? 'selected' : ''}>API Key</option>
+                <option value="password" ${fubonLoginMode === 'password' ? 'selected' : ''}>密碼登入</option>
+                <option value="apiKey" ${fubonLoginMode === 'apiKey' ? 'selected' : ''}>API Key 登入</option>
               </select>
             </label>
             ${field('BranchNo', 'fubon-branchNo', fubon.branchNo)}
             ${field('AccountNumber', 'fubon-accountNumber', fubon.accountNumber)}
             ${field('AccountName', 'fubon-accountName', fubon.accountName)}
             ${field('AccountType', 'fubon-accountType', fubon.accountType)}
-            ${field('UserId', 'fubon-userId', '')}
-            ${field('Password', 'fubon-password', '', 'password')}
-            ${field('CertPath', 'fubon-certPath', secrets.certPath ?? '')}
-            ${field('CertPassword', 'fubon-certPassword', '', 'password')}
-            ${field('ApiKey', 'fubon-apiKey', '', 'password')}
-            <p class="owl-hint">API Key 登入仍須提供身分證字號（UserId）與憑證路徑／密碼，同官方 ApikeyLogin。</p>
+            ${field('帳號', 'fubon-userId', '')}
+            <div id="fubon-row-password" class="${fubonLoginMode === 'apiKey' ? 'owl-hidden' : ''}">${field('密碼', 'fubon-password', '', 'password')}</div>
+            <div id="fubon-row-apiKey" class="${fubonLoginMode === 'password' ? 'owl-hidden' : ''}">${field('API Key', 'fubon-apiKey', '', 'password')}</div>
+            ${field('憑證', 'fubon-certPath', secrets.certPath ?? '')}
+            ${field('憑證密碼', 'fubon-certPassword', '', 'password')}
           </div>
-          <div class="owl-muted">密鑰已存：UserId ${secrets.hasUserId ? '是' : '否'} · Password ${secrets.hasPassword ? '是' : '否'} · Cert ${secrets.hasCertPassword ? '是' : '否'} · API ${secrets.hasApiKey ? '是' : '否'}。空白欄位不會覆寫既有密鑰。</div>
+          <div class="owl-muted">密鑰已存：帳號 ${secrets.hasUserId ? '是' : '否'} · 密碼 ${secrets.hasPassword ? '是' : '否'} · 憑證密碼 ${secrets.hasCertPassword ? '是' : '否'} · API Key ${secrets.hasApiKey ? '是' : '否'}。空白欄位不會覆寫既有密鑰。</div>
           <div class="owl-actions">
             <button type="button" class="oac-btn" id="btn-browse-cert">選擇憑證檔</button>
             <button type="button" class="oac-btn" id="btn-save-login">儲存登入設定</button>
@@ -150,6 +162,8 @@ async function renderLogin(): Promise<void> {
           <div id="login-msg" class="${manifest.liveReady ? 'owl-ok' : 'owl-error'}">${manifest.liveReady ? 'Live 閘門通過' : manifest.liveErrors.join('\n')}</div>
         </div>
       </div>`;
+    document.getElementById('fubon-mode')?.addEventListener('change', () => syncFubonLoginFieldVisibility());
+    syncFubonLoginFieldVisibility();
     document.getElementById('btn-browse-cert')?.addEventListener('click', () => void browseCert());
     document.getElementById('btn-save-login')?.addEventListener('click', () => void saveLogin(brokers, accounts));
     document.getElementById('btn-test-conn')?.addEventListener('click', () => void testConnection());
@@ -185,8 +199,9 @@ async function saveLogin(brokers: BrokerDoc, accounts: AccountDoc): Promise<void
     broker.reportedAccountQueryRatePerSecond = numberOrNull(inputValue('broker-accountRate'));
     broker.supportsMarginQuery = checked('broker-margin');
     broker.supportsSequenceGapDetection = checked('broker-gap');
+    const loginMode = normalizeFubonUiLoginMode(inputValue('fubon-mode'));
     broker.fubonAccount = {
-      loginMode: inputValue('fubon-mode'),
+      loginMode,
       branchNo: inputValue('fubon-branchNo') || null,
       accountNumber: inputValue('fubon-accountNumber') || null,
       accountName: inputValue('fubon-accountName') || null,
@@ -207,10 +222,13 @@ async function saveLogin(brokers: BrokerDoc, accounts: AccountDoc): Promise<void
     if (connectionRef) {
       const secrets: Record<string, string> = {};
       assignIfPresent(secrets, 'userId', inputValue('fubon-userId'));
-      assignIfPresent(secrets, 'password', inputValue('fubon-password'));
       assignIfPresent(secrets, 'certPath', inputValue('fubon-certPath'));
       assignIfPresent(secrets, 'certPassword', inputValue('fubon-certPassword'));
-      assignIfPresent(secrets, 'apiKey', inputValue('fubon-apiKey'));
+      if (loginMode === 'password') {
+        assignIfPresent(secrets, 'password', inputValue('fubon-password'));
+      } else {
+        assignIfPresent(secrets, 'apiKey', inputValue('fubon-apiKey'));
+      }
       if (Object.keys(secrets).length > 0) {
         await sendJson(`/api/settings/secrets/${encodeURIComponent(connectionRef)}`, 'PUT', secrets);
       }

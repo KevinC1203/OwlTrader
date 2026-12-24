@@ -17,8 +17,9 @@ Prefix: `FUBON_NEO_FUBON_NEO_FUTOPT_`
 | `ACCOUNT_NUMBER` | yes |
 | `ACCOUNT_NAME` | yes |
 | `ACCOUNT_TYPE` | yes |
-| Certificate login: `USER_ID`, `PASSWORD`, `CERT_PATH`, `CERT_PASSWORD` | one login path |
-| API Key login: `USER_ID`, `API_KEY`, `CERT_PATH`, `CERT_PASSWORD` (optional; defaults to `USER_ID`) | one login path |
+| `LOGIN_MODE` | `password` or `apiKey` (recommended; omit only for legacy inference) |
+| Password login (`LOGIN_MODE=password`): `USER_ID`, `PASSWORD`, `CERT_PATH`, `CERT_PASSWORD` | one login path |
+| API Key login (`LOGIN_MODE=apiKey`): `USER_ID`, `API_KEY`, `CERT_PATH`, `CERT_PASSWORD` | one login path |
 | Optional: `REALTIME_WEBSOCKET_BASE_URL` | custom `wss://` market-data endpoint |
 
 Do not commit certificates or passwords. Use a local `.env` consumed by your shell or IDE, not this repository.

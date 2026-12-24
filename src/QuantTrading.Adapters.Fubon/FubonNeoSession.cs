@@ -99,19 +99,19 @@ public sealed class FubonNeoSession : IDisposable
     private static LoginResponse Login(FubonSDK sdk, FubonNeoConnectionOptions options)
     {
         var plan = FubonNeoLoginPlanner.Plan(options);
-        if (plan.UseApiKey)
+        return plan.Mode switch
         {
-            return sdk.ApikeyLogin(
+            FubonNeoLoginMode.ApiKey => sdk.ApikeyLogin(
                 plan.PersonalId,
                 plan.Second,
                 plan.CertPath,
-                plan.CertPass ?? plan.PersonalId);
-        }
-
-        return sdk.Login(
-            plan.PersonalId,
-            plan.Second,
-            plan.CertPath,
-            plan.CertPass!);
+                plan.CertPass),
+            FubonNeoLoginMode.Password => sdk.Login(
+                plan.PersonalId,
+                plan.Second,
+                plan.CertPath,
+                plan.CertPass),
+            _ => throw new InvalidOperationException($"Unsupported Fubon login mode '{plan.Mode}'."),
+        };
     }
 }

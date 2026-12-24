@@ -5,13 +5,15 @@ namespace QuantTrading.Adapters.Fubon.Tests;
 public sealed class FubonNeoConnectionOptionsTests
 {
     [Fact]
-    public void REQ011_AC01_ApiKeyLogin_AcceptsUserIdApiKeyAndCertWithoutLegacySecrets()
+    public void REQ011_AC01_PasswordLogin_RequiresAllFourFields()
     {
         var options = new FubonNeoConnectionOptions
         {
+            LoginMode = FubonNeoLoginMode.Password,
             UserId = "A123456789",
-            ApiKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            Password = "pw",
             CertPath = "/tmp/test.p12",
+            CertPassword = "cert",
             BranchNo = "001",
             AccountNumber = "1234567",
             AccountName = "Test",
@@ -22,12 +24,33 @@ public sealed class FubonNeoConnectionOptionsTests
     }
 
     [Fact]
-    public void REQ011_ApiKeyLogin_RequiresUserId()
+    public void REQ011_AC01_ApiKeyLogin_RequiresAllFourFieldsWithoutPassword()
     {
         var options = new FubonNeoConnectionOptions
         {
-            ApiKey = "key",
+            LoginMode = FubonNeoLoginMode.ApiKey,
+            UserId = "A123456789",
+            ApiKey = "api-key",
             CertPath = "/tmp/test.p12",
+            CertPassword = "cert",
+            BranchNo = "001",
+            AccountNumber = "1234567",
+            AccountName = "Test",
+            AccountType = "F",
+        };
+
+        options.ValidateOrThrow();
+    }
+
+    [Fact]
+    public void REQ011_PasswordLogin_RejectsMissingPassword()
+    {
+        var options = new FubonNeoConnectionOptions
+        {
+            LoginMode = FubonNeoLoginMode.Password,
+            UserId = "A123456789",
+            CertPath = "/tmp/test.p12",
+            CertPassword = "cert",
             BranchNo = "001",
             AccountNumber = "1234567",
             AccountName = "Test",
@@ -35,7 +58,26 @@ public sealed class FubonNeoConnectionOptionsTests
         };
 
         var ex = Assert.Throws<InvalidOperationException>(() => options.ValidateOrThrow());
-        Assert.Contains("UserId", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Password", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void REQ011_ApiKeyLogin_RejectsMissingApiKey()
+    {
+        var options = new FubonNeoConnectionOptions
+        {
+            LoginMode = FubonNeoLoginMode.ApiKey,
+            UserId = "A123456789",
+            CertPath = "/tmp/test.p12",
+            CertPassword = "cert",
+            BranchNo = "001",
+            AccountNumber = "1234567",
+            AccountName = "Test",
+            AccountType = "F",
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => options.ValidateOrThrow());
+        Assert.Contains("ApiKey", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -47,23 +89,5 @@ public sealed class FubonNeoConnectionOptionsTests
         Assert.Equal(
             "wss://express.fugle.tw/marketdata",
             FubonNeoSession.NormalizeRealtimeWebSocketBaseUrl(" wss://express.fugle.tw/marketdata "));
-    }
-
-    [Fact]
-    public void REQ011_CertificateLogin_StillRequiresPasswordAndCert()
-    {
-        var options = new FubonNeoConnectionOptions
-        {
-            UserId = "A123456789",
-            Password = "secret",
-            CertPath = "/tmp/test.p12",
-            CertPassword = "A123456789",
-            BranchNo = "001",
-            AccountNumber = "1234567",
-            AccountName = "Test",
-            AccountType = "F",
-        };
-
-        options.ValidateOrThrow();
     }
 }
