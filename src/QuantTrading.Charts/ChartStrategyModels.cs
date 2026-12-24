@@ -2,6 +2,7 @@ namespace QuantTrading.Charts;
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using QuantTrading.Backtest.Reporting;
 
 public sealed class ChartStrategyListDocument
 {
@@ -99,6 +100,90 @@ public sealed class ChartStrategyEntry
     public ChartStrategyBacktestSummary? LastBacktest { get; set; }
 
     public List<ChartTradePointDto>? CachedTradePoints { get; set; }
+
+    public BacktestPerformanceReport? CachedBacktestReport { get; set; }
+
+    public ChartStrategyOptimizationReportCache? CachedOptimizationReport { get; set; }
+}
+
+public sealed class ChartStrategyOptimizationReportCache
+{
+    public string Method { get; set; } = "exhaustive";
+
+    public bool WalkForwardEnabled { get; set; }
+
+    public long TotalCombinations { get; set; }
+
+    public int EvaluatedCombinations { get; set; }
+
+    public long ElapsedMs { get; set; }
+
+    public string? RanAtUtc { get; set; }
+
+    public List<ChartStrategyOptimizationResultRowDto> Results { get; set; } = [];
+
+    public ChartStrategyWalkForwardReportDto? WalkForward { get; set; }
+}
+
+public sealed class ChartStrategyOptimizationResultRowDto
+{
+    public int Rank { get; set; }
+
+    public Dictionary<string, string> Parameters { get; set; } = new(StringComparer.Ordinal);
+
+    public decimal NetProfit { get; set; }
+
+    public decimal TotalFees { get; set; }
+
+    public int TradeCount { get; set; }
+
+    public double WinRate { get; set; }
+
+    public double ProfitFactor { get; set; }
+
+    public decimal MaxDrawdown { get; set; }
+
+    public double SharpeRatio { get; set; }
+
+    public double ReturnOverMaxDrawdown { get; set; }
+}
+
+public sealed class ChartStrategyWalkForwardReportDto
+{
+    public List<ChartStrategyWalkForwardWindowDto> Windows { get; set; } = [];
+
+    public decimal CombinedOosNetProfit { get; set; }
+
+    public int CombinedOosTrades { get; set; }
+
+    public decimal CombinedOosMaxDrawdown { get; set; }
+
+    public double EfficiencyRatio { get; set; }
+}
+
+public sealed class ChartStrategyWalkForwardWindowDto
+{
+    public int Index { get; set; }
+
+    public int IsStart { get; set; }
+
+    public int IsEnd { get; set; }
+
+    public int OosStart { get; set; }
+
+    public int OosEnd { get; set; }
+
+    public Dictionary<string, string> BestParameters { get; set; } = new(StringComparer.Ordinal);
+
+    public decimal IsNetProfit { get; set; }
+
+    public decimal OosNetProfit { get; set; }
+
+    public int OosTradeCount { get; set; }
+
+    public double OosWinRate { get; set; }
+
+    public decimal OosMaxDrawdown { get; set; }
 }
 
 public sealed class ChartStrategyBacktestSummary

@@ -7,11 +7,16 @@ import {
   totalSimulationCount,
   type OptimizerParamRow,
 } from './strategyOptimizationMath';
+import type { OptimizationReportCache } from './strategyOptimizationReportModal';
 
 export type StrategyOptimizerModalOptions = {
   registered: RegisteredStrategy[];
   onApplyParameters: (entry: ChartStrategyEntry, parameters: Record<string, string>) => Promise<void>;
   onRunBacktest: (entry: ChartStrategyEntry) => Promise<void>;
+  onOpenOptimizationReport?: (
+    entry: ChartStrategyEntry,
+    cache: OptimizationReportCache | null,
+  ) => Promise<void>;
 };
 
 type TabId = 'params' | 'criteria' | 'results';
@@ -25,6 +30,7 @@ type OptimizeResultRow = {
   profitFactor: number;
   maxDrawdown: number;
   sharpeRatio: number;
+  returnOverMaxDrawdown: number;
 };
 
 type WalkForwardPayload = {
@@ -64,6 +70,9 @@ export function mountStrategyOptimizerModal(
   let paramRows: Array<OptimizerParamRow & { name: string; displayName: string; current: string }> = [];
   let results: OptimizeResultRow[] = [];
   let walkForward: WalkForwardPayload | null = null;
+  let lastOptimizationCache: OptimizationReportCache | null = null;
+  let evaluatedCombinations = 0;
+  let totalCombinations = 0;
   let statusMsg = '';
 
   const overlay = document.createElement('div');
@@ -199,7 +208,7 @@ export function mountStrategyOptimizerModal(
         <div class="owl-optimizer-table-wrap"><table class="owl-optimizer-table"><thead><tr><th>#</th><th>IS bars</th><th>OOS bars</th><th>IS 淨利</th><th>OOS 淨利</th><th>OOS 交易</th><th>OOS 勝率</th></tr></thead><tbody>${wfRows}</tbody></table></div>
         <p class="owl-muted">合計 OOS 淨利 ${walkForward.combinedOosNetProfit.toFixed(0)} · 交易 ${walkForward.combinedOosTrades} · WFE ${(walkForward.efficiencyRatio * 100).toFixed(1)}%</p>`;
     }
-    return `<div class="owl-optimizer-table-wrap"><table class="owl-optimizer-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>${wf}`;
+    return `<div class="owl-optimizer-table-wrap owl-optimizer-results-table"><table class="owl-optimizer-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>${wf}`;
   }
 
   function render(): void {
@@ -257,6 +266,7 @@ export function mountStrategyOptimizerModal(
         </div>
         <footer class="owl-modal__footer">
           <span class="owl-muted">${loading ? '最佳化進行中…' : statusMsg}${elapsedMs ? ` · ${elapsedMs}ms` : ''}</span>
+          <button type="button" class="oac-btn oac-btn--secondary" data-open-opt-report ${results.length === 0 ? 'disabled' : ''}>開啟最佳化報表</button>
           <button type="button" class="oac-btn oac-btn--primary" data-run ${loading ? 'disabled' : ''}>開始最佳化</button>
           <button type="button" class="oac-btn oac-btn--ghost" data-close>關閉</button>
         </footer>
@@ -312,6 +322,8 @@ export function mountStrategyOptimizerModal(
     try {
       const payload = await sendJson<{
         elapsedMs: number;
+        totalCombinations: number;
+        evaluatedCombinations: number;
         results: OptimizeResultRow[];
         walkForward: WalkForwardPayload | null;
       }>(`/api/chart/strategies/${encodeURIComponent(activeEntry.id)}/optimize`, 'POST', {
@@ -332,6 +344,27 @@ export function mountStrategyOptimizerModal(
       results = payload.results ?? [];
       walkForward = payload.walkForward ?? null;
       elapsedMs = payload.elapsedMs ?? Math.round(performance.now() - t0);
+      evaluatedCombinations = payload.evaluatedCombinations ?? results.length;
+      totalCombinations = payload.totalCombinations ?? results.length;
+      const wfMethod = walkForwardEnabled;
+      lastOptimizationCache = {
+        method: wfMethod ? 'walkForward' : method,
+        walkForwardEnabled: wfMethod,
+        totalCombinations,
+        evaluatedCombinations,
+        elapsedMs,
+        ranAtUtc: new Date().toISOString(),
+        results: results.map((r) => ({ ...r, totalFees: 0 })),
+        walkForward: walkForward
+          ? {
+              windows: walkForward.windows,
+              combinedOosNetProfit: walkForward.combinedOosNetProfit,
+              combinedOosTrades: walkForward.combinedOosTrades,
+              combinedOosMaxDrawdown: walkForward.combinedOosMaxDrawdown,
+              efficiencyRatio: walkForward.efficiencyRatio,
+            }
+          : null,
+      };
       statusMsg = `完成 ${results.length} 筆結果`;
       activeTab = 'results';
     } catch (err) {
@@ -370,6 +403,10 @@ export function mountStrategyOptimizerModal(
 
     overlay.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
     overlay.querySelector('[data-run]')?.addEventListener('click', () => void runOptimization());
+    overlay.querySelector('[data-open-opt-report]')?.addEventListener('click', () => {
+      if (!activeEntry || !lastOptimizationCache || !options.onOpenOptimizationReport) return;
+      void options.onOpenOptimizationReport(activeEntry, lastOptimizationCache);
+    });
     overlay.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         syncFromDom();

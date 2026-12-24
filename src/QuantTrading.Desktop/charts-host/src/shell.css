@@ -1015,3 +1015,179 @@ body,
 .owl-table tr.is-selected td {
   background: var(--oac-elev, #222833);
 }
+
+.owl-backtest-report-dialog {
+  width: min(1120px, 96vw);
+  max-height: 82vh;
+  background: #0f172a;
+}
+
+.owl-optimization-report-dialog {
+  width: min(1180px, 96vw);
+  max-height: 82vh;
+  background: #0f172a;
+}
+
+.owl-backtest-report-body,
+.owl-optimization-report-body {
+  max-height: calc(82vh - 140px);
+}
+
+.owl-tabnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.owl-pnl--pos {
+  color: #3dd68c;
+}
+
+.owl-pnl--neg {
+  color: #f07178;
+}
+
+.owl-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 11px;
+  color: #c9d1d9;
+  margin-top: 4px;
+}
+
+.owl-report-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: #131722;
+  border: 1px solid #2a2e39;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.owl-report-summary-table th,
+.owl-report-summary-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #21262d;
+  text-align: right;
+}
+
+.owl-report-summary-table th:first-child,
+.owl-report-summary-table td:first-child {
+  text-align: left;
+  color: #8b949e;
+}
+
+.owl-report-equity-chart {
+  background: #131722;
+  border: 1px solid #2a2e39;
+  border-radius: 6px;
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.owl-report-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.owl-report-toolbar,
+.owl-report-trades-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.owl-opt-report-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 10px 16px;
+  font-size: 11px;
+  color: #c9d1d9;
+  background: #131722;
+  border-bottom: 1px solid #2a2e39;
+}
+
+.owl-report-sort {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.owl-report-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.oac-btn--compact {
+  padding: 2px 8px;
+  font-size: 10px;
+  min-height: 24px;
+}
+
+.owl-optimization-report-table,
+.owl-optimizer-results-table {
+  overflow-x: auto;
+}
+
+.owl-optimizer-results-table .owl-optimizer-table th:last-child,
+.owl-optimizer-results-table .owl-optimizer-table td:last-child {
+  min-width: 5.5rem;
+  padding-right: 10px;
+}
+
+.owl-optimization-report-table .owl-optimizer-table {
+  min-width: 980px;
+}
+
+.owl-opt-bar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 10px;
+}
+
+.owl-opt-bar-row {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.owl-opt-bar-track {
+  height: 10px;
+  background: #21262d;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.owl-opt-bar {
+  display: block;
+  height: 100%;
+}
+
+.owl-opt-bar--profit {
+  background: #3dd68c;
+}
+
+.owl-opt-bar--dd {
+  background: #f07178;
+}
+
+.owl-optimizer-method .owl-check,
+.owl-optimizer-method > label.owl-check {
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.owl-optimizer-method input[type='radio'],
+.owl-optimizer-method input[type='checkbox'] {
+  accent-color: #2962ff;
+}

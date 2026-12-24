@@ -5,6 +5,7 @@ using QuantTrading.Abstractions;
 using QuantTrading.Application;
 using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Backtest.BarMode;
+using QuantTrading.Backtest.Reporting;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
@@ -77,34 +78,8 @@ public sealed class ChartStrategyService
         strategy.MaxBarsBack = entry.MaxBarsBack;
 
         var (start, end) = ResolveTimeRange(entry);
-        var loader = new BarHistoricalLoader(_dataCatalog);
-        var engine = new BarModeStrategyBacktestEngine(loader);
-        var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
-        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
-            ? entry.InstrumentId
-            : entry.ExecutionInstrumentId;
-
-        var barResult = await engine.RunAsync(new BarModeBacktestRequest
-        {
-            Strategy = strategy,
-            Data1 = new BarDataSeriesConfig(entry.InstrumentId, entry.BarType, entry.Session),
-            ReferenceSeries = reference,
-            StartInclusive = start,
-            EndExclusive = end,
-            MaxLoadedBars = string.Equals(entry.DataLoadMode, "barCount", StringComparison.OrdinalIgnoreCase)
-                ? entry.MaxLoadedBars
-                : null,
-            InitialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture),
-            CommissionPerUnit = entry.CommissionPerUnit,
-            SlippagePerUnit = entry.SlippagePerUnit,
-            PointValueTwd = entry.PointValueTwd,
-            DefaultOrderQuantity = entry.LotSize,
-            InstrumentIdForFills = execSymbol,
-        }, cancellationToken).ConfigureAwait(false);
-
-        var tradePoints = ChartTradePointBarAligner.AlignAndSort(
-            ChartTradePointMapper.FromFills(barResult.Fills, "backtest"),
-            entry.BarType);
+        var (barResult, report, tradePoints) = await RunBacktestCoreAsync(entry, strategy, start, end, cancellationToken)
+            .ConfigureAwait(false);
 
         entry.LastBacktest = new ChartStrategyBacktestSummary
         {
@@ -112,10 +87,11 @@ public sealed class ChartStrategyService
             Fills = barResult.Fills.Count,
             RealizedPnL = barResult.RealizedPnL,
             TotalFees = barResult.TotalFees,
-            RanAtUtc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            RanAtUtc = report.Header.GeneratedAtUtc,
             Warnings = barResult.Warnings,
         };
         entry.CachedTradePoints = tradePoints.ToList();
+        entry.CachedBacktestReport = report;
         SaveDocument(document);
 
         return new
@@ -123,7 +99,126 @@ public sealed class ChartStrategyService
             entryId,
             summary = entry.LastBacktest,
             tradePoints,
+            report,
         };
+    }
+
+    public async Task<BacktestPerformanceReport> GetBacktestReportForEntryAsync(
+        string entryId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        var document = LoadDocument();
+        var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
+
+        if (entry.CachedBacktestReport is not null)
+        {
+            return entry.CachedBacktestReport;
+        }
+
+        await RunBacktestForEntryAsync(entryId, cancellationToken).ConfigureAwait(false);
+        document = LoadDocument();
+        entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
+
+        return entry.CachedBacktestReport
+            ?? throw new InvalidOperationException("Backtest report was not produced.");
+    }
+
+    public ChartStrategyOptimizationReportCache? GetOptimizationReportForEntry(string entryId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        var document = LoadDocument();
+        var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
+        return entry.CachedOptimizationReport;
+    }
+
+    public ChartStrategyOptimizationReportCache SaveOptimizationReport(
+        string entryId,
+        ChartStrategyOptimizationReportCache cache)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        var document = LoadDocument();
+        var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
+        entry.CachedOptimizationReport = cache;
+        SaveDocument(document);
+        return cache;
+    }
+
+    private async Task<(BarModeBacktestResult Result, BacktestPerformanceReport Report, IReadOnlyList<ChartTradePointDto> TradePoints)>
+        RunBacktestCoreAsync(
+            ChartStrategyEntry entry,
+            StrategyBase strategy,
+            UtcNanoseconds start,
+            UtcNanoseconds end,
+            CancellationToken cancellationToken)
+    {
+        var loader = new BarHistoricalLoader(_dataCatalog);
+        var engine = new BarModeStrategyBacktestEngine(loader);
+        var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
+        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
+            ? entry.InstrumentId
+            : entry.ExecutionInstrumentId;
+        var data1Config = new BarDataSeriesConfig(entry.InstrumentId, entry.BarType, entry.Session);
+        var seriesConfigs = new List<BarDataSeriesConfig> { data1Config };
+        seriesConfigs.AddRange(reference);
+
+        var loaded = new List<IReadOnlyList<Bar>>();
+        foreach (var cfg in seriesConfigs)
+        {
+            loaded.Add(await loader.LoadAsync(
+                cfg,
+                start,
+                end,
+                string.Equals(entry.DataLoadMode, "barCount", StringComparison.OrdinalIgnoreCase) ? entry.MaxLoadedBars : null,
+                cancellationToken).ConfigureAwait(false));
+        }
+
+        var initialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture);
+        var request = new BarModeBacktestRequest
+        {
+            Strategy = strategy,
+            Data1 = data1Config,
+            ReferenceSeries = reference,
+            StartInclusive = start,
+            EndExclusive = end,
+            MaxLoadedBars = string.Equals(entry.DataLoadMode, "barCount", StringComparison.OrdinalIgnoreCase)
+                ? entry.MaxLoadedBars
+                : null,
+            InitialCapital = initialCapital,
+            CommissionPerUnit = entry.CommissionPerUnit,
+            SlippagePerUnit = entry.SlippagePerUnit,
+            PointValueTwd = entry.PointValueTwd,
+            DefaultOrderQuantity = entry.LotSize,
+            InstrumentIdForFills = execSymbol,
+        };
+
+        var barResult = engine.RunWithLoadedSeries(request, loaded);
+        var generatedAt = DateTimeOffset.UtcNow;
+        var report = BacktestPerformanceReportCalculator.Compute(
+            barResult,
+            loaded[0],
+            new BacktestPerformanceReportCalculator.ComputeContext(
+                entry.DisplayName ?? entry.StrategyId,
+                entry.StrategyId,
+                entry.InstrumentId,
+                entry.BarType,
+                entry.Session,
+                entry.StartDateTaipei,
+                entry.EndDateTaipei,
+                initialCapital,
+                entry.PointValueTwd,
+                entry.CommissionPerUnit,
+                entry.SlippagePerUnit,
+                generatedAt));
+
+        var tradePoints = ChartTradePointBarAligner.AlignAndSort(
+            ChartTradePointMapper.FromFills(barResult.Fills, "backtest"),
+            entry.BarType);
+        return (barResult, report, tradePoints);
     }
 
     public async Task<IReadOnlyList<ChartTradePointDto>> GetSignalsForEntryAsync(

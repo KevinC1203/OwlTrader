@@ -564,6 +564,33 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
+        app.MapGet("/api/chart/strategies/{entryId}/report", async (string entryId, CancellationToken ct) =>
+        {
+            try
+            {
+                var report = await chartStrategies.GetBacktestReportForEntryAsync(entryId, ct).ConfigureAwait(false);
+                return WriteJson(new { entryId, report });
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/chart/strategies/{entryId}/optimization/report", (string entryId) =>
+        {
+            try
+            {
+                var report = chartStrategies.GetOptimizationReportForEntry(entryId)
+                    ?? throw new InvalidOperationException("No optimization report is cached for this strategy.");
+                return WriteJson(new { entryId, report });
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         app.MapGet("/api/chart/strategies/{entryId}/signals", async (string entryId, CancellationToken ct) =>
         {
             try
