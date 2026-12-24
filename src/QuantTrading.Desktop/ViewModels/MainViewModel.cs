@@ -37,8 +37,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Accounts = [];
         ImportProfiles = new ObservableCollection<MarketDataImportProfile>(importProfiles);
         ImportInstruments = new ObservableCollection<InstrumentOption>(importInstruments);
-        SelectedImportProfile = ImportProfiles.FirstOrDefault();
-        SelectedImportInstrument = ImportInstruments.FirstOrDefault();
         RunBacktestCommand = new RelayCommand(async _ => await RunBacktestAsync(), _ => !IsRunning);
         StartMultiAccountDemoCommand = new RelayCommand(async _ => await StartMultiAccountDemoAsync(), _ => !IsRunning);
         RefreshAccountViewCommand = new RelayCommand(async _ => await RefreshAccountViewAsync(), _ => !IsRunning);
@@ -46,6 +44,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SubmitSampleOrderCommand = new RelayCommand(async _ => await SubmitSampleOrderAsync(), _ => !IsRunning && SelectedAccount is not null);
         BrowseImportFileCommand = new RelayCommand(_ => BrowseImportFile(), _ => !IsRunning);
         RunImportCommand = new RelayCommand(async _ => await RunImportAsync(), _ => CanRunImport());
+        SelectedImportProfile = ImportProfiles.FirstOrDefault();
+        SelectedImportInstrument = ImportInstruments.FirstOrDefault();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
