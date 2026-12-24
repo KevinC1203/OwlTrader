@@ -1,6 +1,8 @@
 import { getJson, sendJson } from './settingsApi';
 import { formatBacktestRanAtTaipei } from './chartStrategyMarkers';
 import { mountStrategySettingsModal } from './strategySettingsModal';
+import { mountStrategyOptimizerModal } from './strategyOptimizerModal';
+import { mountStrategyScriptModal } from './strategyScriptModal';
 
 export type ChartReferenceDataConfig = {
   instrumentId: string;
@@ -152,10 +154,30 @@ export function mountStrategyListPanel(
   root.className = 'owl-strategy-panel';
   host.append(root);
 
+  const scriptModal = mountStrategyScriptModal(document.body, {
+    onCatalogRefresh: async () => {
+      await loadBootstrap();
+      render();
+    },
+  });
+
+  const optimizerModal = mountStrategyOptimizerModal(document.body, {
+    registered,
+    onApplyParameters: async (entry, parameters) => {
+      const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) {
+        strategyDoc.entries[idx] = { ...strategyDoc.entries[idx], strategyParameters: { ...parameters } };
+        await persist();
+      }
+    },
+    onRunBacktest: async (entry) => runBacktest(entry),
+  });
+
   const modal = mountStrategySettingsModal(document.body, {
     registered,
     localInstruments,
     getAccountId: callbacks.getAccountId,
+    onOpenScriptEditor: () => scriptModal.open(),
     onSave: async (entry, doc) => {
       strategyDoc = doc;
       const saved = await sendJson<ChartStrategyDocument>('/api/chart/strategies', 'PUT', strategyDoc);
@@ -262,6 +284,8 @@ export function mountStrategyListPanel(
     }
     return `<div class="owl-strategy-panel__actions">
       <button type="button" class="oac-btn" data-act="settings">策略設定</button>
+      <button type="button" class="oac-btn" data-act="optimize">最佳化</button>
+      <button type="button" class="oac-btn" data-act="script">撰寫策略</button>
       <button type="button" class="oac-btn" data-act="backtest">執行回測</button>
       <button type="button" class="oac-btn" data-act="delete">刪除</button>
     </div>`;
@@ -284,6 +308,11 @@ export function mountStrategyListPanel(
         modal.open(entry, strategyDoc);
       }
     });
+    root.querySelector('[data-act="optimize"]')?.addEventListener('click', () => {
+      const entry = strategyDoc.entries.find((e) => e.id === selectedId);
+      if (entry) optimizerModal.open(entry);
+    });
+    root.querySelector('[data-act="script"]')?.addEventListener('click', () => scriptModal.open());
     root.querySelector('[data-act="backtest"]')?.addEventListener('click', () => {
       const entry = strategyDoc.entries.find((e) => e.id === selectedId);
       if (entry) void runBacktest(entry);
@@ -311,6 +340,8 @@ export function mountStrategyListPanel(
     },
     destroy: () => {
       modal.destroy();
+      optimizerModal.destroy();
+      scriptModal.destroy();
       root.remove();
     },
   };
