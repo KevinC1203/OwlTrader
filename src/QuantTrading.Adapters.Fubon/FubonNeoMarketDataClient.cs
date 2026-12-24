@@ -54,7 +54,8 @@ public sealed class FubonNeoMarketDataClient : IDataClient
         MarketDataType dataType,
         CancellationToken cancellationToken)
     {
-        var brokerSymbol = _specifications?.TryGetBrokerOrderSymbol(instrumentId) ?? instrumentId.Value;
+        var brokerSymbol = FubonInstrumentSymbols.ResolveMarketDataSymbol(_specifications, instrumentId)
+            ?? instrumentId.Value;
         var afterHours = false;
         lock (_gate)
         {
@@ -91,6 +92,11 @@ public sealed class FubonNeoMarketDataClient : IDataClient
     private void HandleMessage(string message)
     {
         foreach (var evt in FubonNeoTradeMessageParser.ParseTradesMessage(message, _specifications, _clock))
+        {
+            _postIngress(evt);
+        }
+
+        foreach (var evt in FubonNeoBooksMessageParser.ParseBooksMessage(message, _specifications, _clock))
         {
             _postIngress(evt);
         }

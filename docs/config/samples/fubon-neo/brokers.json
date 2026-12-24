@@ -1,0 +1,15 @@
+{
+  "brokers": [
+    {
+      "clientId": "fubon-neo-futopt",
+      "adapter": "fubon-neo",
+      "venue": "TAIFEX-FUBON",
+      "supportsMarginQuery": true,
+      "supportsSequenceGapDetection": true,
+      "filledHistoryMaxDays": 2,
+      "reportedOrderRatePerSecond": 50,
+      "reportedAccountQueryRatePerSecond": 5,
+      "connectionRef": "environment"
+    }
+  ]
+}

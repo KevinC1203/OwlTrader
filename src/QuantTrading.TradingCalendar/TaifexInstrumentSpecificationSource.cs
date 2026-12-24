@@ -119,6 +119,17 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         return rules.BrokerOrderSymbol;
     }
 
+    public string? TryGetBrokerMarketDataSymbol(InstrumentId instrumentId)
+    {
+        if (!TryResolveProductCode(instrumentId, out var productCode)
+            || !_products.TryGetValue(productCode, out var rules))
+        {
+            return null;
+        }
+
+        return rules.BrokerMarketDataSymbol ?? rules.BrokerOrderSymbol;
+    }
+
     private static bool TryResolveProductCode(InstrumentId instrumentId, out string productCode)
     {
         var value = instrumentId.Value;
@@ -139,6 +150,8 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
 
         public string? BrokerOrderSymbol { get; init; }
 
+        public string? BrokerMarketDataSymbol { get; init; }
+
         public static ProductRules From(ProductEntry entry)
         {
             var night = entry.Sessions?.Night;
@@ -155,6 +168,7 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
                 TickTable = ticks,
                 MaxQty = MaxQtyRules.From(entry.MaxOrderQty),
                 BrokerOrderSymbol = entry.BrokerSymbols?.Order,
+                BrokerMarketDataSymbol = entry.BrokerSymbols?.MarketData,
             };
         }
 
@@ -274,5 +288,7 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
     private sealed class BrokerSymbolsEntry
     {
         public string? Order { get; init; }
+
+        public string? MarketData { get; init; }
     }
 }

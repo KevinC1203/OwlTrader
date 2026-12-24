@@ -20,6 +20,14 @@ public interface ITradingApplicationService
 
     Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken);
 
+    Task StartFubonNeoLiveAsync(CancellationToken cancellationToken);
+
+    Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken);
+
+    Task<BrokerMarginSnapshot?> GetBrokerMarginSnapshotAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken);
+
     Task SubscribeMarketDataAsync(
         AccountId accountId,
         InstrumentId instrumentId,

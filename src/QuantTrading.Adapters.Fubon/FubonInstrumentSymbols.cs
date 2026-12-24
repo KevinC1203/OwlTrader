@@ -8,4 +8,7 @@ public static class FubonInstrumentSymbols
 {
     public static string? ResolveOrderSymbol(IInstrumentSpecificationSource specifications, InstrumentId instrumentId) =>
         specifications.TryGetBrokerOrderSymbol(instrumentId);
+
+    public static string? ResolveMarketDataSymbol(IInstrumentSpecificationSource? specifications, InstrumentId instrumentId) =>
+        specifications?.TryGetBrokerMarketDataSymbol(instrumentId) ?? instrumentId.Value;
 }
