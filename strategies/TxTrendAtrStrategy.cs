@@ -49,25 +49,26 @@ public sealed class TxTrendAtrStrategy : StrategyBase
         var fastPrev = EMA(i => Data1.Close(i + 1), FastEmaLength);
         var slowPrev = EMA(i => Data1.Close(i + 1), SlowEmaLength);
         var atr = ATR(Data1, AtrLength);
-        if (atr <= 0d)
-        {
-            return;
-        }
-
+        var atrReady = atr > 0d;
         var entryPrice = EntryPrice;
         var heldBars = _entryBarIndex >= 0 ? Data1.CurrentBar - _entryBarIndex : 0;
-        var stopDistance = (decimal)(StopLossAtr * atr);
-        var takeDistance = (decimal)(TakeProfitAtr * atr);
+        var stopDistance = atrReady ? (decimal)(StopLossAtr * atr) : 0m;
+        var takeDistance = atrReady ? (decimal)(TakeProfitAtr * atr) : 0m;
 
         if (MarketPosition > 0)
         {
-            ManageLong(entryPrice, stopDistance, takeDistance, heldBars, fast, slow, fastPrev, slowPrev);
+            ManageLong(entryPrice, stopDistance, takeDistance, atrReady, heldBars, fast, slow, fastPrev, slowPrev);
             return;
         }
 
         if (MarketPosition < 0)
         {
-            ManageShort(entryPrice, stopDistance, takeDistance, heldBars, fast, slow, fastPrev, slowPrev);
+            ManageShort(entryPrice, stopDistance, takeDistance, atrReady, heldBars, fast, slow, fastPrev, slowPrev);
+            return;
+        }
+
+        if (!atrReady)
+        {
             return;
         }
 
@@ -88,26 +89,30 @@ public sealed class TxTrendAtrStrategy : StrategyBase
         decimal entryPrice,
         decimal stopDistance,
         decimal takeDistance,
+        bool atrStopsEnabled,
         int heldBars,
         double fast,
         double slow,
         double fastPrev,
         double slowPrev)
     {
-        var stop = entryPrice - stopDistance;
-        if (Data1.Close(0) <= stop || Data1.Low(0) <= stop)
+        if (atrStopsEnabled)
         {
-            ExitLong(label: "stop-loss");
-            _entryBarIndex = -1;
-            return;
-        }
+            var stop = entryPrice - stopDistance;
+            if (Data1.Close(0) <= stop || Data1.Low(0) <= stop)
+            {
+                ExitLong(label: "stop-loss");
+                _entryBarIndex = -1;
+                return;
+            }
 
-        var target = entryPrice + takeDistance;
-        if (Data1.Close(0) >= target || Data1.High(0) >= target)
-        {
-            ExitLong(label: "take-profit");
-            _entryBarIndex = -1;
-            return;
+            var target = entryPrice + takeDistance;
+            if (Data1.Close(0) >= target || Data1.High(0) >= target)
+            {
+                ExitLong(label: "take-profit");
+                _entryBarIndex = -1;
+                return;
+            }
         }
 
         if (heldBars >= MaxHoldBars)
@@ -128,26 +133,30 @@ public sealed class TxTrendAtrStrategy : StrategyBase
         decimal entryPrice,
         decimal stopDistance,
         decimal takeDistance,
+        bool atrStopsEnabled,
         int heldBars,
         double fast,
         double slow,
         double fastPrev,
         double slowPrev)
     {
-        var stop = entryPrice + stopDistance;
-        if (Data1.Close(0) >= stop || Data1.High(0) >= stop)
+        if (atrStopsEnabled)
         {
-            ExitShort(label: "stop-loss");
-            _entryBarIndex = -1;
-            return;
-        }
+            var stop = entryPrice + stopDistance;
+            if (Data1.Close(0) >= stop || Data1.High(0) >= stop)
+            {
+                ExitShort(label: "stop-loss");
+                _entryBarIndex = -1;
+                return;
+            }
 
-        var target = entryPrice - takeDistance;
-        if (Data1.Close(0) <= target || Data1.Low(0) <= target)
-        {
-            ExitShort(label: "take-profit");
-            _entryBarIndex = -1;
-            return;
+            var target = entryPrice - takeDistance;
+            if (Data1.Close(0) <= target || Data1.Low(0) <= target)
+            {
+                ExitShort(label: "take-profit");
+                _entryBarIndex = -1;
+                return;
+            }
         }
 
         if (heldBars >= MaxHoldBars)

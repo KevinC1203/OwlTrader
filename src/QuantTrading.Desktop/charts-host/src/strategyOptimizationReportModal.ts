@@ -113,7 +113,7 @@ export function mountStrategyOptimizationReportModal(
           .join(', ');
         return `<tr>
           <td class="owl-tabnum">${r.rank}</td>
-          <td>${escapeHtml(paramStr)}</td>
+          <td class="owl-opt-params-cell">${escapeHtml(paramStr)}</td>
           <td class="owl-tabnum ${r.netProfit >= 0 ? 'owl-pnl--pos' : 'owl-pnl--neg'}">${formatTwd(r.netProfit)}</td>
           <td class="owl-tabnum">${r.tradeCount}</td>
           <td class="owl-tabnum">${formatPercent(r.winRate * 100)}</td>

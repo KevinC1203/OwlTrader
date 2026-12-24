@@ -1216,7 +1216,32 @@ body,
 }
 
 .owl-optimization-report-table .owl-optimizer-table {
-  min-width: 980px;
+  min-width: 0;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.owl-optimization-report-table .owl-optimizer-table td:nth-child(2),
+.owl-optimization-report-table .owl-optimizer-table th:nth-child(2) {
+  max-width: 260px;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.35;
+  font-size: 11px;
+  vertical-align: top;
+}
+
+.owl-optimization-report-table .owl-report-actions {
+  white-space: nowrap;
+  width: 9.5rem;
+}
+
+.owl-optimization-report-table .owl-report-actions .oac-btn {
+  display: block;
+  width: 100%;
+  margin: 2px 0;
+  padding: 2px 6px;
+  font-size: 10px;
 }
 
 .owl-opt-bar-chart {
@@ -1232,6 +1257,11 @@ body,
   grid-template-columns: 2.5rem 1fr 1fr;
   gap: 8px;
   align-items: center;
+}
+
+.owl-opt-bar-label {
+  color: #cbd5e1;
+  font-weight: 600;
 }
 
 .owl-opt-bar-track {

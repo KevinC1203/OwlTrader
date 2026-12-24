@@ -23,6 +23,21 @@ public static class BacktestPerformanceReportCalculator
         decimal SlippagePerUnit,
         DateTimeOffset GeneratedAtUtc);
 
+    /// <summary>
+    /// Closed round-trip summary aligned with the backtest performance report (excludes open-position entry fees from net P&amp;L).
+    /// </summary>
+    public static BacktestPerformanceSummaryBucket ComputeAllClosedTradeSummary(
+        BarModeBacktestResult result,
+        IReadOnlyList<Bar> data1,
+        decimal initialCapitalTwd,
+        decimal pointValueTwd,
+        decimal slippagePerUnit)
+    {
+        var trades = BuildRoundTripTrades(result.Fills, pointValueTwd, slippagePerUnit, data1);
+        var equity = BuildEquityCurve(trades, initialCapitalTwd);
+        return SummarizeBucket(trades, equity, initialCapitalTwd);
+    }
+
     public static BacktestPerformanceReport Compute(
         BarModeBacktestResult result,
         IReadOnlyList<Bar> data1,
