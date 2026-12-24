@@ -25,7 +25,8 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
         var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
-        if (!response.isSuccess || response.data is null)
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "GetOrderResults");
+        if (response.data is null)
         {
             return null;
         }
@@ -54,7 +55,8 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
         var response = _session.Sdk.FutOptAccounting.QuerySinglePosition(_session.Account);
-        if (!response.isSuccess || response.data is null || response.data.Count == 0)
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QuerySinglePosition");
+        if (response.data is null || response.data.Count == 0)
         {
             return [];
         }
@@ -76,22 +78,16 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
     public MarginRiskSnapshot? TryGetSnapshot(AccountId accountId)
     {
         _ = accountId;
-        try
-        {
-            var response = _session.Sdk.FutOptAccounting.QueryMarginEquity(_session.Account);
-            if (!response.isSuccess || response.data is null || response.data.Count == 0)
-            {
-                return null;
-            }
-
-            var row = response.data[0];
-            var equity = (decimal)row.todayEquity;
-            var margin = (decimal)row.initialMargin + (decimal)row.maintenanceMargin;
-            return new MarginRiskSnapshot(equity, margin);
-        }
-        catch (InvalidOperationException)
+        var response = _session.Sdk.FutOptAccounting.QueryMarginEquity(_session.Account);
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QueryMarginEquity");
+        if (response.data is null || response.data.Count == 0)
         {
             return null;
         }
+
+        var row = response.data[0];
+        var equity = (decimal)row.todayEquity;
+        var margin = (decimal)row.initialMargin + (decimal)row.maintenanceMargin;
+        return new MarginRiskSnapshot(equity, margin);
     }
 }

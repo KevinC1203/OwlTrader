@@ -21,15 +21,18 @@ public static class FubonNeoConnectionLoader
     public static FubonNeoConnectionOptions LoadRequired(BrokerClientId clientId)
     {
         var prefix = EnvPrefix(clientId);
+        var loginModeRaw = Env(prefix, "LOGIN_MODE");
         var options = new FubonNeoConnectionOptions
         {
+            LoginMode = string.IsNullOrWhiteSpace(loginModeRaw)
+                ? null
+                : FubonNeoLoginModeResolver.Parse(loginModeRaw),
             UserId = Env(prefix, "USER_ID"),
             Password = Env(prefix, "PASSWORD"),
             CertPath = Env(prefix, "CERT_PATH"),
             CertPassword = Env(prefix, "CERT_PASSWORD"),
             ApiKey = Env(prefix, "API_KEY"),
-            ApiSecret = Env(prefix, "API_SECRET"),
-            ApiAccountId = Env(prefix, "API_ACCOUNT_ID"),
+            RealtimeWebSocketBaseUrl = Env(prefix, "REALTIME_WEBSOCKET_BASE_URL"),
             BranchNo = Required(prefix, "BRANCH_NO"),
             AccountNumber = Required(prefix, "ACCOUNT_NUMBER"),
             AccountName = Required(prefix, "ACCOUNT_NAME"),

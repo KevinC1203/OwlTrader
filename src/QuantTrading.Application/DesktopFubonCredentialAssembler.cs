@@ -84,15 +84,17 @@ public static class DesktopFubonCredentialAssembler
     {
         if (broker.TryGetProperty("fubonAccount", out var account) && account.ValueKind == JsonValueKind.Object)
         {
+            var loginModeRaw = account.TryGetProperty("loginMode", out var modeEl) ? modeEl.GetString() : null;
             var options = new FubonNeoConnectionOptions
             {
+                LoginMode = string.IsNullOrWhiteSpace(loginModeRaw)
+                    ? null
+                    : FubonNeoLoginModeResolver.Parse(loginModeRaw),
                 UserId = readSecret(connectionRef, "UserId"),
                 Password = readSecret(connectionRef, "Password"),
                 CertPath = readSecret(connectionRef, "CertPath"),
                 CertPassword = readSecret(connectionRef, "CertPassword"),
                 ApiKey = readSecret(connectionRef, "ApiKey"),
-                ApiSecret = readSecret(connectionRef, "ApiSecret"),
-                ApiAccountId = readSecret(connectionRef, "ApiAccountId"),
                 BranchNo = RequireString(account, "branchNo"),
                 AccountNumber = RequireString(account, "accountNumber"),
                 AccountName = RequireString(account, "accountName"),
