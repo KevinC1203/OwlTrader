@@ -78,6 +78,12 @@ public sealed class StrategyLiveOrderRouter
             };
             OrderRequestValidation.ValidateShape(request);
             var submit = await _submitOrder(request, cancellationToken).ConfigureAwait(false);
+            if (submit.IsWarning)
+            {
+                errors.Add(submit.Message ?? submit.ErrorCode ?? "Order fill could not be confirmed.");
+                continue;
+            }
+
             if (!submit.Accepted || submit.FilledExecutionQuantity <= 0m)
             {
                 errors.Add(submit.Message ?? submit.ErrorCode ?? "Order was not filled.");

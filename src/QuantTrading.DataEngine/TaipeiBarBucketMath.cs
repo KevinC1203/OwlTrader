@@ -38,12 +38,11 @@ public static class TaipeiBarBucketMath
                 DateTime.SpecifyKind(dayOpenLocal, DateTimeKind.Unspecified),
                 Taipei);
             bucketStartNs = new DateTimeOffset(dayOpenUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
-            var nextTradingDay = holidaysForDaily.GetNextTradingDay(tradingDay.AddDays(1));
-            var nextOpen = nextTradingDay.ToDateTime(new TimeOnly(8, 45));
-            var nextOpenUtc = TimeZoneInfo.ConvertTimeToUtc(
-                DateTime.SpecifyKind(nextOpen, DateTimeKind.Unspecified),
+            var dayCloseLocal = tradingDay.ToDateTime(new TimeOnly(13, 45));
+            var dayCloseUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(dayCloseLocal, DateTimeKind.Unspecified),
                 Taipei);
-            bucketEndNs = new DateTimeOffset(nextOpenUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
+            bucketEndNs = new DateTimeOffset(dayCloseUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
             return true;
         }
 

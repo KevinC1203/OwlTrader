@@ -146,6 +146,9 @@ public sealed class TradingApplicationService : ITradingApplicationService
 
     public bool IsRuntimeActive => TryGetActiveKernel() is not null;
 
+    public bool IsMultiBrokerLiveRuntimeActive =>
+        _live is not null && _marketDataClient is not null && _ingressHolder is not null;
+
     public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
         AccountId accountId,
         CancellationToken cancellationToken) =>

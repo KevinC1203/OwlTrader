@@ -14,7 +14,7 @@ using QuantTrading.TradingCalendar;
 
 public sealed class ChartStrategyLiveService : IDisposable
 {
-    private readonly TradingApplicationService _trading;
+    private readonly ITradingApplicationService _trading;
     private readonly StrategyCatalog _catalog;
     private readonly ParquetDataCatalog _dataCatalog;
     private readonly ChartStrategyService _strategies;
@@ -28,7 +28,7 @@ public sealed class ChartStrategyLiveService : IDisposable
     private Task? _sessionFlushTask;
 
     public ChartStrategyLiveService(
-        TradingApplicationService trading,
+        ITradingApplicationService trading,
         StrategyCatalog catalog,
         ParquetDataCatalog dataCatalog,
         ChartStrategyService strategies,
@@ -69,10 +69,12 @@ public sealed class ChartStrategyLiveService : IDisposable
             throw new InvalidOperationException("AccountId is required for live trading.");
         }
 
-        if (!_trading.IsRuntimeActive)
+        if (!_trading.IsMultiBrokerLiveRuntimeActive)
         {
-            throw new InvalidOperationException("Trading runtime is not started. Start live runtime before enabling strategy live trading.");
+            throw new InvalidOperationException(
+                "Multi-broker live runtime is not started. Start the live runtime before enabling strategy live trading.");
         }
+
     }
 
     public async Task<ChartStrategyListDocument> ApplyPutAsync(
@@ -96,8 +98,16 @@ public sealed class ChartStrategyLiveService : IDisposable
         }
 
         var saved = _strategies.SaveDocument(incoming);
-        await SyncRunnersAfterSaveAsync(previous, saved, cancellationToken).ConfigureAwait(false);
-        return saved;
+        try
+        {
+            await SyncRunnersAfterSaveAsync(previous, saved, cancellationToken).ConfigureAwait(false);
+            return saved;
+        }
+        catch
+        {
+            await RollbackFailedLiveEnableAsync(saved, previous).ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task<ChartStrategyListDocument> TryEnableLiveBeforeSaveAsync(
@@ -199,8 +209,44 @@ public sealed class ChartStrategyLiveService : IDisposable
                 continue;
             }
 
-            await StartAsync(entry.Id, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await StartAsync(entry.Id, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await RollbackEntryLiveEnabledAsync(entry.Id, prev?.LiveTradingEnabled ?? false).ConfigureAwait(false);
+                throw;
+            }
         }
+    }
+
+    private async Task RollbackFailedLiveEnableAsync(
+        ChartStrategyListDocument saved,
+        ChartStrategyListDocument previous)
+    {
+        foreach (var entry in saved.Entries)
+        {
+            var prev = previous.Entries.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.Ordinal));
+            if (entry.LiveTradingEnabled && entry.LiveTradingEnabled != (prev?.LiveTradingEnabled ?? false))
+            {
+                await RollbackEntryLiveEnabledAsync(entry.Id, prev?.LiveTradingEnabled ?? false).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private Task RollbackEntryLiveEnabledAsync(string entryId, bool liveTradingEnabled)
+    {
+        var document = _strategies.LoadDocument();
+        var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal));
+        if (entry is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        entry.LiveTradingEnabled = liveTradingEnabled;
+        _strategies.SaveDocument(document);
+        return Task.CompletedTask;
     }
 
     private static bool RequiresRestart(ChartStrategyEntry? previous, ChartStrategyEntry next)
@@ -249,19 +295,7 @@ public sealed class ChartStrategyLiveService : IDisposable
                     return StrategyOrderSubmitResult.Failure(result.ErrorCode, result.Message);
                 }
 
-                var order = kernel.Execution.GetOrder(new OrderId(result.OrderId!));
-                var filled = order?.FilledQuantity.Value ?? request.Quantity.Value;
-                if (filled <= 0m && order?.Status is OrderStatus.Accepted or OrderStatus.PartiallyFilled or OrderStatus.Submitted)
-                {
-                    filled = order.FilledQuantity.Value;
-                }
-
-                if (filled <= 0m)
-                {
-                    return StrategyOrderSubmitResult.Failure("NO_FILL", "Order was accepted but reported zero fill quantity.");
-                }
-
-                return StrategyOrderSubmitResult.Success(filled);
+                return ChartLiveKernelOrderFill.Resolve(kernel.Execution.GetOrder(new OrderId(result.OrderId!)), request.Quantity);
             });
 
         var context = new StrategyContext(
@@ -325,10 +359,10 @@ public sealed class ChartStrategyLiveService : IDisposable
             var instrument = new InstrumentId(symbol);
             await _trading.SubscribeMarketDataAsync(account, instrument, MarketDataType.Trade, cancellationToken)
                 .ConfigureAwait(false);
-            dataEngine.RegisterBarAggregation(instrument, BarAggregation.OneMinute, session);
+            dataEngine.RegisterBarAggregation(instrument, BarAggregation.OneMinute, session, _holidays);
             if (BarAggregation.TryParseInterval(interval, out var barType, out _))
             {
-                dataEngine.RegisterBarAggregation(instrument, barType, session);
+                dataEngine.RegisterBarAggregation(instrument, barType, session, _holidays);
             }
         }
 
@@ -354,7 +388,12 @@ public sealed class ChartStrategyLiveService : IDisposable
             return;
         }
 
-        _marketListener = _trading.AddMarketDataListener(evt =>
+        if (_trading is not TradingApplicationService tradingApp)
+        {
+            throw new InvalidOperationException("Market data listeners require TradingApplicationService.");
+        }
+
+        _marketListener = tradingApp.AddMarketDataListener(evt =>
         {
             if (evt is not TradeMarketDataEvent trade || trade.Trade.IsTrial)
             {

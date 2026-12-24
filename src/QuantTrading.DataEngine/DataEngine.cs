@@ -3,10 +3,12 @@ namespace QuantTrading.DataEngine;
 using QuantTrading.Abstractions;
 using QuantTrading.Cache;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public sealed class DataEngine : IDataEngine
 {
     private readonly MarketDataCache _cache;
+    private TaifexHolidayCalendar? _taifexHolidays;
     private readonly Dictionary<InstrumentId, OneMinuteBarAggregator> _barAggregators = new();
     private readonly Dictionary<(InstrumentId Instrument, BarType BarType), TaipeiSessionBarAggregator> _sessionAggregators = new();
     private readonly Dictionary<InstrumentId, string> _defaultBarSessions = new();
@@ -31,18 +33,30 @@ public sealed class DataEngine : IDataEngine
     public void Unsubscribe(InstrumentId instrumentId, MarketDataType dataType) =>
         _cache.Unsubscribe(instrumentId, dataType);
 
+    public void ConfigureTaifexHolidays(TaifexHolidayCalendar holidays) =>
+        _taifexHolidays = holidays ?? throw new ArgumentNullException(nameof(holidays));
+
     /// <summary>Register session-aware bar aggregation for an instrument (live multi-timeframe).</summary>
-    public void RegisterBarAggregation(InstrumentId instrumentId, BarType barType, string session)
+    public void RegisterBarAggregation(
+        InstrumentId instrumentId,
+        BarType barType,
+        string session,
+        TaifexHolidayCalendar? holidaysForDaily = null)
     {
         if (!BarAggregation.TryParseInterval(barType.Value, out _, out var minutes))
         {
             throw new NotSupportedException($"Bar type '{barType.Value}' is not supported for live aggregation.");
         }
 
+        var holidays = holidaysForDaily ?? _taifexHolidays;
         _defaultBarSessions[instrumentId] = session;
         _sessionAggregators[(instrumentId, barType)] = minutes == 1
             ? new TaipeiSessionBarAggregator(barType, 1, session)
-            : new TaipeiSessionBarAggregator(barType, minutes, session);
+            : new TaipeiSessionBarAggregator(
+                barType,
+                minutes,
+                session,
+                holidaysForDaily: minutes >= 24 * 60 ? holidays : null);
         _cache.Subscribe(instrumentId, MarketDataType.Bar);
     }
 

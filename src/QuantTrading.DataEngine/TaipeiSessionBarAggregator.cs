@@ -104,6 +104,11 @@ public sealed class TaipeiSessionBarAggregator
             return Array.Empty<Bar>();
         }
 
+        if (_intervalMinutes >= 24 * 60)
+        {
+            return FlushDailyIfTradingDayEnded(eventNs);
+        }
+
         var local = TaifexExchangeTradingDay.ToTaipei(new UtcNanoseconds(eventNs));
         var minutesOfDay = local.Hour * 60 + local.Minute;
         if (TaipeiBarBucketMath.MatchesSession(minutesOfDay, _sessionMode))
@@ -112,6 +117,32 @@ public sealed class TaipeiSessionBarAggregator
         }
 
         return FlushFormingIfAny();
+    }
+
+    private IReadOnlyList<Bar> FlushDailyIfTradingDayEnded(long eventNs)
+    {
+        if (_holidaysForDaily is null)
+        {
+            return Array.Empty<Bar>();
+        }
+
+        var local = TaifexExchangeTradingDay.ToTaipei(new UtcNanoseconds(eventNs));
+        var minutesOfDay = local.Hour * 60 + local.Minute;
+        var formingTradingDay = TaifexExchangeTradingDay.FromUtcNanoseconds(
+            _forming!.StartTimestamp,
+            _holidaysForDaily);
+        var eventTradingDay = TaifexExchangeTradingDay.FromTaipeiLocal(local, _holidaysForDaily);
+        if (eventTradingDay > formingTradingDay)
+        {
+            return FlushFormingIfAny();
+        }
+
+        if (eventTradingDay == formingTradingDay && minutesOfDay >= 13 * 60 + 45)
+        {
+            return FlushFormingIfAny();
+        }
+
+        return Array.Empty<Bar>();
     }
 
     public Bar? FlushForming()
