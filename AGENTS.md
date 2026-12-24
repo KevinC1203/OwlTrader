@@ -35,8 +35,9 @@ Apply the relevant skill(s) before implementing or reviewing code in that area:
 | `trading-execution` | Order lifecycle, fills, cancel races, adapter mapping |
 | `quantitative-backtesting` | Look-ahead, fills, fees, rollover, continuous vs outright |
 | `trading-system-testing` | Invariants, fault injection, replay tests, completion gate |
+| `fubon-neo` | Fubon Neo / FubonSDK API usage, login, market data, orders (official toolkit skill; **supplements**, does not override `docs/integrations/*` or OwlTrader adapter boundaries) |
 
-Skills summarize workflows; they do not override `docs/` or accepted ADRs.
+Skills summarize workflows; they do not override `docs/` or accepted ADRs. For Fubon vendor API details, prefer official `https://www.fbs.com.tw/TradeAPI/llms.txt` and integration docs when they conflict with the skill.
 
 ## Hard limits (AI agents)
 

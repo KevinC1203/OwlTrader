@@ -48,6 +48,7 @@ public sealed class StrategyTickTriggerTests
             Trade = trade,
         });
         await kernel.FlushAsync(CancellationToken.None);
+        await kernel.FlushAsync(CancellationToken.None);
 
         Assert.Equal(1, probe.TradeCount);
         Assert.Equal(0, probe.BarCount);
