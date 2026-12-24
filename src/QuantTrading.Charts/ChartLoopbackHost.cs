@@ -139,8 +139,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
             try
             {
-                var orderId = await _trade.PlaceOrderAsync(request, ct).ConfigureAwait(false);
-                return Results.Json(new { orderId });
+                var result = await _trade.PlaceOrderAsync(request, ct).ConfigureAwait(false);
+                return Results.Json(new
+                {
+                    accepted = result.Accepted,
+                    orderId = result.OrderId,
+                    errorCode = result.ErrorCode,
+                    message = result.Message,
+                });
             }
             catch (Exception ex)
             {
@@ -161,8 +167,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
             try
             {
-                await _trade.CancelOrderAsync(request, ct).ConfigureAwait(false);
-                return Results.Ok();
+                var result = await _trade.CancelOrderAsync(request, ct).ConfigureAwait(false);
+                return Results.Json(new
+                {
+                    accepted = result.Accepted,
+                    orderId = result.OrderId,
+                    errorCode = result.ErrorCode,
+                    message = result.Message,
+                });
             }
             catch (Exception ex)
             {
@@ -170,7 +182,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/trading/snapshot", (HttpContext http) =>
+        app.MapGet("/api/trading/snapshot", async (HttpContext http, CancellationToken ct) =>
         {
             var accountId = http.Request.Query["accountId"].ToString();
             if (string.IsNullOrWhiteSpace(accountId))
@@ -178,12 +190,15 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 return Results.BadRequest("accountId is required.");
             }
 
-            var snapshot = _trade.GetSnapshot(new QuantTrading.Domain.AccountId(accountId));
+            var snapshot = await _trade
+                .GetSnapshotAsync(new QuantTrading.Domain.AccountId(accountId), ct)
+                .ConfigureAwait(false);
             return Results.Json(new
             {
                 orders = snapshot.Orders,
                 positions = snapshot.Positions,
                 fills = snapshot.Fills,
+                syncWarning = snapshot.SyncWarning,
             });
         });
 

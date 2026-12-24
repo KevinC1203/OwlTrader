@@ -3,10 +3,12 @@ namespace QuantTrading.Application;
 using QuantTrading.Abstractions;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.BrokerRouting;
+using QuantTrading.Core.Kernel;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
 using QuantTrading.Live;
 using QuantTrading.Live.MarketData;
+using QuantTrading.Portfolio;
 using QuantTrading.Risk;
 
 public sealed class TradingApplicationService : ITradingApplicationService
@@ -17,6 +19,11 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private IAccountMarketDataClient? _marketDataClient;
     private IMarginRiskSnapshotProvider? _marginProvider;
     private BrokerRuntimeRegistry? _brokerRegistry;
+    private IAccountBindingCatalog? _brokerAccountCatalog;
+    private CompositeBrokerWorkingOrderQuery? _workingOrderQuery;
+    private CompositeBrokerFillHistoryQuery? _fillHistoryQuery;
+    private RoutingExecutionClient? _routingExecution;
+    private CompositeBrokerPositionQuery? _positionQuery;
     private bool _requireAccountIdOnOrders;
 
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
@@ -111,6 +118,11 @@ public sealed class TradingApplicationService : ITradingApplicationService
         _marketDataClient = components.MarketDataRouter;
         _marginProvider = components.MarginProvider;
         _brokerRegistry = components.Registry;
+        _brokerAccountCatalog = components.Catalog;
+        _workingOrderQuery = components.Registry.CreateCompositeWorkingOrderQuery(components.Catalog);
+        _fillHistoryQuery = components.Registry.CreateCompositeFillHistoryQuery(components.Catalog);
+        _routingExecution = components.Registry.CreateRoutingExecutionClient(components.Catalog);
+        _positionQuery = components.Registry.CreateCompositePositionQuery(components.Catalog);
         _requireAccountIdOnOrders = true;
         await _live.Kernel.StartAsync(cancellationToken).ConfigureAwait(false);
         await components.Registry.ConnectAllAsync(cancellationToken).ConfigureAwait(false);
@@ -131,6 +143,21 @@ public sealed class TradingApplicationService : ITradingApplicationService
     }
 
     public bool IsRuntimeActive => TryGetActiveKernel() is not null;
+
+    public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken) =>
+        _workingOrderQuery is null
+            ? Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>([])
+            : _workingOrderQuery.QueryWorkingOrdersAsync(accountId, cancellationToken);
+
+    public Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken) =>
+        _fillHistoryQuery is null
+            ? Task.FromResult<IReadOnlyList<Fill>>([])
+            : _fillHistoryQuery.QueryRecentFillsAsync(accountId, cancellationToken);
+
 
     public Task StartLocalLiveAsync(
         MultiBrokerApplicationPaths paths,
@@ -226,6 +253,11 @@ public sealed class TradingApplicationService : ITradingApplicationService
         _marketDataClient = null;
         _marginProvider = null;
         _brokerRegistry = null;
+        _brokerAccountCatalog = null;
+        _workingOrderQuery = null;
+        _fillHistoryQuery = null;
+        _routingExecution = null;
+        _positionQuery = null;
         _requireAccountIdOnOrders = false;
     }
 
@@ -244,7 +276,9 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return FubonNeoConnectionLoader.LoadRequiredForBrokers(fubonClientIds);
     }
 
-    public Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken)
+    public async Task<ManualTradingResult> SubmitManualOrderAsync(
+        OrderRequest request,
+        CancellationToken cancellationToken)
     {
         if (_requireAccountIdOnOrders && request.AccountId is null)
         {
@@ -259,20 +293,135 @@ public sealed class TradingApplicationService : ITradingApplicationService
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = kernel.Clock.UtcNowNs,
         });
-        return kernel.FlushAsync(cancellationToken);
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return ResolveManualOrderResult(kernel, request);
     }
 
-    public Task CancelManualOrderAsync(OrderId orderId, CancellationToken cancellationToken)
+    public async Task<ManualTradingResult> CancelManualOrderAsync(
+        OrderId orderId,
+        AccountId accountId,
+        CancellationToken cancellationToken)
     {
         var kernel = TryGetActiveKernel()
             ?? throw new InvalidOperationException("No runtime is active.");
+        var existing = kernel.Execution.GetOrder(orderId);
+        if (existing is null)
+        {
+            return await TryCancelBrokerOnlyOrderAsync(orderId, accountId, cancellationToken).ConfigureAwait(false);
+        }
+
         kernel.Post(new CancelOrderCommand
         {
             OrderId = orderId,
             CorrelationId = Guid.NewGuid(),
             CommandTimestampNs = kernel.Clock.UtcNowNs,
         });
-        return kernel.FlushAsync(cancellationToken);
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var updated = kernel.Execution.GetOrder(orderId);
+        if (updated is null)
+        {
+            return ManualTradingResult.Reject("ORDER_NOT_FOUND", "Order disappeared after cancel.");
+        }
+
+        return updated.Status switch
+        {
+            OrderStatus.PendingCancel or OrderStatus.Canceled => ManualTradingResult.Accept(orderId.Value),
+            OrderStatus.Denied or OrderStatus.Rejected =>
+                ManualTradingResult.Reject("CANCEL_REJECTED", updated.RejectReason ?? updated.Status.ToString()),
+            _ => ManualTradingResult.Accept(orderId.Value),
+        };
+    }
+
+    public async Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        var kernel = TryGetActiveKernel();
+        if (kernel is null)
+        {
+            return new BrokerTradingSyncResult(false, "No runtime is active.");
+        }
+
+        try
+        {
+            if (_routingExecution is not null)
+            {
+                await _routingExecution.QueryOpenOrdersAsync(cancellationToken).ConfigureAwait(false);
+                await _routingExecution.QueryPositionsAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_fillHistoryQuery is not null)
+            {
+                var fills = await _fillHistoryQuery.QueryRecentFillsAsync(accountId, cancellationToken)
+                    .ConfigureAwait(false);
+                foreach (var fill in fills)
+                {
+                    kernel.Post(new BrokerFillReceivedIngress(fill, fill.FillId.Value));
+                }
+            }
+
+            if (kernel is TradingKernel tradingKernel && _positionQuery is not null)
+            {
+                var lines = await _positionQuery.QueryPositionsAsync(accountId, cancellationToken)
+                    .ConfigureAwait(false);
+                tradingKernel.ImportBrokerPositionsIfFlat(lines);
+                tradingKernel.ApplyBrokerPositionMarks(lines);
+            }
+
+            await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+            return new BrokerTradingSyncResult(true);
+        }
+        catch (Exception ex)
+        {
+            return new BrokerTradingSyncResult(false, ex.Message);
+        }
+    }
+
+    public IReadOnlyList<Fill> GetRecordedFills(AccountId accountId) =>
+        TryGetActiveKernel() is TradingKernel kernel
+            ? kernel.TradingCache.GetFills(accountId)
+            : [];
+
+    private static ManualTradingResult ResolveManualOrderResult(ITradingKernel kernel, OrderRequest request)
+    {
+        Order? match = kernel.Execution.GetOpenOrders()
+            .FirstOrDefault(o => o.ClientOrderId == request.ClientOrderId);
+        if (match is null && kernel.Execution is ExecutionEngine engine && request.AccountId is { } accountId)
+        {
+            match = engine.GetAllOrders(accountId)
+                .FirstOrDefault(o => o.ClientOrderId == request.ClientOrderId);
+        }
+
+        match ??= kernel.Execution.GetOrder(new OrderId(request.ClientOrderId.Value));
+        if (match is null)
+        {
+            return ManualTradingResult.Reject("ORDER_NOT_FOUND", "Order was not accepted into the trading core.");
+        }
+
+        return match.Status switch
+        {
+            OrderStatus.Denied or OrderStatus.Rejected =>
+                ManualTradingResult.Reject(
+                    "ORDER_REJECTED",
+                    match.RejectReason ?? match.Status.ToString()),
+            _ => ManualTradingResult.Accept(match.OrderId.Value),
+        };
+    }
+
+    private async Task<ManualTradingResult> TryCancelBrokerOnlyOrderAsync(
+        OrderId orderId,
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        if (_brokerRegistry is null || _brokerAccountCatalog is null
+            || !_brokerAccountCatalog.TryResolve(accountId, out var binding)
+            || !_brokerRegistry.TryGetExecution(binding.ExecutionClientId, out var execution))
+        {
+            return ManualTradingResult.Reject("ORDER_NOT_FOUND", "Order was not found in the session book.");
+        }
+
+        await execution.CancelOrderAsync(orderId, cancellationToken).ConfigureAwait(false);
+        return ManualTradingResult.Accept(orderId.Value);
     }
 
     public Abstractions.ITradingKernel? TryGetActiveKernel() =>

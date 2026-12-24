@@ -41,4 +41,10 @@ public sealed class FubonNeoOrderResultBook
             return _byClientOrderId.TryGetValue(clientOrderId, out var id) ? id : null;
         }
     }
+
+    public void RememberBrokerOnly(ClientOrderId? clientOrderId, FutOptOrderResult result)
+    {
+        var syntheticId = new OrderId($"broker:{result.orderNo}");
+        Remember(syntheticId, clientOrderId ?? new ClientOrderId(result.orderNo ?? syntheticId.Value), result);
+    }
 }

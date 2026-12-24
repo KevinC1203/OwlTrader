@@ -1,5 +1,6 @@
 namespace QuantTrading.Adapters.Fubon;
 
+using FubonNeo.Sdk;
 using QuantTrading.Abstractions;
 using DomainOrder = QuantTrading.Domain.Order;
 using QuantTrading.Domain;
@@ -87,7 +88,16 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     {
         if (!_book.TryGet(orderId, out var brokerResult) || brokerResult is null)
         {
-            return;
+            brokerResult = await TryResolveBrokerResultAsync(orderId, cancellationToken).ConfigureAwait(false);
+            if (brokerResult is null)
+            {
+                _publisher.PublishOutboundFailure(
+                    orderId,
+                    OrderStatus.PendingCancel,
+                    "Cancel failed: broker order handle is unknown.",
+                    brokerStatus: null);
+                return;
+            }
         }
 
         await _orderBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -124,7 +134,48 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     public async Task QueryOpenOrdersAsync(CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        _ = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        if (!response.isSuccess || response.data is null)
+        {
+            return;
+        }
+
+        foreach (var row in response.data)
+        {
+            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+            var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
+            _book.Remember(orderId, clientId, row);
+            _router.HandleOrderResult(row, isChanged: true);
+        }
+    }
+
+    private async Task<FutOptOrderResult?> TryResolveBrokerResultAsync(
+        OrderId orderId,
+        CancellationToken cancellationToken)
+    {
+        await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        if (!response.isSuccess || response.data is null)
+        {
+            return null;
+        }
+
+        foreach (var row in response.data)
+        {
+            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+            var match = string.Equals(row.orderNo, orderId.Value, StringComparison.Ordinal)
+                || string.Equals(clientId.Value, orderId.Value, StringComparison.Ordinal)
+                || _book.ResolveOrderId(clientId)?.Value == orderId.Value;
+            if (!match)
+            {
+                continue;
+            }
+
+            _book.Remember(orderId, clientId, row);
+            return row;
+        }
+
+        return null;
     }
 
     public async Task QueryPositionsAsync(CancellationToken cancellationToken)

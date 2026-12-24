@@ -56,6 +56,14 @@ public static class MultiBrokerLiveBootstrap
         BrokerLiveStartupValidator.ValidateMarginQuerySupport(catalog, marginCheckEnabled);
 
         var registry = new BrokerRuntimeRegistry();
+        var statusBridge = new LiveKernelOrderStatusBridge();
+        var holidays = TaifexHolidayCalendar.LoadFromFile(paths.TradingPaths.HolidayCalendarPath);
+        var calendar = new TaifexTradingCalendar(holidays);
+        var defaultSchedule = ProductSessionSchedule.FromTaifexStrings(["08:45", "13:45"], ["15:00", "05:00"]);
+        Func<TradingSessionKind> sessionKind = () =>
+            calendar.GetSessionKind(
+                new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
+                defaultSchedule);
         var registeredClients = new HashSet<BrokerClientId>();
         foreach (var broker in loaded.Brokers)
         {
@@ -71,7 +79,9 @@ public static class MultiBrokerLiveBootstrap
                 postExecutionIngress,
                 postMarketDataIngress,
                 fubonConnections,
-                specifications);
+                specifications,
+                statusBridge.TryGetStatus,
+                sessionKind);
         }
 
         var routingExecution = registry.CreateRoutingExecutionClient(catalog);
@@ -98,7 +108,10 @@ public static class MultiBrokerLiveBootstrap
             accountCatalog: catalog,
             requireAccountIdOnOrders: true,
             marginRiskSnapshotProvider: marginProvider,
-            accountRiskLimitsProvider: accountRiskLimits);
+            accountRiskLimitsProvider: accountRiskLimits,
+            sessionKind: sessionKind);
+
+        statusBridge.Bind(runtime.Kernel);
 
         return new Components(runtime, catalog, marketRouter, registry, marginProvider);
     }
@@ -110,7 +123,9 @@ public static class MultiBrokerLiveBootstrap
         Action<IExecutionIngressEvent> postExecutionIngress,
         Action<MarketDataEvent> postMarketDataIngress,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
-        IInstrumentSpecificationSource specifications)
+        IInstrumentSpecificationSource specifications,
+        Func<OrderId, OrderStatus?> tryGetCoreStatus,
+        Func<TradingSessionKind> sessionKind)
     {
         var clientId = broker.ClientId;
         if (string.Equals(broker.Adapter, "example", StringComparison.OrdinalIgnoreCase))
@@ -134,7 +149,7 @@ public static class MultiBrokerLiveBootstrap
         var router = new FubonNeoIngressRouter(
             publisher,
             book,
-            _ => null,
+            tryGetCoreStatus,
             fubonAccount.AccountId,
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
             postExecutionIngress);
@@ -145,7 +160,8 @@ public static class MultiBrokerLiveBootstrap
             publisher,
             router,
             postExecutionIngress,
-            specifications);
+            specifications,
+            sessionKind);
 
         var fubonQueries = new FubonNeoBrokerQueries(session);
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);

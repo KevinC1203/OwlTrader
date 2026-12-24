@@ -125,20 +125,20 @@ public sealed class MarketDataCatalogTests
         {
             DenyStockOrOption = symbol => symbol == "2330",
         };
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            trade.PlaceOrderAsync(
-                new ChartPlaceOrderRequest(
-                    "2330",
-                    "TWSE",
-                    "BUY",
-                    "MARKET",
-                    1m,
-                    null,
-                    null,
-                    "acct",
-                    "analyzer"),
-                CancellationToken.None));
-        Assert.Contains("REQ-013", ex.Message, StringComparison.Ordinal);
+        var result = await trade.PlaceOrderAsync(
+            new ChartPlaceOrderRequest(
+                "2330",
+                "TWSE",
+                "BUY",
+                "MARKET",
+                1m,
+                null,
+                null,
+                "acct",
+                "analyzer"),
+            CancellationToken.None);
+        Assert.False(result.Accepted);
+        Assert.Contains("REQ-013", result.Message ?? string.Empty, StringComparison.Ordinal);
     }
 
     private static FubonDirectoryEntry Future() =>
@@ -322,11 +322,33 @@ public sealed class MarketDataCatalogTests
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken) =>
+        public Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("should not submit");
 
-        public Task CancelManualOrderAsync(OrderId orderId, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public Task<ManualTradingResult> CancelManualOrderAsync(
+            OrderId orderId,
+            AccountId accountId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+
+        public Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
+            AccountId accountId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new BrokerTradingSyncResult(true));
+
+        public IReadOnlyList<Fill> GetRecordedFills(AccountId accountId) => [];
+
+        public bool IsRuntimeActive => false;
+
+        public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(
+            AccountId accountId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>([]);
+
+        public Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(
+            AccountId accountId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Fill>>([]);
 
         public IReadOnlyList<TradingAccountBinding> GetTradingAccounts() => [];
 

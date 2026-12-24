@@ -63,18 +63,29 @@ public sealed class LiveRuntime : IAsyncDisposable
         IAccountBindingCatalog? accountCatalog = null,
         bool requireAccountIdOnOrders = false,
         IMarginRiskSnapshotProvider? marginRiskSnapshotProvider = null,
-        IAccountRiskLimitsProvider? accountRiskLimitsProvider = null)
+        IAccountRiskLimitsProvider? accountRiskLimitsProvider = null,
+        Func<TradingSessionKind>? sessionKind = null)
     {
         ValidateLiveConfigOrThrow(config.ConfigPaths);
         var riskDocument = RiskLimitsFile.LoadRequired(config.ConfigPaths.RiskLimitsPath);
         var riskLimits = riskDocument.ToRiskLimits();
         var specs = TaifexInstrumentSpecificationSource.LoadFromFile(config.ConfigPaths.InstrumentsConfigPath);
+        var holidays = TaifexHolidayCalendar.LoadFromFile(config.ConfigPaths.HolidayCalendarPath);
+        var calendar = new TaifexTradingCalendar(holidays);
+        var rollover = TaifexContractRollover.Load(config.ConfigPaths.InstrumentsConfigPath, holidays);
+        var outrightResolver = new TaifexOutrightInstrumentResolver(rollover);
         var journal = new SqliteTradingEventJournal(config.EventJournalDbPath);
         var reconciliationOptions = config.ReconciliationOptions ?? ExecutionReconciliationOptions.GovernanceDefault;
+        var liveClock = new LiveClock();
+        var defaultSchedule = ProductSessionSchedule.FromTaifexStrings(["08:45", "13:45"], ["15:00", "05:00"]);
+        Func<TradingSessionKind> resolvedSessionKind = sessionKind ?? config.SessionKind ?? (() =>
+            calendar.GetSessionKind(
+                new UtcNanoseconds(liveClock.UtcNowNs),
+                defaultSchedule));
 
         var kernel = TradingKernel.Create(new TradingKernelOptions
         {
-            Clock = new LiveClock(),
+            Clock = liveClock,
             AccountId = config.AccountId,
             RiskLimits = riskLimits,
             AccountRiskLimitsProvider = accountRiskLimitsProvider,
@@ -82,7 +93,9 @@ public sealed class LiveRuntime : IAsyncDisposable
             ExecutionClient = executionClient,
             EventJournal = journal,
             InstrumentSpecifications = specs,
-            SessionKind = config.SessionKind,
+            OutrightInstrumentResolver = outrightResolver,
+            TradingDay = () => calendar.GetTradingDate(new UtcNanoseconds(liveClock.UtcNowNs)),
+            SessionKind = resolvedSessionKind,
             RequireVerifiedProducts = true,
             BrokerOrderQuery = brokerOrderQuery,
             ReconciliationOptions = reconciliationOptions,

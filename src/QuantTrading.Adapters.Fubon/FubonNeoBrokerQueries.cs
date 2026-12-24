@@ -6,7 +6,7 @@ using QuantTrading.Execution;
 using QuantTrading.Portfolio;
 using QuantTrading.Risk;
 
-public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQuery, IMarginRiskSnapshotProvider
+public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQuery, IMarginRiskSnapshotProvider, IBrokerWorkingOrderQuery, IBrokerFillHistoryQuery
 {
     private readonly FubonNeoSession _session;
     private readonly FubonNeoTokenBucket _queryBucket;
@@ -66,14 +66,94 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         {
             var lots = (decimal)row.tradableLot;
             var signed = row.buySell == BsAction.Sell ? -lots : lots;
+            decimal? avg = row.price is double entry ? (decimal)entry : null;
+            decimal? mark = decimal.TryParse(row.marketPrice, out var market) ? market : null;
             lines.Add(new BrokerPositionLine(
                 FubonNeoInstrumentCodec.FromBrokerSymbol(row.symbol, row.expiryDate),
                 signed,
-                IsSpread: false));
+                IsSpread: false,
+                AveragePrice: avg,
+                UnrealizedProfit: (decimal)row.profitOrLoss,
+                MarketPrice: mark));
         }
 
         return lines;
     }
+
+    public async Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryWorkingOrdersAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        _ = accountId;
+        await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "GetOrderResults");
+        if (response.data is null || response.data.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = new List<BrokerWorkingOrderSnapshot>();
+        foreach (var row in response.data)
+        {
+            if (!IsWorkingOrder(row))
+            {
+                continue;
+            }
+
+            var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(row.symbol, row.expiryDate);
+            var leaves = Math.Max(0, (row.lot ?? 0) - (row.filledLot ?? 0));
+            rows.Add(new BrokerWorkingOrderSnapshot(
+                BrokerOrderKey: row.orderNo ?? string.Empty,
+                ClientOrderId: string.IsNullOrWhiteSpace(row.userDef) ? null : new ClientOrderId(row.userDef),
+                InstrumentId: instrument,
+                Side: row.buySell == BsAction.Sell ? OrderSide.Sell : OrderSide.Buy,
+                Type: row.priceType == FutOptPriceType.Market ? "MARKET" : "LIMIT",
+                LeavesQuantity: leaves,
+                LimitPrice: row.price is double price ? (decimal)price : null,
+                Status: MapWorkingStatus(row.status ?? 0),
+                BrokerStatus: row.status ?? 0));
+        }
+
+        return rows;
+    }
+
+    public async Task<IReadOnlyList<Fill>> QueryRecentFillsAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        _ = accountId;
+        await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var taipei = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, taipei).ToString("yyyy/MM/dd", System.Globalization.CultureInfo.InvariantCulture);
+        var response = _session.Sdk.FutOpt.FilledHistory(_session.Account, FutOptMarketType.Future, today, today);
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "FilledHistory");
+        if (response.data is null || response.data.Count == 0)
+        {
+            return [];
+        }
+
+        var clock = () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
+        return response.data.Select(row => FubonNeoFillCodec.ToDomainFill(row, accountId, clock)).ToList();
+    }
+
+    private static bool IsWorkingOrder(FutOptOrderResult row)
+    {
+        var status = row.status ?? 0;
+        var leaves = (row.lot ?? 0) - (row.filledLot ?? 0);
+        return leaves > 0 && status is 10 or 4 or 8;
+    }
+
+    private static string MapWorkingStatus(int status) =>
+        status switch
+        {
+            10 => "Working",
+            4 or 8 => "Pending",
+            30 => "Canceled",
+            50 => "Filled",
+            90 => "Rejected",
+            _ => $"Status{status}",
+        };
 
     public MarginRiskSnapshot? TryGetSnapshot(AccountId accountId)
     {

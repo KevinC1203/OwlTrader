@@ -141,6 +141,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
                 var order = tradingCache.GetOrder(fill.OrderId);
                 var accountId = order?.AccountId ?? options.AccountId;
                 portfolioEngine.ApplyFill(accountId, fill);
+                tradingCache.RecordFill(accountId, fill);
                 options.OnFillAccepted?.Invoke(fill);
             },
             assertCoreThread: assertCore,
@@ -341,12 +342,51 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         }));
     }
 
+    public void ImportBrokerPositionsIfFlat(IReadOnlyList<BrokerPositionLine> brokerLines)
+    {
+        BrokerPositionImporter.TryImportIfLocalFlat(
+            TradingCache,
+            _portfolioEngine,
+            _accountId,
+            brokerLines,
+            () => new UtcNanoseconds(_clock.UtcNowNs));
+    }
+
+    public void ApplyBrokerPositionMarks(IReadOnlyList<BrokerPositionLine> brokerLines)
+    {
+        ArgumentNullException.ThrowIfNull(brokerLines);
+        foreach (var line in brokerLines)
+        {
+            if (line.SignedLots == 0 || line.IsSpread)
+            {
+                continue;
+            }
+
+            if (line.MarketPrice is decimal mark and > 0)
+            {
+                _portfolioEngine.MarkUnrealized(_accountId, line.InstrumentId, new Price(mark));
+            }
+
+            if (line.UnrealizedProfit is decimal pnl
+                && TradingCache.GetPosition(_accountId, line.InstrumentId) is { } position)
+            {
+                TradingCache.UpsertPosition(position with { UnrealizedPnL = new Money(pnl) });
+            }
+        }
+    }
+
     public async Task<PositionReconciliationService.Result> ReconcilePositionsAsync(
         IBrokerPositionQuery positionQuery,
         CancellationToken cancellationToken)
     {
         await FlushAsync(cancellationToken).ConfigureAwait(false);
-        var service = new StartupPositionReconciliation(TradingCache, Execution, positionQuery, _accountId);
+        var service = new StartupPositionReconciliation(
+            TradingCache,
+            Execution,
+            _portfolioEngine,
+            positionQuery,
+            _accountId,
+            () => new UtcNanoseconds(_clock.UtcNowNs));
         var result = await service.RunAsync(cancellationToken).ConfigureAwait(false);
         if (!result.IsAligned && result.HaltTrading)
         {

@@ -38,6 +38,60 @@ public sealed class CompositeBrokerOrderQuery : IBrokerOrderQuery
     }
 }
 
+public sealed class CompositeBrokerWorkingOrderQuery : IBrokerWorkingOrderQuery
+{
+    private readonly IReadOnlyDictionary<BrokerClientId, IBrokerWorkingOrderQuery> _queries;
+    private readonly IAccountBindingCatalog _catalog;
+
+    public CompositeBrokerWorkingOrderQuery(
+        IReadOnlyDictionary<BrokerClientId, IBrokerWorkingOrderQuery> queries,
+        IAccountBindingCatalog catalog)
+    {
+        _queries = queries;
+        _catalog = catalog;
+    }
+
+    public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryWorkingOrdersAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        if (!_catalog.TryResolve(accountId, out var binding)
+            || !_queries.TryGetValue(binding.ExecutionClientId, out var query))
+        {
+            return Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>(Array.Empty<BrokerWorkingOrderSnapshot>());
+        }
+
+        return query.QueryWorkingOrdersAsync(accountId, cancellationToken);
+    }
+}
+
+public sealed class CompositeBrokerFillHistoryQuery : IBrokerFillHistoryQuery
+{
+    private readonly IReadOnlyDictionary<BrokerClientId, IBrokerFillHistoryQuery> _queries;
+    private readonly IAccountBindingCatalog _catalog;
+
+    public CompositeBrokerFillHistoryQuery(
+        IReadOnlyDictionary<BrokerClientId, IBrokerFillHistoryQuery> queries,
+        IAccountBindingCatalog catalog)
+    {
+        _queries = queries;
+        _catalog = catalog;
+    }
+
+    public Task<IReadOnlyList<Fill>> QueryRecentFillsAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        if (!_catalog.TryResolve(accountId, out var binding)
+            || !_queries.TryGetValue(binding.ExecutionClientId, out var query))
+        {
+            return Task.FromResult<IReadOnlyList<Fill>>(Array.Empty<Fill>());
+        }
+
+        return query.QueryRecentFillsAsync(accountId, cancellationToken);
+    }
+}
+
 public sealed class CompositeBrokerPositionQuery : IBrokerPositionQuery
 {
     private readonly IReadOnlyDictionary<BrokerClientId, IBrokerPositionQuery> _queries;

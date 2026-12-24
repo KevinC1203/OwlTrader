@@ -8,6 +8,7 @@ public sealed class TradingCache
     private readonly Dictionary<OrderId, Order> _orders = new();
     private readonly Dictionary<(AccountId AccountId, InstrumentId InstrumentId), Position> _positions = new();
     private readonly Dictionary<AccountId, AccountSnapshot> _accounts = new();
+    private readonly List<(AccountId AccountId, Fill Fill)> _fills = [];
 
     public void UpsertOrder(Order order)
     {
@@ -29,6 +30,15 @@ public sealed class TradingCache
             .ToList();
 
     public IReadOnlyList<Order> GetAllOrders() => [.. _orders.Values];
+
+    public void RecordFill(AccountId accountId, Fill fill)
+    {
+        ArgumentNullException.ThrowIfNull(fill);
+        _fills.Add((accountId, fill));
+    }
+
+    public IReadOnlyList<Fill> GetFills(AccountId accountId) =>
+        _fills.Where(f => f.AccountId == accountId).Select(f => f.Fill).ToList();
 
     public void UpsertPosition(Position position)
     {
