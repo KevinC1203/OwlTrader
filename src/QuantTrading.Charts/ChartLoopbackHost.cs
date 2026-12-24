@@ -15,11 +15,9 @@ using System.Text.Json.Serialization;
 
 public sealed class ChartLoopbackHost : IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
+    private static readonly JsonSerializerOptions JsonOptions = ChartApiJson.Options;
+
+    private static IResult WriteJson(object? value) => Results.Json(value, JsonOptions);
 
     private readonly ChartReadService _read;
     private readonly ChartTradingService _trade;
@@ -103,7 +101,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 ParseInt(q["countBack"]),
                 ct,
                 q["session"]).ConfigureAwait(false);
-            return Results.Json(new { bars });
+            return WriteJson(new { bars });
         });
 
         app.MapGet("/api/bars/page", async (HttpContext http, CancellationToken ct) =>
@@ -117,13 +115,13 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 ParseInt(q["countBack"]) ?? 200,
                 ct,
                 q["session"]).ConfigureAwait(false);
-            return Results.Json(page);
+            return WriteJson(page);
         });
 
         app.MapGet("/api/symbols/search", (HttpContext http) =>
         {
             var q = http.Request.Query["q"].ToString();
-            return Results.Json(new { matches = _read.SearchSymbols(q) });
+            return WriteJson(new { matches = _read.SearchSymbols(q) });
         });
 
         app.MapPost("/api/trading/place", async (HttpContext http, CancellationToken ct) =>
@@ -140,7 +138,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 var result = await _trade.PlaceOrderAsync(request, ct).ConfigureAwait(false);
-                return Results.Json(new
+                return WriteJson(new
                 {
                     accepted = result.Accepted,
                     orderId = result.OrderId,
@@ -168,7 +166,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 var result = await _trade.CancelOrderAsync(request, ct).ConfigureAwait(false);
-                return Results.Json(new
+                return WriteJson(new
                 {
                     accepted = result.Accepted,
                     orderId = result.OrderId,
@@ -193,7 +191,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             var snapshot = await _trade
                 .GetSnapshotAsync(new QuantTrading.Domain.AccountId(accountId), ct)
                 .ConfigureAwait(false);
-            return Results.Json(new
+            return WriteJson(new
             {
                 orders = snapshot.Orders,
                 positions = snapshot.Positions,
@@ -261,7 +259,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         var secrets = _desktop.Secrets;
         var dialog = _desktop.FileDialog;
 
-        app.MapGet("/api/settings/manifest", () => Results.Json(settings.GetManifest()));
+        app.MapGet("/api/settings/manifest", () => WriteJson(settings.GetManifest()));
 
         app.MapGet("/api/settings/{document}", (string document) =>
         {
@@ -304,7 +302,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         app.MapGet("/api/settings/secrets/{connectionRef}", (string connectionRef) =>
-            Results.Json(settings.ReadSecretsMetadata(connectionRef, secrets)));
+            WriteJson(settings.ReadSecretsMetadata(connectionRef, secrets)));
 
         app.MapPut("/api/settings/secrets/{connectionRef}", async (string connectionRef, HttpContext http, CancellationToken ct) =>
         {
@@ -312,7 +310,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
                 settings.WriteSecrets(connectionRef, doc.RootElement, secrets);
-                return Results.Json(settings.ReadSecretsMetadata(connectionRef, secrets));
+                return WriteJson(settings.ReadSecretsMetadata(connectionRef, secrets));
             }
             catch (Exception ex)
             {
@@ -320,8 +318,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/runtime/status", () => Results.Json(runtime.GetStatus()));
-        app.MapGet("/api/runtime/accounts", () => Results.Json(new { accounts = runtime.ListAccounts() }));
+        app.MapGet("/api/runtime/status", () => WriteJson(runtime.GetStatus()));
+        app.MapGet("/api/runtime/accounts", () => WriteJson(new { accounts = runtime.ListAccounts() }));
 
         app.MapPut("/api/runtime/selected-account", async (HttpContext http, CancellationToken ct) =>
         {
@@ -336,7 +334,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 await runtime.StartDemoAsync(ct).ConfigureAwait(false);
-                return Results.Json(runtime.GetStatus());
+                return WriteJson(runtime.GetStatus());
             }
             catch (Exception ex)
             {
@@ -357,7 +355,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 await runtime.StartLiveAsync(useSample, ct).ConfigureAwait(false);
-                return Results.Json(runtime.GetStatus());
+                return WriteJson(runtime.GetStatus());
             }
             catch (Exception ex)
             {
@@ -370,7 +368,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 await runtime.StopAsync(ct).ConfigureAwait(false);
-                return Results.Json(runtime.GetStatus());
+                return WriteJson(runtime.GetStatus());
             }
             catch (Exception ex)
             {
@@ -383,7 +381,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 await runtime.StopAsync(ct).ConfigureAwait(false);
-                return Results.Json(runtime.GetStatus());
+                return WriteJson(runtime.GetStatus());
             }
             catch (Exception ex)
             {
@@ -403,7 +401,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 await runtime.TestConnectionAsync(body.ConnectionRef, ct).ConfigureAwait(false);
-                return Results.Json(new { ok = true });
+                return WriteJson(new { ok = true });
             }
             catch (Exception ex)
             {
@@ -423,7 +421,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 var result = await runtime.RunBacktestAsync(profile, ct).ConfigureAwait(false);
-                return Results.Json(result);
+                return WriteJson(result);
             }
             catch (Exception ex)
             {
@@ -431,10 +429,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/backtest/status", () => Results.Json(runtime.GetBacktestStatus()));
+        app.MapGet("/api/backtest/status", () => WriteJson(runtime.GetBacktestStatus()));
         var chartStrategies = new ChartStrategyService(settings, settings.Layout.RepoRoot, _trade);
 
-        app.MapGet("/api/chart/strategies", () => Results.Json(chartStrategies.GetBootstrapPayload()));
+        app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
 
         app.MapPut("/api/chart/strategies", async (HttpContext http, CancellationToken ct) =>
         {
@@ -444,7 +442,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     .ConfigureAwait(false)
                     ?? new ChartStrategyListDocument();
                 var saved = chartStrategies.SaveDocument(body);
-                return Results.Json(saved);
+                return WriteJson(saved);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or JsonException)
             {
@@ -457,7 +455,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 var payload = await chartStrategies.RunBacktestForEntryAsync(entryId, ct).ConfigureAwait(false);
-                return Results.Json(payload);
+                return WriteJson(payload);
             }
             catch (Exception ex)
             {
@@ -470,7 +468,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 var points = await chartStrategies.GetSignalsForEntryAsync(entryId, ct).ConfigureAwait(false);
-                return Results.Json(new { entryId, tradePoints = points });
+                return WriteJson(new { entryId, tradePoints = points });
             }
             catch (Exception ex)
             {
@@ -478,7 +476,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/catalog/import-profiles", () => Results.Json(new { profiles = runtime.ListImportProfiles() }));
+        app.MapGet("/api/catalog/import-profiles", () => WriteJson(new { profiles = runtime.ListImportProfiles() }));
 
         app.MapPost("/api/catalog/import", async (HttpContext http, CancellationToken ct) =>
         {
@@ -486,7 +484,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
                 var result = await runtime.ImportCatalogAsync(doc.RootElement, ct).ConfigureAwait(false);
-                return Results.Json(result);
+                return WriteJson(result);
             }
             catch (Exception ex)
             {
@@ -503,7 +501,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             var path = string.Equals(body?.Kind, "folder", StringComparison.OrdinalIgnoreCase)
                 ? dialog.OpenFolder(body?.Title)
                 : dialog.OpenFile(body?.Title, body?.Filter);
-            return Results.Json(new { path });
+            return WriteJson(new { path });
         });
     }
 
@@ -542,7 +540,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             return;
         }
 
-        app.MapGet("/api/marketdata/status", () => Results.Json(marketData.GetSessionStatus()));
+        app.MapGet("/api/marketdata/status", () => WriteJson(marketData.GetSessionStatus()));
 
         app.MapPost("/api/marketdata/session/start", async (HttpContext http, CancellationToken ct) =>
         {
@@ -557,7 +555,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
                 var options = runtime.BuildQuoteConnection(body.ConnectionRef);
                 await marketData.StartQuoteSessionAsync(options, ct).ConfigureAwait(false);
-                return Results.Json(marketData.GetSessionStatus());
+                return WriteJson(marketData.GetSessionStatus());
             }
             catch (Exception ex)
             {
@@ -570,7 +568,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 await marketData.StopQuoteSessionAsync(ct).ConfigureAwait(false);
-                return Results.Json(marketData.GetSessionStatus());
+                return WriteJson(marketData.GetSessionStatus());
             }
             catch (Exception ex)
             {
@@ -585,7 +583,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 var assetClass = http.Request.Query["assetClass"].ToString();
                 var query = http.Request.Query["q"].ToString();
                 var rows = await marketData.ListRemoteAsync(assetClass, query, ct).ConfigureAwait(false);
-                return Results.Json(new { instruments = rows });
+                return WriteJson(new { instruments = rows });
             }
             catch (Exception ex)
             {
@@ -593,7 +591,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/instruments/local", () => Results.Json(new { instruments = marketData.ListLocal() }));
+        app.MapGet("/api/instruments/local", () => WriteJson(new { instruments = marketData.ListLocal() }));
 
         app.MapPost("/api/instruments/adopt", async (HttpContext http, CancellationToken ct) =>
         {
@@ -608,7 +606,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest();
                 }
 
-                return Results.Json(marketData.Adopt(entry));
+                return WriteJson(marketData.Adopt(entry));
             }
             catch (Exception ex)
             {
@@ -625,7 +623,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 return Results.BadRequest("instrumentId and kind are required.");
             }
 
-            return Results.Json(marketData.GetCoverage(instrumentId, kind));
+            return WriteJson(marketData.GetCoverage(instrumentId, kind));
         });
 
         app.MapPost("/api/marketdata/backfill", async (HttpContext http, CancellationToken ct) =>
@@ -642,7 +640,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
-                return Results.Json(status);
+                return WriteJson(status);
             }
             catch (Exception ex)
             {
@@ -650,7 +648,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
-        app.MapGet("/api/marketdata/backfill/status", () => Results.Json(marketData.GetBackfillStatus()));
+        app.MapGet("/api/marketdata/backfill/status", () => WriteJson(marketData.GetBackfillStatus()));
 
         app.MapPost("/api/marketdata/subscribe", async (HttpContext http, CancellationToken ct) =>
         {

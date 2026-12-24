@@ -1,4 +1,5 @@
 import { getJson, sendJson } from './settingsApi';
+import { formatBacktestRanAtTaipei } from './chartStrategyMarkers';
 
 export type ChartStrategyEntry = {
   id: string;
@@ -224,8 +225,9 @@ export function mountStrategyListPanel(
     const limit = e.strategyParameters.limit ?? '20000';
     const accountId = e.accountId ?? callbacks.getAccountId() ?? '';
     const bt = e.lastBacktest;
+    const ranAtLabel = bt?.ranAtUtc ? formatBacktestRanAtTaipei(bt.ranAtUtc) : '尚未執行回測';
     const btLine = bt
-      ? `上次回測：成交 ${bt.fills} · 損益 ${bt.realizedPnL} · ${bt.ranAtUtc ?? ''}`
+      ? `上次回測：成交 ${bt.fills} · 損益 ${bt.realizedPnL} · ${ranAtLabel}`
       : '尚未執行回測';
 
     return `

@@ -66,9 +66,11 @@ public sealed class ChartStrategyService
         var catalog = LoadCatalogOptions();
         var backtest = new BacktestApplicationService(catalog);
         var result = await backtest.RunAsync(request, progress: null, cancellationToken).ConfigureAwait(false);
-        var tradePoints = ChartTradePointMapper.FromFills(
-            result.Fills.Where(f => f.InstrumentId.Value.Equals(entry.InstrumentId, StringComparison.OrdinalIgnoreCase)),
-            "backtest");
+        var tradePoints = ChartTradePointBarAligner.AlignAndSort(
+            ChartTradePointMapper.FromFills(
+                result.Fills.Where(f => f.InstrumentId.Value.Equals(entry.InstrumentId, StringComparison.OrdinalIgnoreCase)),
+                "backtest"),
+            entry.BarType);
 
         entry.LastBacktest = new ChartStrategyBacktestSummary
         {
@@ -109,9 +111,7 @@ public sealed class ChartStrategyService
             points.AddRange(livePoints);
         }
 
-        return points
-            .OrderBy(p => p.TimeUtcSeconds)
-            .ToList();
+        return ChartTradePointBarAligner.AlignAndSort(points, entry.BarType);
     }
 
     public static ChartStrategyEntry CreateDefaultEntry(string? instrumentId = "TX")
