@@ -3,6 +3,11 @@
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
     <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
+    <ProjectReference Include="..\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -10,5 +15,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="QuantTrading.Backtest" />
+    <InternalsVisibleTo Include="QuantTrading.Backtest.Tests" />
+    <InternalsVisibleTo Include="QuantTrading.Charts" />
+  </ItemGroup>
 
 </Project>

@@ -1,13 +1,25 @@
 namespace QuantTrading.Charts;
 
-public static class ChartStrategyCatalog
-{
-    public static IReadOnlyList<ChartRegisteredStrategyDto> RegisteredStrategies { get; } =
-    [
-        new("limit-on-first-trade", "Limit on first trade", "Places one limit buy on the first trade tick."),
-        new("limit-next-bar", "Limit next bar", "Alias of limit-on-first-trade for legacy profiles."),
-        new("noop", "No operation", "Subscribes to data without placing orders."),
-    ];
-}
+using QuantTrading.Strategy;
 
-public sealed record ChartRegisteredStrategyDto(string Id, string DisplayName, string Description);
+public static class ChartStrategyCatalogBridge
+{
+    public static IReadOnlyList<ChartRegisteredStrategyDto> FromCatalog(StrategyCatalog catalog) =>
+        catalog.Refresh().Select(Map).ToList();
+
+    private static ChartRegisteredStrategyDto Map(StrategyCatalogEntry entry) =>
+        new(
+            entry.Id,
+            entry.DisplayName,
+            entry.Description,
+            entry.IsScript,
+            entry.SourceFile,
+            entry.Parameters.Select(p => new ChartStrategyParameterDto(
+                p.Name,
+                p.DisplayName,
+                p.Kind.ToString(),
+                p.DefaultValue,
+                p.Min,
+                p.Max,
+                p.Step)).ToList());
+}

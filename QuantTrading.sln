@@ -81,6 +81,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Charts", "src\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Charts.Tests", "tests\QuantTrading.Charts.Tests\QuantTrading.Charts.Tests.csproj", "{66234EC3-107E-4C27-9597-95FBEF4DFA04}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuantTrading.Strategy.Tests", "tests\QuantTrading.Strategy.Tests\QuantTrading.Strategy.Tests.csproj", "{7C64C273-304B-4737-AF19-F509DA0F0419}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -503,6 +505,18 @@ Global
 		{66234EC3-107E-4C27-9597-95FBEF4DFA04}.Release|x64.Build.0 = Release|Any CPU
 		{66234EC3-107E-4C27-9597-95FBEF4DFA04}.Release|x86.ActiveCfg = Release|Any CPU
 		{66234EC3-107E-4C27-9597-95FBEF4DFA04}.Release|x86.Build.0 = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|x64.Build.0 = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Debug|x86.Build.0 = Debug|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|x64.ActiveCfg = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|x64.Build.0 = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|x86.ActiveCfg = Release|Any CPU
+		{7C64C273-304B-4737-AF19-F509DA0F0419}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -545,5 +559,6 @@ Global
 		{2B2BCE9D-0B83-4696-B833-1BA86FF1C3BA} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{AD200EDD-9BFF-4CE9-80FF-85E2CDEEFA8B} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{66234EC3-107E-4C27-9597-95FBEF4DFA04} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{7C64C273-304B-4737-AF19-F509DA0F0419} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

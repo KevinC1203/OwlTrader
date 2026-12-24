@@ -1,25 +1,34 @@
 namespace QuantTrading.Charts;
 
 using System.Globalization;
-using System.Text.Json;
+using QuantTrading.Abstractions;
 using QuantTrading.Application;
+using QuantTrading.Backtest.BarHistorical;
+using QuantTrading.Backtest.BarMode;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
+using QuantTrading.Strategy;
 
 public sealed class ChartStrategyService
 {
     private readonly DesktopSettingsService _settings;
     private readonly string _repoRoot;
     private readonly ChartTradingService? _trading;
+    private readonly StrategyCatalog _catalog;
+    private readonly ParquetDataCatalog _dataCatalog;
 
     public ChartStrategyService(
         DesktopSettingsService settings,
         string repoRoot,
+        IDataCatalog catalog,
+        StrategyCatalog strategyCatalog,
         ChartTradingService? trading = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _repoRoot = repoRoot ?? throw new ArgumentNullException(nameof(repoRoot));
+        _dataCatalog = catalog as ParquetDataCatalog ?? new ParquetDataCatalog(LoadCatalogOptions());
+        _catalog = strategyCatalog;
         _trading = trading;
     }
 
@@ -30,7 +39,7 @@ public sealed class ChartStrategyService
         var document = LoadDocument();
         return new
         {
-            registeredStrategies = ChartStrategyCatalog.RegisteredStrategies,
+            registeredStrategies = ChartStrategyCatalogBridge.FromCatalog(_catalog),
             document,
         };
     }
@@ -62,24 +71,49 @@ public sealed class ChartStrategyService
         var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
 
-        var request = BuildBacktestRequest(entry);
-        var catalog = LoadCatalogOptions();
-        var backtest = new BacktestApplicationService(catalog);
-        var result = await backtest.RunAsync(request, progress: null, cancellationToken).ConfigureAwait(false);
+        var strategy = _catalog.Create(entry.StrategyId, entry.StrategyParameters)
+            ?? throw new InvalidOperationException($"Strategy '{entry.StrategyId}' was not found.");
+
+        strategy.MaxBarsBack = entry.MaxBarsBack;
+
+        var (start, end) = ResolveTimeRange(entry);
+        var loader = new BarHistoricalLoader(_dataCatalog);
+        var engine = new BarModeStrategyBacktestEngine(loader);
+        var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
+        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
+            ? entry.InstrumentId
+            : entry.ExecutionInstrumentId;
+
+        var barResult = await engine.RunAsync(new BarModeBacktestRequest
+        {
+            Strategy = strategy,
+            Data1 = new BarDataSeriesConfig(entry.InstrumentId, entry.BarType, entry.Session),
+            ReferenceSeries = reference,
+            StartInclusive = start,
+            EndExclusive = end,
+            MaxLoadedBars = string.Equals(entry.DataLoadMode, "barCount", StringComparison.OrdinalIgnoreCase)
+                ? entry.MaxLoadedBars
+                : null,
+            InitialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture),
+            CommissionPerUnit = entry.CommissionPerUnit,
+            SlippagePerUnit = entry.SlippagePerUnit,
+            PointValueTwd = entry.PointValueTwd,
+            DefaultOrderQuantity = entry.LotSize,
+            InstrumentIdForFills = execSymbol,
+        }, cancellationToken).ConfigureAwait(false);
+
         var tradePoints = ChartTradePointBarAligner.AlignAndSort(
-            ChartTradePointMapper.FromFills(
-                result.Fills.Where(f => f.InstrumentId.Value.Equals(entry.InstrumentId, StringComparison.OrdinalIgnoreCase)),
-                "backtest"),
+            ChartTradePointMapper.FromFills(barResult.Fills, "backtest"),
             entry.BarType);
 
         entry.LastBacktest = new ChartStrategyBacktestSummary
         {
-            Orders = result.Orders.Count,
-            Fills = result.Fills.Count,
-            RealizedPnL = result.RealizedPnL.Value,
-            TotalFees = result.TotalFees.Value,
+            Orders = barResult.Fills.Count,
+            Fills = barResult.Fills.Count,
+            RealizedPnL = barResult.RealizedPnL,
+            TotalFees = barResult.TotalFees,
             RanAtUtc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-            Warnings = result.Warnings,
+            Warnings = barResult.Warnings,
         };
         entry.CachedTradePoints = tradePoints.ToList();
         SaveDocument(document);
@@ -89,7 +123,6 @@ public sealed class ChartStrategyService
             entryId,
             summary = entry.LastBacktest,
             tradePoints,
-            manifest = result.ReproducibilityManifest,
         };
     }
 
@@ -121,27 +154,40 @@ public sealed class ChartStrategyService
         {
             Id = id,
             DisplayName = $"策略 {id[..6]}",
-            StrategyId = "limit-on-first-trade",
-            StrategyParameters = new Dictionary<string, string>(StringComparer.Ordinal) { ["limit"] = "20000" },
+            StrategyId = "sma-cross",
+            StrategyParameters = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["FastLength"] = "10",
+                ["SlowLength"] = "30",
+            },
             InstrumentId = instrumentId ?? "TX",
-            BarType = "1m",
+            BarType = "5m",
             Session = "regular",
+            MaxBarsBack = 50,
         };
     }
 
     private ChartStrategyListDocument NormalizeDocument(ChartStrategyListDocument document)
     {
-        document.Version = 1;
+        document.Version = 2;
         document.Entries ??= [];
         foreach (var entry in document.Entries)
         {
             entry.StrategyParameters ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            entry.ReferenceSeries ??= [];
             entry.BarType = string.IsNullOrWhiteSpace(entry.BarType) ? "1m" : entry.BarType.Trim();
             entry.Session = string.IsNullOrWhiteSpace(entry.Session) ? "regular" : entry.Session.Trim();
             if (entry.LotSize <= 0)
             {
                 entry.LotSize = 1;
             }
+
+            if (entry.MaxBarsBack <= 0)
+            {
+                entry.MaxBarsBack = 50;
+            }
+
+            entry.VirtualPosition ??= new ChartVirtualPositionDto();
         }
 
         if (document.SelectedEntryId is not null
@@ -153,36 +199,28 @@ public sealed class ChartStrategyService
         return document;
     }
 
-    private BacktestRequest BuildBacktestRequest(ChartStrategyEntry entry)
+    private (UtcNanoseconds Start, UtcNanoseconds End) ResolveTimeRange(ChartStrategyEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.StartDateTaipei) || string.IsNullOrWhiteSpace(entry.EndDateTaipei))
+        if (string.Equals(entry.DataLoadMode, "barCount", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Backtest start and end dates are required.");
+            var end = new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
+            var start = new UtcNanoseconds(end.Value - (long)TimeSpan.FromDays(180).TotalMilliseconds * 1_000_000L);
+            return (start, end);
         }
 
-        var start = TaipeiDateToUtcNs(entry.StartDateTaipei, endOfDayExclusive: false);
-        var end = TaipeiDateToUtcNs(entry.EndDateTaipei, endOfDayExclusive: true);
-        if (end.Value <= start.Value)
+        if (string.IsNullOrWhiteSpace(entry.StartDateTaipei) || string.IsNullOrWhiteSpace(entry.EndDateTaipei))
+        {
+            throw new InvalidOperationException("Backtest start and end dates are required for date-range mode.");
+        }
+
+        var startNs = TaipeiDateToUtcNs(entry.StartDateTaipei, endOfDayExclusive: false);
+        var endNs = TaipeiDateToUtcNs(entry.EndDateTaipei, endOfDayExclusive: true);
+        if (endNs.Value <= startNs.Value)
         {
             throw new InvalidOperationException("Backtest end date must be on or after the start date.");
         }
 
-        return new BacktestRequest
-        {
-            StrategyId = new StrategyId(entry.StrategyId),
-            StrategyParameters = entry.StrategyParameters,
-            Instruments = [new InstrumentId(entry.InstrumentId)],
-            BarTypes = [ChartBarMapper.IntervalToBarType(entry.BarType)],
-            StartInclusive = start,
-            EndExclusive = end,
-            InitialCapital = new Money(decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture)),
-            AccountCurrency = entry.AccountCurrency,
-            FeeModelConfiguration = entry.FeeModelConfiguration,
-            SlippageModelConfiguration = entry.SlippageModelConfiguration,
-            FillModelConfiguration = entry.FillModelConfiguration,
-            DataManifestVersion = entry.DataManifestVersion,
-            RandomSeed = entry.RandomSeed,
-        };
+        return (startNs, endNs);
     }
 
     private DataCatalogOptions LoadCatalogOptions()

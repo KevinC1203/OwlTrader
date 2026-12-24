@@ -15,7 +15,10 @@ public sealed class ChartStrategyServiceTests
         {
             var layout = new DesktopConfigLayout(root, repoRoot);
             var settings = new DesktopSettingsService(layout);
-            var service = new ChartStrategyService(settings, repoRoot);
+            var catalog = new QuantTrading.DataCatalog.ParquetDataCatalog(
+                QuantTrading.Application.CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot));
+            var strategyCatalog = new QuantTrading.Strategy.StrategyCatalog();
+            var service = new ChartStrategyService(settings, repoRoot, catalog, strategyCatalog);
 
             var entry = ChartStrategyService.CreateDefaultEntry("TX");
             entry.StartDateTaipei = "2026-01-01";
@@ -31,7 +34,7 @@ public sealed class ChartStrategyServiceTests
 
             Assert.Single(reloaded.Entries);
             Assert.Equal(entry.Id, reloaded.SelectedEntryId);
-            Assert.Equal("limit-on-first-trade", reloaded.Entries[0].StrategyId);
+            Assert.Equal("sma-cross", reloaded.Entries[0].StrategyId);
             Assert.True(File.Exists(layout.ChartStrategiesPath));
             using var json = JsonDocument.Parse(File.ReadAllText(layout.ChartStrategiesPath));
             Assert.True(json.RootElement.TryGetProperty("entries", out var entries) && entries.GetArrayLength() == 1);
