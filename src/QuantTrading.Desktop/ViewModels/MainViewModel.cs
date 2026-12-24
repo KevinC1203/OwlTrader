@@ -29,11 +29,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         TradingApplicationService tradingService,
         CatalogImportApplicationService importService,
         IEnumerable<MarketDataImportProfile> importProfiles,
-        IEnumerable<InstrumentOption> importInstruments)
+        IEnumerable<InstrumentOption> importInstruments,
+        ChartPanelViewModel chartPanel)
     {
         _backtestService = backtestService;
         _tradingService = tradingService;
         _importService = importService;
+        ChartPanel = chartPanel;
         Accounts = [];
         ImportProfiles = new ObservableCollection<MarketDataImportProfile>(importProfiles);
         ImportInstruments = new ObservableCollection<InstrumentOption>(importInstruments);
@@ -49,6 +51,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ChartPanelViewModel ChartPanel { get; }
 
     public ObservableCollection<AccountOption> Accounts { get; }
 
@@ -99,6 +103,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             if (SetField(ref _selectedAccount, value))
             {
+                ChartPanel.SetSelectedAccountId(value?.AccountId.Value);
                 ((RelayCommand)SubscribeSampleMarketDataCommand).RaiseCanExecuteChanged();
                 ((RelayCommand)SubmitSampleOrderCommand).RaiseCanExecuteChanged();
             }

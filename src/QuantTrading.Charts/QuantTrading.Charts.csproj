@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuantTrading.Abstractions\QuantTrading.Abstractions.csproj" />
+    <ProjectReference Include="..\QuantTrading.Application\QuantTrading.Application.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+    <ProjectReference Include="..\QuantTrading.DataEngine\QuantTrading.DataEngine.csproj" />
+    <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

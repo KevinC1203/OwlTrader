@@ -121,7 +121,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
             throw new InvalidOperationException("AccountId is required for multi-account live trading.");
         }
 
-        var kernel = (_simulation?.Kernel ?? _live?.Kernel)
+        var kernel = TryGetActiveKernel()
             ?? throw new InvalidOperationException("No runtime is active.");
         kernel.Post(new SubmitOrderCommand
         {
@@ -132,26 +132,42 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return kernel.FlushAsync(cancellationToken);
     }
 
+    public Task CancelManualOrderAsync(OrderId orderId, CancellationToken cancellationToken)
+    {
+        var kernel = TryGetActiveKernel()
+            ?? throw new InvalidOperationException("No runtime is active.");
+        kernel.Post(new CancelOrderCommand
+        {
+            OrderId = orderId,
+            CorrelationId = Guid.NewGuid(),
+            CommandTimestampNs = kernel.Clock.UtcNowNs,
+        });
+        return kernel.FlushAsync(cancellationToken);
+    }
+
+    public Abstractions.ITradingKernel? TryGetActiveKernel() =>
+        _simulation?.Kernel ?? _live?.Kernel;
+
     public IReadOnlyList<TradingAccountBinding> GetTradingAccounts() =>
         _accountCatalog?.List() ?? [];
 
     public IReadOnlyList<Position> GetPositions(AccountId accountId)
     {
-        var kernel = (_simulation?.Kernel ?? _live?.Kernel)
+        var kernel = TryGetActiveKernel()
             ?? throw new InvalidOperationException("No runtime is active.");
         return kernel.Portfolio.GetPositions(accountId);
     }
 
     public AccountSnapshot? GetAccountSnapshot(AccountId accountId)
     {
-        var kernel = (_simulation?.Kernel ?? _live?.Kernel)
+        var kernel = TryGetActiveKernel()
             ?? throw new InvalidOperationException("No runtime is active.");
         return kernel.Portfolio.GetAccount(accountId);
     }
 
     public IReadOnlyList<Order> GetOpenOrders(AccountId accountId)
     {
-        var kernel = (_simulation?.Kernel ?? _live?.Kernel)
+        var kernel = TryGetActiveKernel()
             ?? throw new InvalidOperationException("No runtime is active.");
         return kernel.Execution is ExecutionEngine engine
             ? engine.GetOpenOrders(accountId)
