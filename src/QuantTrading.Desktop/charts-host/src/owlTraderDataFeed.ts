@@ -13,7 +13,7 @@ function apiBase(): string {
   const fromWindow = (globalThis as { __OWL_CHART_API__?: string }).__OWL_CHART_API__;
   if (fromWindow) return fromWindow.replace(/\/$/, '');
   const params = new URLSearchParams(globalThis.location.search);
-  return (params.get('api') ?? 'http://127.0.0.1:8765').replace(/\/$/, '');
+  return (params.get('api') ?? globalThis.location.origin).replace(/\/$/, '');
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {

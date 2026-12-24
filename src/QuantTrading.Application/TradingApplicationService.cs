@@ -71,7 +71,13 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return StartMultiBrokerAsync(paths, cancellationToken);
     }
 
-    public async Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken)
+    public Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken) =>
+        StartMultiBrokerAsync(paths, fubonConnections: null, cancellationToken);
+
+    public async Task StartMultiBrokerAsync(
+        MultiBrokerApplicationPaths paths,
+        IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(paths);
         await StopAsync(cancellationToken).ConfigureAwait(false);
@@ -90,7 +96,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
             },
         };
 
-        var fubonConnections = ResolveFubonConnections(paths);
+        fubonConnections ??= ResolveFubonConnections(paths);
         var components = MultiBrokerLiveBootstrap.Create(
             livePaths,
             new Strategies.NoOpLiveStrategy(),
@@ -122,6 +128,50 @@ public sealed class TradingApplicationService : ITradingApplicationService
         {
             _live.EnableTradingAfterReconcile();
         }
+    }
+
+    public bool IsRuntimeActive => TryGetActiveKernel() is not null;
+
+    public Task StartLocalLiveAsync(
+        MultiBrokerApplicationPaths paths,
+        Func<string, string, string?> readSecret,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(readSecret);
+        var connections = DesktopFubonCredentialAssembler.BuildFromLocalConfig(
+            paths.BrokersJsonPath,
+            paths.AccountsJsonPath,
+            readSecret);
+        return StartMultiBrokerAsync(paths, connections, cancellationToken);
+    }
+
+    public Task TestLocalFubonConnectionAsync(
+        string brokersJsonPath,
+        string connectionRef,
+        Func<string, string, string?> readSecret,
+        CancellationToken cancellationToken)
+    {
+        var options = DesktopFubonCredentialAssembler.BuildForConnectionRef(
+            brokersJsonPath,
+            connectionRef,
+            readSecret);
+        return TestFubonConnectionAsync(options, cancellationToken);
+    }
+
+    public Task TestFubonConnectionAsync(FubonNeoConnectionOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.ValidateOrThrow();
+        return Task.Run(
+            () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var session = new FubonNeoSession(options);
+                session.Connect();
+                session.Disconnect();
+            },
+            cancellationToken);
     }
 
     public Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken)

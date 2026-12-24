@@ -1,22 +1,38 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>OwlTrader Charts</title>
-    <style>
-      html,
-      body,
-      #terminal {
-        margin: 0;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-      }
-    </style>
+    <title>OwlTrader</title>
+    <link rel="stylesheet" href="/src/shell.css" />
   </head>
   <body>
-    <div id="terminal"></div>
+    <div id="shell" class="oac-widget owl-shell">
+      <nav class="owl-nav" id="nav">
+        <div class="owl-brand">OwlTrader</div>
+        <button type="button" class="oac-btn owl-nav-btn" data-page="chart" aria-pressed="true">圖表</button>
+        <button type="button" class="oac-btn owl-nav-btn" data-page="login">登入</button>
+        <button type="button" class="oac-btn owl-nav-btn" data-page="backtest">回測</button>
+        <button type="button" class="oac-btn owl-nav-btn" data-page="instruments">商品</button>
+        <button type="button" class="oac-btn owl-nav-btn" data-page="system">系統</button>
+        <div class="owl-status" id="shell-status">就緒</div>
+      </nav>
+      <main class="owl-main">
+        <section class="owl-page" data-page="chart" id="page-chart">
+          <div class="owl-chart-toolbar">
+            <label>帳號
+              <select id="chart-account"></select>
+            </label>
+            <label class="owl-check"><input type="checkbox" id="chart-armed" /> Arm chart orders</label>
+          </div>
+          <div id="terminal"></div>
+        </section>
+        <section class="owl-page owl-hidden" data-page="login" id="page-login"></section>
+        <section class="owl-page owl-hidden" data-page="backtest" id="page-backtest"></section>
+        <section class="owl-page owl-hidden" data-page="instruments" id="page-instruments"></section>
+        <section class="owl-page owl-hidden" data-page="system" id="page-system"></section>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

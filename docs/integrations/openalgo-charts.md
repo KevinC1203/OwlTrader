@@ -1,11 +1,12 @@
 # OpenAlgo Charts (Desktop embed)
 
-Status: integration scaffold for OwlTrader Desktop (not a full charting workstation; see [ARCHITECTURE.md](../ARCHITECTURE.md) MVP boundary).
+Status: Desktop shell for OwlTrader. Charting remains the OpenAlgo widget; login, backtest, instruments, and system settings share the same WebView2 page.
 
 ## Upstream
 
 - Library: [marketcalls/openalgo-charts](https://github.com/marketcalls/openalgo-charts) **2.7.5** (Apache-2.0)
 - Host UI: `createWidget` + trade tier (`OrderEngine` / chart `trading` layer)
+- Settings chrome uses `widgetTokens` / `applyTokens` / `injectWidgetStyles` (`--oac-*`)
 - License text: see [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES.md)
 
 ## Build
@@ -20,15 +21,36 @@ CI runs the same step before `dotnet build`. Output lands in `charts-host/dist/`
 
 ## Runtime architecture
 
-1. `ChartLoopbackHost` (Kestrel on `127.0.0.1`, random port) serves static `dist/` and JSON/SSE APIs.
-2. WebView2 loads `index.html`, which boots the widget and `OwlTraderDataFeed` / `OwlTraderOrderFeed` adapters.
-3. Data:
+1. Desktop starts `ChartLoopbackHost` on `127.0.0.1` (random port) and loads the fullscreen WebView2 shell.
+2. The shell serves `dist/` plus chart, settings, runtime, backtest, import, and native file-dialog APIs.
+3. Chart data:
    - **History**: `ParquetDataCatalog` via `GET /api/bars`
    - **Live**: `IMarketDataView.GetLastBar` polled on the chart hub (~300ms) → `GET /api/stream/bars` (SSE)
 4. Trading:
    - Orders go through `TradingApplicationService.SubmitManualOrderAsync` / `CancelManualOrderAsync` only.
-   - Default **analyzer** mode + optional WPF gate checkbox (“Arm chart orders”).
+   - Default **analyzer** mode + optional chart-toolbar gate (“Arm chart orders”).
    - MVP supports **MARKET** and **LIMIT** only (no SL/SL-M/bracket/modify).
+
+## Local settings directory
+
+Default root: `%LocalAppData%/OwlTrader/config/` (`DesktopConfigLayout.DefaultRootDirectory()`).
+
+On first launch the host copies repository templates into this directory. Later UI reads and writes stay in the local directory.
+
+| File | Purpose |
+|------|---------|
+| `brokers.json` | Broker client, adapter, `connectionRef`, optional `fubonAccount` identifiers |
+| `accounts.json` | Account binding |
+| `runtime.json` | Bar convention and staleness |
+| `catalog.json` | Catalog root; `instrumentsConfigPath` points at the local overlay |
+| `risk.limits.json` | Live risk limits (`RiskLimitsFile.LoadRequired`) |
+| `execution-reconciliation.json` | Reconciliation bounds |
+| `instruments.taifex.json` | Local instruments overlay (REQ-000). The repository file is import-only. |
+| `backtest.profile.json` | Last backtest form values |
+
+Passwords, certificate passwords, and API keys are stored in Windows Credential Manager under `OwlTrader/Fubon/{connectionRef}/{field}`. They are never written to the repository. Linux CI uses an in-memory secret store.
+
+Live start from the local directory refuses to run when required runtime/risk/broker fields are missing or any overlay product has `verified: false`. The UI surfaces those errors and does not invent defaults.
 
 ## Loopback API (local only)
 
@@ -37,20 +59,31 @@ CI runs the same step before `dotnet build`. Output lands in `charts-host/dist/`
 | GET | `/api/config` | Default symbol/exchange/tickSize |
 | GET | `/api/bars` | Historical OHLCV (`time` = UTC seconds) |
 | GET | `/api/bars/page` | Paged history |
-| GET | `/api/symbols/search?q=` | Instrument search (from `instruments.taifex.json`) |
+| GET | `/api/symbols/search?q=` | Instrument search (from the local instruments overlay) |
 | GET | `/api/stream/bars` | SSE live bar updates |
 | GET | `/api/trading/snapshot?accountId=` | Open orders + positions for chart lines |
 | POST | `/api/trading/place` | Place order (maps to domain `OrderRequest`) |
 | POST | `/api/trading/cancel` | Cancel by domain `OrderId` |
+| GET | `/api/settings/manifest` | Local path and live-gate status |
+| GET/PUT | `/api/settings/{document}` | brokers, accounts, runtime, catalog, risk, reconciliation, instruments, backtest.profile |
+| GET/PUT | `/api/settings/secrets/{connectionRef}` | Masked secret metadata / Credential Manager update |
+| POST | `/api/runtime/live/start` \| `/api/runtime/stop` | Live or stop |
+| POST | `/api/runtime/demo/start` | Multi-account example demo |
+| PUT | `/api/runtime/selected-account` | Chart account |
+| POST | `/api/backtest/run` | Run backtest from the saved profile |
+| POST | `/api/catalog/import` | Catalog import |
+| POST | `/api/dialog/open-file` | Native certificate/CSV/folder picker |
 
 ## Desktop usage
 
-1. Start simulation or multi-account demo (same as existing MVP buttons).
-2. Select an account in the combo box (feeds chart account id).
-3. Click **Start chart host**, then use the embedded terminal.
+1. Launch OwlTrader Desktop. The chart host starts automatically.
+2. Fill login, instruments, and system settings in the shell. Save before starting Live.
+3. Use **啟動 Live** only after overlay products are verified and required files pass validation.
+4. Select the chart account in the chart toolbar.
 
 ## Known limits
 
 - Intervals: catalog/live path is **1m** only until additional bar types are specified.
 - Order amend/replace and stop types are rejected at the adapter (REQ-002 MVP).
 - WebView2 requires a Windows desktop runtime; Linux CI compiles but does not host WebView2.
+- Changing `catalog.json` takes effect for chart history after the Desktop host is restarted.
