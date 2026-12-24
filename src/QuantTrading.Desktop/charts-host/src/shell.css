@@ -1016,6 +1016,18 @@ body,
   background: var(--oac-elev, #222833);
 }
 
+.owl-optimizer-modal {
+  z-index: 10000;
+}
+
+.owl-optimization-report-modal {
+  z-index: 10020;
+}
+
+.owl-backtest-report-modal {
+  z-index: 10030;
+}
+
 .owl-backtest-report-dialog {
   width: min(1120px, 96vw);
   max-height: 82vh;
@@ -1071,10 +1083,45 @@ body,
   text-align: right;
 }
 
+.owl-report-summary-table th {
+  color: #94a3b8;
+  background: #161b22;
+}
+
+.owl-report-summary-table td {
+  color: #e2e8f0;
+}
+
 .owl-report-summary-table th:first-child,
 .owl-report-summary-table td:first-child {
   text-align: left;
-  color: #8b949e;
+  color: #94a3b8;
+}
+
+.owl-report-summary-table td.owl-pnl--pos,
+.owl-report-table td.owl-pnl--pos,
+.owl-optimizer-table td.owl-pnl--pos {
+  color: #3dd68c;
+}
+
+.owl-report-summary-table td.owl-pnl--neg,
+.owl-report-table td.owl-pnl--neg,
+.owl-optimizer-table td.owl-pnl--neg {
+  color: #f07178;
+}
+
+.owl-backtest-report-modal .owl-optimizer-table th,
+.owl-optimization-report-modal .owl-optimizer-table th,
+.owl-backtest-report-modal .owl-report-table th,
+.owl-optimization-report-modal .owl-report-table th {
+  color: #94a3b8;
+}
+
+.owl-backtest-report-modal .owl-optimizer-table td,
+.owl-optimization-report-modal .owl-optimizer-table td,
+.owl-backtest-report-modal .owl-report-table td,
+.owl-optimization-report-modal .owl-report-table td {
+  color: #e2e8f0;
 }
 
 .owl-report-equity-chart {
@@ -1136,10 +1183,36 @@ body,
   overflow-x: auto;
 }
 
+.owl-optimizer-results-table {
+  width: 100%;
+  max-width: 100%;
+}
+
+.owl-optimizer-results-table .owl-optimizer-table {
+  min-width: 0;
+  width: 100%;
+}
+
+.owl-optimizer-results-table .owl-optimizer-table td:nth-child(2) {
+  max-width: 9.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .owl-optimizer-results-table .owl-optimizer-table th:last-child,
 .owl-optimizer-results-table .owl-optimizer-table td:last-child {
-  min-width: 5.5rem;
-  padding-right: 10px;
+  width: 4.75rem;
+  min-width: 4.75rem;
+  max-width: 4.75rem;
+  padding: 4px 6px;
+  box-sizing: border-box;
+}
+
+.owl-optimizer-results-table .owl-optimizer-table td:last-child .oac-btn {
+  width: 100%;
+  padding: 2px 4px;
+  font-size: 10px;
+  white-space: nowrap;
 }
 
 .owl-optimization-report-table .owl-optimizer-table {
@@ -1175,6 +1248,10 @@ body,
 
 .owl-opt-bar--profit {
   background: #3dd68c;
+}
+
+.owl-opt-bar--neg {
+  background: #ef4444;
 }
 
 .owl-opt-bar--dd {

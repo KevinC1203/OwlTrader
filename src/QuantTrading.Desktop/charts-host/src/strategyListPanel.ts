@@ -178,7 +178,18 @@ export function mountStrategyListPanel(
         await persist();
       }
     },
-    onOpenBacktestReport: async (entry) => {
+    onOpenBacktestReport: async (entry, parameters) => {
+      const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) {
+        strategyDoc.entries[idx] = {
+          ...strategyDoc.entries[idx],
+          strategyParameters: { ...parameters },
+        };
+        await persist();
+        const updated = strategyDoc.entries[idx];
+        await runBacktest(updated);
+        return;
+      }
       await backtestReportModal.open(entry, lastBacktestReport);
     },
   });

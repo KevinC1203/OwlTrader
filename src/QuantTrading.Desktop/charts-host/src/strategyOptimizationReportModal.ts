@@ -1,3 +1,4 @@
+import { bringModalToFront } from './modalStack';
 import { getJson } from './settingsApi';
 import type { ChartStrategyEntry } from './strategyListPanel';
 import {
@@ -41,7 +42,10 @@ export type OptimizationReportCache = {
 
 export type StrategyOptimizationReportModalOptions = {
   onApplyParameters: (entry: ChartStrategyEntry, parameters: Record<string, string>) => Promise<void>;
-  onOpenBacktestReport: (entry: ChartStrategyEntry) => Promise<void>;
+  onOpenBacktestReport: (
+    entry: ChartStrategyEntry,
+    parameters: Record<string, string>,
+  ) => Promise<void>;
 };
 
 type SortKey = keyof OptimizationReportRow | 'params';
@@ -85,9 +89,10 @@ export function mountStrategyOptimizationReportModal(
       .map((r) => {
         const pw = (Math.abs(r.netProfit) / maxProfit) * 100;
         const dw = (r.maxDrawdown / maxDd) * 100;
+        const profitClass = r.netProfit >= 0 ? 'owl-opt-bar--profit' : 'owl-opt-bar--neg';
         return `<div class="owl-opt-bar-row">
           <span class="owl-opt-bar-label">#${r.rank}</span>
-          <span class="owl-opt-bar-track"><span class="owl-opt-bar owl-opt-bar--profit" style="width:${pw.toFixed(1)}%"></span></span>
+          <span class="owl-opt-bar-track"><span class="owl-opt-bar ${profitClass}" style="width:${pw.toFixed(1)}%"></span></span>
           <span class="owl-opt-bar-track"><span class="owl-opt-bar owl-opt-bar--dd" style="width:${dw.toFixed(1)}%"></span></span>
         </div>`;
       })
@@ -128,7 +133,7 @@ export function mountStrategyOptimizationReportModal(
       <button type="button" class="oac-btn oac-btn--secondary" data-export-csv>匯出 CSV</button>
     </div>
     <div class="owl-optimizer-table-wrap owl-optimization-report-table">
-      <table class="owl-optimizer-table">
+      <table class="owl-optimizer-table owl-report-table">
         <thead><tr>
           ${th('rank', '排名')}
           ${th('params', '參數組合')}
@@ -234,7 +239,9 @@ export function mountStrategyOptimizationReportModal(
     });
     overlay.querySelectorAll('[data-bt-rank]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (entry) void options.onOpenBacktestReport(entry);
+        const rank = Number((btn as HTMLElement).dataset.btRank);
+        const row = cache?.results.find((r) => r.rank === rank);
+        if (entry && row) void options.onOpenBacktestReport(entry, row.parameters);
       });
     });
     overlay.addEventListener('click', (ev) => {
@@ -243,6 +250,7 @@ export function mountStrategyOptimizationReportModal(
   }
 
   async function open(target: ChartStrategyEntry, initial?: OptimizationReportCache | null): Promise<void> {
+    bringModalToFront(overlay);
     entry = target;
     visible = true;
     statusMsg = '';

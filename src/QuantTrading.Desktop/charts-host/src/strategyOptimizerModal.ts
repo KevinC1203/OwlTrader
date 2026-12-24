@@ -7,6 +7,7 @@ import {
   totalSimulationCount,
   type OptimizerParamRow,
 } from './strategyOptimizationMath';
+import { bringModalToFront } from './modalStack';
 import type { OptimizationReportCache } from './strategyOptimizationReportModal';
 
 export type StrategyOptimizerModalOptions = {
@@ -190,7 +191,7 @@ export function mountStrategyOptimizerModal(
           <td class="owl-tabnum">${Number.isFinite(r.profitFactor) ? r.profitFactor.toFixed(2) : '∞'}</td>
           <td class="owl-tabnum">${r.maxDrawdown.toFixed(0)}</td>
           <td class="owl-tabnum">${r.sharpeRatio.toFixed(2)}</td>
-          <td><button type="button" class="oac-btn oac-btn--secondary" data-apply-rank="${r.rank}">套用參數</button></td>
+          <td><button type="button" class="oac-btn oac-btn--secondary oac-btn--compact" data-apply-rank="${r.rank}">套用參數</button></td>
         </tr>`;
       })
       .join('');
@@ -434,6 +435,7 @@ export function mountStrategyOptimizerModal(
   }
 
   function open(entry: ChartStrategyEntry): void {
+    bringModalToFront(overlay);
     activeEntry = entry;
     visible = true;
     activeTab = 'params';

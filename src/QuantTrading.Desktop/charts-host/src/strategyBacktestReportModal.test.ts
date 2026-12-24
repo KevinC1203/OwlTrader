@@ -119,6 +119,10 @@ describe('strategyBacktestReportModal', () => {
     });
     expect(host.querySelector('.owl-backtest-report-modal')).toBeTruthy();
     expect(host.textContent).toContain('績效總覽');
+    const summaryText = host.querySelector('.owl-report-summary-table')?.textContent ?? '';
+    expect(summaryText).toMatch(/交易次數\s+2\s/);
+    expect(summaryText).toMatch(/獲利次數\s+1\s/);
+    expect(summaryText).toMatch(/最大連勝\s+1\s/);
     modal.destroy();
     host.remove();
   });

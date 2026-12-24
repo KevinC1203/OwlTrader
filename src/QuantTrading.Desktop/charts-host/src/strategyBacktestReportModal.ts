@@ -1,5 +1,6 @@
 import { getJson } from './settingsApi';
 import type { ChartStrategyEntry } from './strategyListPanel';
+import { bringModalToFront } from './modalStack';
 import {
   formatPercent,
   formatRatio,
@@ -18,15 +19,20 @@ export type StrategyBacktestReportModalOptions = {
 
 type TabId = 'summary' | 'equity' | 'periods' | 'trades';
 
-const SUMMARY_ROWS: Array<{ label: string; key: keyof BacktestSummaryBucket; fmt: 'twd' | 'pct' | 'ratio' | 'num' }> = [
+const SUMMARY_ROWS: Array<{ label: string; key: keyof BacktestSummaryBucket; fmt: 'twd' | 'pct' | 'ratio' | 'int' | 'dec' }> = [
   { label: '淨損益 (TWD)', key: 'totalNetProfitTwd', fmt: 'twd' },
   { label: '總獲利', key: 'grossProfitTwd', fmt: 'twd' },
   { label: '總虧損', key: 'grossLossTwd', fmt: 'twd' },
   { label: '獲利因子', key: 'profitFactor', fmt: 'ratio' },
-  { label: '交易次數', key: 'totalTrades', fmt: 'num' },
+  { label: '交易次數', key: 'totalTrades', fmt: 'int' },
+  { label: '獲利次數', key: 'winningTrades', fmt: 'int' },
+  { label: '虧損次數', key: 'losingTrades', fmt: 'int' },
+  { label: '平手次數', key: 'evenTrades', fmt: 'int' },
   { label: '勝率', key: 'winRatePercent', fmt: 'pct' },
   { label: '平均交易淨利', key: 'avgTradeNetProfitTwd', fmt: 'twd' },
   { label: '平均獲利 / 平均虧損', key: 'payoffRatio', fmt: 'ratio' },
+  { label: '最大連勝', key: 'maxConsecutiveWinners', fmt: 'int' },
+  { label: '最大連敗', key: 'maxConsecutiveLosers', fmt: 'int' },
   { label: '最大回撤 (TWD)', key: 'maxDrawdownTwd', fmt: 'twd' },
   { label: '最大回撤 %', key: 'maxDrawdownPercent', fmt: 'pct' },
   { label: '報酬／回撤', key: 'returnOnMaxDrawdown', fmt: 'ratio' },
@@ -34,7 +40,7 @@ const SUMMARY_ROWS: Array<{ label: string; key: keyof BacktestSummaryBucket; fmt
   { label: '索提諾值', key: 'sortinoRatio', fmt: 'ratio' },
   { label: '手續費合計', key: 'totalCommissionTwd', fmt: 'twd' },
   { label: '滑價合計', key: 'totalSlippageTwd', fmt: 'twd' },
-  { label: '平均持有 K 數', key: 'avgBarsInTrade', fmt: 'num' },
+  { label: '平均持有 K 數', key: 'avgBarsInTrade', fmt: 'dec' },
 ];
 
 function formatCell(bucket: BacktestSummaryBucket, key: keyof BacktestSummaryBucket, fmt: string): string {
@@ -42,7 +48,9 @@ function formatCell(bucket: BacktestSummaryBucket, key: keyof BacktestSummaryBuc
   if (fmt === 'twd') return formatTwd(v);
   if (fmt === 'pct') return formatPercent(v);
   if (fmt === 'ratio') return formatRatio(v);
-  return formatTwd(v, 1);
+  if (fmt === 'int') return String(Math.round(v));
+  if (fmt === 'dec') return formatTwd(v, 1);
+  return String(v);
 }
 
 export function mountStrategyBacktestReportModal(
@@ -99,7 +107,7 @@ export function mountStrategyBacktestReportModal(
       </tr>`,
       )
       .join('');
-    return `<h3 class="owl-modal__section-title">${title}</h3><div class="owl-optimizer-table-wrap"><table class="owl-optimizer-table"><thead>${head}</thead><tbody>${body || '<tr><td colspan="6" class="owl-muted">無資料</td></tr>'}</tbody></table></div>`;
+    return `<h3 class="owl-modal__section-title">${title}</h3><div class="owl-optimizer-table-wrap"><table class="owl-optimizer-table owl-report-table"><thead>${head}</thead><tbody>${body || '<tr><td colspan="6" class="owl-muted">無資料</td></tr>'}</tbody></table></div>`;
   }
 
   function renderTrades(): string {
@@ -124,7 +132,7 @@ export function mountStrategyBacktestReportModal(
     return `<div class="owl-report-trades-toolbar">
       <button type="button" class="oac-btn oac-btn--secondary" data-export-csv>匯出 CSV</button>
     </div>
-    <div class="owl-optimizer-table-wrap owl-report-trades-table"><table class="owl-optimizer-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+    <div class="owl-optimizer-table-wrap owl-report-trades-table"><table class="owl-optimizer-table owl-report-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
   }
 
   function renderHeaderStrip(): string {
@@ -200,6 +208,7 @@ export function mountStrategyBacktestReportModal(
   }
 
   async function open(target: ChartStrategyEntry, cached?: BacktestPerformanceReport | null): Promise<void> {
+    bringModalToFront(overlay);
     entry = target;
     visible = true;
     activeTab = 'summary';
