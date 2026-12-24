@@ -1,7 +1,7 @@
 namespace QuantTrading.Charts;
 
-using QuantTrading.Abstractions;
 using QuantTrading.Application;
+using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 
 public static class ChartHostFactory
@@ -12,12 +12,52 @@ public static class ChartHostFactory
         string chartsDistDirectory,
         string? instrumentsConfigPath = null)
     {
+        return CreateCore(trading, repoRoot, chartsDistDirectory, instrumentsConfigPath, catalogConfigPath: null, desktop: null);
+    }
+
+    public static ChartLoopbackHost CreateDesktop(
+        TradingApplicationService trading,
+        string repoRoot,
+        string chartsDistDirectory,
+        INativeFileDialog fileDialog,
+        IDesktopSecretStore? secretStore = null,
+        string? configRootDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(fileDialog);
+        var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
+        var settings = new DesktopSettingsService(layout);
+        var secrets = secretStore ?? DesktopSecretStoreFactory.CreateDefault();
+        var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot);
+        var desktop = new DesktopHostServices
+        {
+            Settings = settings,
+            Runtime = runtime,
+            Secrets = secrets,
+            FileDialog = fileDialog,
+        };
+        return CreateCore(
+            trading,
+            repoRoot,
+            chartsDistDirectory,
+            settings.ResolveInstrumentsPath(),
+            layout.CatalogPath,
+            desktop);
+    }
+
+    private static ChartLoopbackHost CreateCore(
+        TradingApplicationService trading,
+        string repoRoot,
+        string chartsDistDirectory,
+        string? instrumentsConfigPath,
+        string? catalogConfigPath,
+        DesktopHostServices? desktop)
+    {
         ArgumentNullException.ThrowIfNull(trading);
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(chartsDistDirectory);
 
-        var catalogConfigPath = CatalogImportApplicationService.DefaultCatalogConfigPath(repoRoot);
-        var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(catalogConfigPath, repoRoot);
+        var resolvedCatalogPath = catalogConfigPath ?? CatalogImportApplicationService.DefaultCatalogConfigPath(repoRoot);
+        var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(resolvedCatalogPath, repoRoot);
         var catalog = new ParquetDataCatalog(catalogOptions);
         var instrumentsPath = instrumentsConfigPath
             ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
@@ -35,6 +75,7 @@ public static class ChartHostFactory
             liveHub,
             chartsDistDirectory,
             defaultSymbol,
-            defaultExchange);
+            defaultExchange,
+            desktop);
     }
 }

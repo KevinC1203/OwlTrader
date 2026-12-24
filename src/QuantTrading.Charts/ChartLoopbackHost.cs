@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using QuantTrading.Charts.Settings;
 
 public sealed class ChartLoopbackHost : IAsyncDisposable
 {
@@ -24,6 +25,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly string _webRoot;
     private readonly string _defaultSymbol;
     private readonly string _defaultExchange;
+    private readonly DesktopHostServices? _desktop;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -33,7 +35,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         ChartLiveBarHub liveHub,
         string webRoot,
         string defaultSymbol,
-        string defaultExchange)
+        string defaultExchange,
+        DesktopHostServices? desktop = null)
     {
         _read = read;
         _trade = trade;
@@ -41,6 +44,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _webRoot = webRoot;
         _defaultSymbol = defaultSymbol;
         _defaultExchange = defaultExchange;
+        _desktop = desktop;
     }
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
@@ -74,6 +78,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         MapApi(app);
+        MapDesktopApi(app);
         _app = app;
         BaseUri = new Uri($"http://127.0.0.1:{reservedPort}");
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -212,6 +217,216 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
     }
 
+    private void MapDesktopApi(WebApplication app)
+    {
+        if (_desktop is null)
+        {
+            return;
+        }
+
+        var settings = _desktop.Settings;
+        var runtime = _desktop.Runtime;
+        var secrets = _desktop.Secrets;
+        var dialog = _desktop.FileDialog;
+
+        app.MapGet("/api/settings/manifest", () => Results.Json(settings.GetManifest()));
+
+        app.MapGet("/api/settings/{document}", (string document) =>
+        {
+            try
+            {
+                return Results.Text(settings.ReadDocument(document), "application/json");
+            }
+            catch (Exception ex) when (ex is ArgumentOutOfRangeException or FileNotFoundException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPut("/api/settings/{document}", async (string document, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                using var reader = new StreamReader(http.Request.Body);
+                var json = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                settings.WriteDocument(document, json);
+                return Results.Ok();
+            }
+            catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidOperationException or InvalidDataException or JsonException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/settings/instruments/import-template", () =>
+        {
+            try
+            {
+                settings.ImportInstrumentsTemplate();
+                return Results.Ok();
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/settings/secrets/{connectionRef}", (string connectionRef) =>
+            Results.Json(settings.ReadSecretsMetadata(connectionRef, secrets)));
+
+        app.MapPut("/api/settings/secrets/{connectionRef}", async (string connectionRef, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                settings.WriteSecrets(connectionRef, doc.RootElement, secrets);
+                return Results.Json(settings.ReadSecretsMetadata(connectionRef, secrets));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/runtime/status", () => Results.Json(runtime.GetStatus()));
+        app.MapGet("/api/runtime/accounts", () => Results.Json(new { accounts = runtime.ListAccounts() }));
+
+        app.MapPut("/api/runtime/selected-account", async (HttpContext http, CancellationToken ct) =>
+        {
+            var body = await JsonSerializer.DeserializeAsync<SelectedAccountRequest>(http.Request.Body, JsonOptions, ct)
+                .ConfigureAwait(false);
+            runtime.SetSelectedAccount(body?.AccountId);
+            return Results.Ok();
+        });
+
+        app.MapPost("/api/runtime/demo/start", async (CancellationToken ct) =>
+        {
+            try
+            {
+                await runtime.StartDemoAsync(ct).ConfigureAwait(false);
+                return Results.Json(runtime.GetStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/runtime/live/start", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var useSample = false;
+                if (http.Request.ContentLength is > 0)
+                {
+                    var body = await JsonSerializer.DeserializeAsync<LiveStartRequest>(http.Request.Body, JsonOptions, ct)
+                        .ConfigureAwait(false);
+                    useSample = body?.UseSamplePaths == true;
+                }
+
+                await runtime.StartLiveAsync(useSample, ct).ConfigureAwait(false);
+                return Results.Json(runtime.GetStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/runtime/live/stop", async (CancellationToken ct) =>
+        {
+            try
+            {
+                await runtime.StopAsync(ct).ConfigureAwait(false);
+                return Results.Json(runtime.GetStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/runtime/stop", async (CancellationToken ct) =>
+        {
+            try
+            {
+                await runtime.StopAsync(ct).ConfigureAwait(false);
+                return Results.Json(runtime.GetStatus());
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/runtime/live/test-connection", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<TestConnectionRequest>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body?.ConnectionRef))
+                {
+                    return Results.BadRequest("connectionRef is required.");
+                }
+
+                await runtime.TestConnectionAsync(body.ConnectionRef, ct).ConfigureAwait(false);
+                return Results.Json(new { ok = true });
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/backtest/run", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                JsonElement? profile = null;
+                if (http.Request.ContentLength is > 0)
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    profile = doc.RootElement.Clone();
+                }
+
+                var result = await runtime.RunBacktestAsync(profile, ct).ConfigureAwait(false);
+                return Results.Json(result);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/backtest/status", () => Results.Json(runtime.GetBacktestStatus()));
+        app.MapGet("/api/catalog/import-profiles", () => Results.Json(new { profiles = runtime.ListImportProfiles() }));
+
+        app.MapPost("/api/catalog/import", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                var result = await runtime.ImportCatalogAsync(doc.RootElement, ct).ConfigureAwait(false);
+                return Results.Json(result);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/dialog/open-file", async (HttpContext http, CancellationToken ct) =>
+        {
+            var body = await JsonSerializer.DeserializeAsync<OpenFileDialogRequest>(http.Request.Body, JsonOptions, ct)
+                .ConfigureAwait(false);
+            var path = string.Equals(body?.Kind, "folder", StringComparison.OrdinalIgnoreCase)
+                ? dialog.OpenFolder(body?.Title)
+                : dialog.OpenFile(body?.Title, body?.Filter);
+            return Results.Json(new { path });
+        });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_app is not null)
@@ -248,4 +463,28 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
     private static int? ParseInt(string? value) =>
         int.TryParse(value, out var parsed) ? parsed : null;
+
+    private sealed class SelectedAccountRequest
+    {
+        public string? AccountId { get; init; }
+    }
+
+    private sealed class LiveStartRequest
+    {
+        public bool UseSamplePaths { get; init; }
+    }
+
+    private sealed class TestConnectionRequest
+    {
+        public string? ConnectionRef { get; init; }
+    }
+
+    private sealed class OpenFileDialogRequest
+    {
+        public string? Title { get; init; }
+
+        public string? Filter { get; init; }
+
+        public string? Kind { get; init; }
+    }
 }
