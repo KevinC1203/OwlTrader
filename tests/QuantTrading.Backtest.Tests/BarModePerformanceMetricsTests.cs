@@ -14,8 +14,10 @@ public sealed class BarModePerformanceMetricsTests
             MakeFill(OrderSide.Sell, 90m, 1, commission: 0m),
         };
 
-        var dd1 = BarModePerformanceAnalyzer.ComputeMaxDrawdown(fills, 1_000_000m, pointValueTwd: 1m);
-        var dd200 = BarModePerformanceAnalyzer.ComputeMaxDrawdown(fills, 1_000_000m, pointValueTwd: 200m);
+        var dd1 = BarModePerformanceAnalyzer.ComputeMaxDrawdown(
+            fills, 1_000_000m, pointValueTwd: 1m, slippagePerUnit: 0m, data1: []);
+        var dd200 = BarModePerformanceAnalyzer.ComputeMaxDrawdown(
+            fills, 1_000_000m, pointValueTwd: 200m, slippagePerUnit: 0m, data1: []);
 
         Assert.True(dd200 > dd1);
         Assert.InRange(dd200 / dd1, 199m, 201m);

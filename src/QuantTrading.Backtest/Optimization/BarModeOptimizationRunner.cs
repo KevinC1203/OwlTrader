@@ -62,7 +62,13 @@ public sealed class BarModeOptimizationRunner
             return invalid;
         }
 
-        var metrics = BarModePerformanceAnalyzer.Analyze(result, _initialCapital, _pointValueTwd);
+        var data1 = series.Count > 0 ? series[0] : Array.Empty<Bar>();
+        var metrics = BarModePerformanceAnalyzer.Analyze(
+            result,
+            _initialCapital,
+            _pointValueTwd,
+            data1,
+            _requestTemplate.SlippagePerUnit);
         _cache[key] = metrics;
         return metrics;
     }
