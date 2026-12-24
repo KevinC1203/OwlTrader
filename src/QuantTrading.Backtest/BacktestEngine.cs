@@ -36,6 +36,8 @@ public sealed class BacktestEngine : IBacktestEngine
         var clock = new BacktestClock(request.StartInclusive.Value);
         var venue = new SimulatedVenue();
         var currentTradeIndex = 0;
+        var submissionTradeIndexByTick = new Queue<int>();
+        var acceptedSubmissionTradeIndex = 0;
         TradingKernel? kernelRef = null;
         var kernel = TradingKernel.Create(new TradingKernelOptions
         {
@@ -51,14 +53,20 @@ public sealed class BacktestEngine : IBacktestEngine
                 fills.Add(fill);
             },
             OnSimulatedSubmitLogged = command =>
-                eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}"),
+            {
+                eventLog.Add($"SUBMIT {command.Request.OrderType} {command.Request.Quantity.Value}");
+                if (submissionTradeIndexByTick.Count > 0)
+                {
+                    acceptedSubmissionTradeIndex = submissionTradeIndexByTick.Dequeue();
+                }
+            },
             OnSimulatedBrokerAccepted = orderId =>
             {
                 eventLog.Add($"ACCEPTED {orderId.Value}");
                 var accepted = kernelRef!.Execution.GetOrder(orderId);
                 if (accepted is not null)
                 {
-                    venue.RegisterAcceptedOrder(accepted, currentTradeIndex);
+                    venue.RegisterAcceptedOrder(accepted, acceptedSubmissionTradeIndex);
                 }
             },
         });
@@ -114,6 +122,7 @@ public sealed class BacktestEngine : IBacktestEngine
             currentTradeIndex = i;
             var trade = ticks[i];
             var eventTs = trade.EventTimestamp.Value;
+            submissionTradeIndexByTick.Enqueue(i);
             kernel.Post(new AdvanceCoreTimeCommand { UtcNanoseconds = eventTs });
             kernel.Post(new TradeMarketDataEvent
             {
