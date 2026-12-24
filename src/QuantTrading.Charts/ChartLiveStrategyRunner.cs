@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts;
 
+using System.Threading.Channels;
 using QuantTrading.Abstractions;
 using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Core.Strategy;
@@ -7,6 +8,7 @@ using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Strategy;
 using QuantTrading.Strategy.Live;
+using QuantTrading.TradingCalendar;
 
 public enum ChartLiveStrategyState
 {
@@ -19,6 +21,7 @@ public enum ChartLiveStrategyState
 public sealed record ChartLiveStrategyStatus(
     ChartLiveStrategyState State,
     string? Error,
+    string? Warning,
     int VirtualNetQuantity,
     decimal VirtualAvgEntryPrice,
     int StrategyNetQuantity,
@@ -26,9 +29,6 @@ public sealed record ChartLiveStrategyStatus(
 
 public sealed class ChartLiveStrategyRunner : IDisposable
 {
-    private static readonly TimeZoneInfo Taipei = TimeZoneInfo.FindSystemTimeZoneById(
-        OperatingSystem.IsWindows() ? "Taipei Standard Time" : "Asia/Taipei");
-
     private readonly string _entryId;
     private readonly StrategyBase _strategy;
     private readonly ChartStrategyEntry _entry;
@@ -36,10 +36,16 @@ public sealed class ChartLiveStrategyRunner : IDisposable
     private readonly IStrategyContext _context;
     private readonly LiveBarSeriesStore[] _seriesStores;
     private readonly TaipeiSessionBarAggregator[] _aggregators;
+    private readonly InstrumentId[] _seriesInstruments;
     private readonly StrategyHost _host = new();
+    private readonly TaifexHolidayCalendar _holidays;
+    private readonly Channel<OrderWorkItem> _orderQueue = Channel.CreateUnbounded<OrderWorkItem>();
     private readonly object _gate = new();
+    private readonly Task _orderPump;
+    private readonly CancellationTokenSource _disposeCts = new();
     private ChartLiveStrategyState _state = ChartLiveStrategyState.Stopped;
     private string? _error;
+    private string? _warning;
     private bool _liveOrdersEnabled;
 
     public ChartLiveStrategyRunner(
@@ -47,32 +53,42 @@ public sealed class ChartLiveStrategyRunner : IDisposable
         StrategyBase strategy,
         ChartStrategyEntry entry,
         StrategyLiveOrderRouter orderRouter,
-        IStrategyContext context)
+        IStrategyContext context,
+        TaifexHolidayCalendar holidays)
     {
         _entryId = entryId;
         _strategy = strategy;
         _entry = entry;
         _orderRouter = orderRouter;
         _context = context;
+        _holidays = holidays;
         var refs = entry.ReferenceSeries ?? [];
         var count = 1 + refs.Count;
         _seriesStores = new LiveBarSeriesStore[count];
         _aggregators = new TaipeiSessionBarAggregator[count];
+        _seriesInstruments = new InstrumentId[count];
         for (var i = 0; i < count; i++)
         {
             _seriesStores[i] = new LiveBarSeriesStore();
             var cfg = i == 0
                 ? (entry.InstrumentId, entry.BarType, entry.Session)
                 : (refs[i - 1].InstrumentId, refs[i - 1].BarType, refs[i - 1].Session);
+            _seriesInstruments[i] = new InstrumentId(cfg.Item1);
             if (!BarAggregation.TryParseInterval(cfg.Item2, out var barType, out var minutes))
             {
                 throw new NotSupportedException($"Interval '{cfg.Item2}' is not supported.");
             }
 
-            _aggregators[i] = new TaipeiSessionBarAggregator(barType, minutes, cfg.Item3, "ChartLiveStrategyRunner");
+            _aggregators[i] = new TaipeiSessionBarAggregator(
+                barType,
+                minutes,
+                cfg.Item3,
+                "ChartLiveStrategyRunner",
+                minutes >= 24 * 60 ? holidays : null);
         }
 
         _host.Attach(strategy, context);
+        _orderPump = Task.Run(ProcessOrderQueueAsync);
     }
 
     public ChartLiveStrategyStatus GetStatus()
@@ -83,6 +99,7 @@ public sealed class ChartLiveStrategyRunner : IDisposable
             return new ChartLiveStrategyStatus(
                 _state,
                 _error,
+                _warning,
                 vp.NetQuantity,
                 vp.AvgEntryPrice,
                 _strategy.CurrentContracts,
@@ -92,27 +109,29 @@ public sealed class ChartLiveStrategyRunner : IDisposable
 
     public void WarmupWithHistoricalBars(IReadOnlyList<IReadOnlyList<Bar>> loaded)
     {
-        SetState(ChartLiveStrategyState.WarmingUp, null);
-        for (var i = 0; i < loaded.Count; i++)
+        lock (_gate)
         {
-            _seriesStores[i].SeedHistory(loaded[i]);
-        }
+            SetStateLocked(ChartLiveStrategyState.WarmingUp, error: null, warning: null);
+            for (var i = 0; i < loaded.Count; i++)
+            {
+                _seriesStores[i].SeedHistory(loaded[i]);
+            }
 
-        _strategy.ConfigureBarSeries(_seriesStores.Select(s => s.SnapshotForStrategy()).ToArray());
-        var lastIndex = _seriesStores[0].ClosedCount - 1;
-        if (lastIndex >= 0)
-        {
-            _strategy.RunBarClose(lastIndex);
-            _strategy.DrainOrderIntents();
-        }
+            _strategy.ConfigureBarSeries(_seriesStores.Select(s => s.SnapshotForStrategy()).ToArray());
+            var lastIndex = _seriesStores[0].ClosedCount - 1;
+            if (lastIndex >= 0)
+            {
+                _strategy.RunBarClose(lastIndex);
+                _strategy.DrainOrderIntents();
+            }
 
-        _liveOrdersEnabled = true;
-        SetState(ChartLiveStrategyState.Running, null);
+            _liveOrdersEnabled = true;
+            SetStateLocked(ChartLiveStrategyState.Running, error: null, warning: null);
+        }
     }
 
     public async Task WarmupAsync(BarHistoricalLoader loader, CancellationToken cancellationToken)
     {
-        SetState(ChartLiveStrategyState.WarmingUp, null);
         var end = new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
         var start = new UtcNanoseconds(end.Value - (long)TimeSpan.FromDays(120).TotalMilliseconds * 1_000_000L);
         var maxBars = _strategy.MaxBarsBack + 5;
@@ -157,6 +176,25 @@ public sealed class ChartLiveStrategyRunner : IDisposable
         }
     }
 
+    public void OnSessionFlushTick(long utcNs)
+    {
+        lock (_gate)
+        {
+            if (_state is not ChartLiveStrategyState.Running and not ChartLiveStrategyState.WarmingUp)
+            {
+                return;
+            }
+
+            for (var i = 0; i < _aggregators.Length; i++)
+            {
+                foreach (var bar in _aggregators[i].FlushIfSessionEnded(utcNs))
+                {
+                    HandleBar(i, bar with { InstrumentId = _seriesInstruments[i] });
+                }
+            }
+        }
+    }
+
     public void Stop()
     {
         lock (_gate)
@@ -165,9 +203,24 @@ public sealed class ChartLiveStrategyRunner : IDisposable
             _state = ChartLiveStrategyState.Stopped;
             _host.Detach();
         }
+
+        _orderQueue.Writer.TryComplete();
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        _disposeCts.Cancel();
+        try
+        {
+            _orderPump.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch
+        {
+        }
+
+        _disposeCts.Dispose();
+    }
 
     private void ProcessTradeLocked(TradeTick trade)
     {
@@ -178,6 +231,11 @@ public sealed class ChartLiveStrategyRunner : IDisposable
             if (!string.Equals(trade.InstrumentId.Value, symbol, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
+            }
+
+            foreach (var bar in _aggregators[seriesIndex].FlushIfSessionEnded(trade.EventTimestamp.Value))
+            {
+                HandleBar(seriesIndex, bar with { InstrumentId = trade.InstrumentId });
             }
 
             foreach (var bar in _aggregators[seriesIndex].OnTrade(trade))
@@ -209,13 +267,13 @@ public sealed class ChartLiveStrategyRunner : IDisposable
         {
             _strategy.RunBarClose(index);
             _host.OnMarketData(BarEvent(bar, MarketDataEventKind.BarClosed));
-            FireAndForgetOrders(bar.Close.Value);
+            EnqueueOrderWork(bar.Close.Value);
         }
         else if (_strategy.EvaluateOnTick)
         {
             _strategy.RunBarIntraBar(index);
             _host.OnMarketData(BarEvent(bar, MarketDataEventKind.BarUpdated));
-            FireAndForgetOrders(bar.Close.Value);
+            EnqueueOrderWork(bar.Close.Value);
         }
     }
 
@@ -236,7 +294,7 @@ public sealed class ChartLiveStrategyRunner : IDisposable
     private void RefreshStrategySeries() =>
         _strategy.ConfigureBarSeries(_seriesStores.Select(s => s.SnapshotForStrategy()).ToArray());
 
-    private void FireAndForgetOrders(decimal referencePrice)
+    private void EnqueueOrderWork(decimal referencePrice)
     {
         if (!_liveOrdersEnabled)
         {
@@ -250,16 +308,59 @@ public sealed class ChartLiveStrategyRunner : IDisposable
             return;
         }
 
-        var tradingDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Taipei));
-        _ = _orderRouter.RouteIntentsAsync(_entryId, _strategy, intents, referencePrice, tradingDay, CancellationToken.None);
+        var tradingDay = TaifexExchangeTradingDay.FromUtcNanoseconds(
+            new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
+            _holidays);
+        _orderQueue.Writer.TryWrite(new OrderWorkItem(intents, referencePrice, tradingDay));
     }
 
-    private void SetState(ChartLiveStrategyState state, string? error)
+    private async Task ProcessOrderQueueAsync()
     {
-        lock (_gate)
+        try
         {
-            _state = state;
-            _error = error;
+            await foreach (var work in _orderQueue.Reader.ReadAllAsync(_disposeCts.Token).ConfigureAwait(false))
+            {
+                try
+                {
+                    var errors = await _orderRouter.RouteIntentsAsync(
+                        _entryId,
+                        _strategy,
+                        work.Intents,
+                        work.ReferencePrice,
+                        work.TradingDay,
+                        _disposeCts.Token).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (errors.Count > 0)
+                        {
+                            _warning = string.Join(" ", errors);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (_gate)
+                    {
+                        _state = ChartLiveStrategyState.Error;
+                        _error = ex.Message;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
+
+    private void SetStateLocked(ChartLiveStrategyState state, string? error, string? warning)
+    {
+        _state = state;
+        _error = error;
+        _warning = warning;
+    }
+
+    private sealed record OrderWorkItem(
+        IReadOnlyList<StrategyOrderIntent> Intents,
+        decimal ReferencePrice,
+        DateOnly TradingDay);
 }

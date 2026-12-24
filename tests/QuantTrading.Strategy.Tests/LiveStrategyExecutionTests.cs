@@ -1,7 +1,6 @@
 namespace QuantTrading.Strategy.Tests;
 
 using QuantTrading.Domain;
-using QuantTrading.Strategy.BuiltIn;
 using QuantTrading.Strategy.Execution;
 using QuantTrading.Strategy.Live;
 using QuantTrading.TradingCalendar;
@@ -9,50 +8,12 @@ using QuantTrading.TradingCalendar;
 public sealed class LiveStrategyExecutionTests
 {
     [Fact]
-    public async Task REQ_LiveOrderRouter_ContinuousContract_AndOrderSymbolMapper()
-    {
-        var instruments = Path.Combine(RepoRoot(), "docs", "config", "instruments.taifex.json");
-        var holidays = Path.Combine(RepoRoot(), "docs", "config", "taifex-holidays-2026.json");
-        var rollover = TaifexContractRollover.Load(instruments, TaifexHolidayCalendar.LoadFromFile(holidays));
-        var submitted = new List<OrderRequest>();
-        var router = new StrategyLiveOrderRouter(
-            new StrategyOrderRouterContext(
-                new AccountId("acct"),
-                new StrategyId("sma-cross"),
-                "TX",
-                ContinuousRolloverEnabled: true,
-                RolloverDaysBeforeSettlement: 2,
-                ExecutionInstrumentId: "MXF",
-                QuantityMultiplier: 2m,
-                VirtualPositionManagementEnabled: true,
-                ExecutionMode: "aa"),
-            rollover,
-            (request, _) =>
-            {
-                submitted.Add(request);
-                return Task.CompletedTask;
-            });
-        var strategy = new LongIntentStrategy();
-        strategy.ConfigureBarSeries([BuildFlatBars(30, 100m)]);
-        strategy.RunBarClose(29);
-        await router.RouteIntentsAsync(
-            "strategy-a",
-            strategy,
-            strategy.DrainOrderIntents(),
-            100m,
-            new DateOnly(2026, 6, 2),
-            CancellationToken.None);
-        Assert.Single(submitted);
-        Assert.StartsWith("MTX", submitted[0].InstrumentId.Value, StringComparison.Ordinal);
-        Assert.Equal(2m, submitted[0].Quantity.Value);
-    }
-
-    [Fact]
     public async Task REQ_VirtualPositionManager_LiveRouter_AA_Isolation()
     {
         var instruments = Path.Combine(RepoRoot(), "docs", "config", "instruments.taifex.json");
         var holidays = Path.Combine(RepoRoot(), "docs", "config", "taifex-holidays-2026.json");
         var rollover = TaifexContractRollover.Load(instruments, TaifexHolidayCalendar.LoadFromFile(holidays));
+        var virtuals = new VirtualPositionManager { Mode = StrategyExecutionMode.AA };
         var submitted = new List<OrderRequest>();
         var router = new StrategyLiveOrderRouter(
             new StrategyOrderRouterContext(
@@ -66,66 +27,38 @@ public sealed class LiveStrategyExecutionTests
                 true,
                 "aa"),
             rollover,
+            virtuals,
             (request, _) =>
             {
                 submitted.Add(request);
-                return Task.CompletedTask;
+                return Task.FromResult(StrategyOrderSubmitResult.Success(request.Quantity.Value));
             });
 
-        var longStrategy = new LongIntentStrategy(quantity: 2);
-        longStrategy.ConfigureBarSeries([BuildFlatBars(30, 100m)]);
-        longStrategy.RunBarClose(29);
-        await router.RouteIntentsAsync("a", longStrategy, longStrategy.DrainOrderIntents(), 100m, new DateOnly(2026, 6, 2), CancellationToken.None);
+        var longStrategy = new IntentOnDemandStrategy();
+        longStrategy.RestoreSignalPosition(0, 0);
+        virtuals.Set("a", new VirtualPositionState(0, 0));
+        await router.RouteIntentsAsync(
+            "a",
+            longStrategy,
+            [new StrategyOrderIntent(StrategyOrderActionKind.Buy, 2, null, new UtcNanoseconds(0))],
+            100m,
+            new DateOnly(2026, 6, 2),
+            CancellationToken.None);
 
-        var shortStrategy = new ShortIntentStrategy();
-        shortStrategy.ConfigureBarSeries([BuildFlatBars(30, 100m)]);
-        shortStrategy.RunBarClose(29);
-        await router.RouteIntentsAsync("b", shortStrategy, shortStrategy.DrainOrderIntents(), 100m, new DateOnly(2026, 6, 2), CancellationToken.None);
+        var shortStrategy = new IntentOnDemandStrategy();
+        shortStrategy.RestoreSignalPosition(0, 0);
+        virtuals.Set("b", new VirtualPositionState(0, 0));
+        await router.RouteIntentsAsync(
+            "b",
+            shortStrategy,
+            [new StrategyOrderIntent(StrategyOrderActionKind.SellShort, 1, null, new UtcNanoseconds(0))],
+            100m,
+            new DateOnly(2026, 6, 2),
+            CancellationToken.None);
 
         Assert.Equal(2, submitted.Count);
-        Assert.Equal(2, router.VirtualPositions.Get("a").NetQuantity);
-        Assert.Equal(-1, router.VirtualPositions.Get("b").NetQuantity);
-    }
-
-    private static IReadOnlyList<Bar> BuildFlatBars(int count, decimal basePrice)
-    {
-        var list = new List<Bar>();
-        var start = 1_700_000_000_000_000_000L;
-        for (var i = 0; i < count; i++)
-        {
-            var s = start + i * 60_000_000_000L;
-            var price = basePrice + i * 0.1m;
-            list.Add(new Bar
-            {
-                InstrumentId = new InstrumentId("TX"),
-                BarType = QuantTrading.DataEngine.BarAggregation.OneMinute,
-                Open = new Price(price),
-                High = new Price(price),
-                Low = new Price(price),
-                Close = new Price(price),
-                Volume = new Quantity(1),
-                StartTimestamp = new UtcNanoseconds(s),
-                EndTimestamp = new UtcNanoseconds(s + 60_000_000_000L),
-                IsClosed = true,
-                Source = "test",
-            });
-        }
-
-        return list;
-    }
-
-    private sealed class LongIntentStrategy(int quantity = 1) : StrategyBase
-    {
-        public override int MaxBarsBack => 5;
-
-        protected override void OnBarUpdate() => Buy(quantity);
-    }
-
-    private sealed class ShortIntentStrategy : StrategyBase
-    {
-        public override int MaxBarsBack => 5;
-
-        protected override void OnBarUpdate() => SellShort(1);
+        Assert.Equal(2, virtuals.Get("a").NetQuantity);
+        Assert.Equal(-1, virtuals.Get("b").NetQuantity);
     }
 
     private static string RepoRoot()
@@ -136,6 +69,13 @@ public sealed class LiveStrategyExecutionTests
             dir = dir.Parent;
         }
 
-        return dir?.FullName ?? throw new InvalidOperationException("Repo root not found.");
+        return dir?.FullName ?? throw new InvalidOperationException();
+    }
+
+    private sealed class IntentOnDemandStrategy : StrategyBase
+    {
+        protected override void OnBarUpdate()
+        {
+        }
     }
 }

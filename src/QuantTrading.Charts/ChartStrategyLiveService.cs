@@ -8,6 +8,7 @@ using QuantTrading.DataCatalog;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Strategy;
+using QuantTrading.Strategy.Execution;
 using QuantTrading.Strategy.Live;
 using QuantTrading.TradingCalendar;
 
@@ -18,9 +19,13 @@ public sealed class ChartStrategyLiveService : IDisposable
     private readonly ParquetDataCatalog _dataCatalog;
     private readonly ChartStrategyService _strategies;
     private readonly TaifexContractRollover _rollover;
+    private readonly TaifexHolidayCalendar _holidays;
+    private readonly VirtualPositionManager _virtualPositions = new() { Mode = StrategyExecutionMode.AA };
     private readonly ConcurrentDictionary<string, ChartLiveStrategyRunner> _runners = new();
-    private readonly ConcurrentDictionary<string, IDisposable> _tradeSubscriptions = new();
+    private readonly ConcurrentDictionary<string, string> _runningFingerprints = new(StringComparer.Ordinal);
     private IDisposable? _marketListener;
+    private PeriodicTimer? _sessionFlushTimer;
+    private Task? _sessionFlushTask;
 
     public ChartStrategyLiveService(
         TradingApplicationService trading,
@@ -34,8 +39,8 @@ public sealed class ChartStrategyLiveService : IDisposable
         _catalog = catalog;
         _dataCatalog = dataCatalog;
         _strategies = strategies;
-        var holidays = TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath);
-        _rollover = TaifexContractRollover.Load(instrumentsConfigPath, holidays);
+        _holidays = TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath);
+        _rollover = TaifexContractRollover.Load(instrumentsConfigPath, _holidays);
     }
 
     public IReadOnlyDictionary<string, ChartLiveStrategyStatus> GetAllStatuses()
@@ -52,15 +57,11 @@ public sealed class ChartStrategyLiveService : IDisposable
     public ChartLiveStrategyStatus? GetStatus(string entryId) =>
         _runners.TryGetValue(entryId, out var runner) ? runner.GetStatus() : null;
 
-    public async Task<ChartLiveStrategyStatus> StartAsync(string entryId, CancellationToken cancellationToken)
+    public async Task ValidateLiveEnableAsync(ChartStrategyEntry entry, CancellationToken cancellationToken)
     {
-        await StopAsync(entryId).ConfigureAwait(false);
-        var document = _strategies.LoadDocument();
-        var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
-            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
         if (!entry.LiveTradingEnabled)
         {
-            throw new InvalidOperationException("Live trading is not enabled for this strategy entry.");
+            return;
         }
 
         if (string.IsNullOrWhiteSpace(entry.AccountId))
@@ -72,12 +73,161 @@ public sealed class ChartStrategyLiveService : IDisposable
         {
             throw new InvalidOperationException("Trading runtime is not started. Start live runtime before enabling strategy live trading.");
         }
+    }
 
-        var account = new AccountId(entry.AccountId);
+    public async Task<ChartStrategyListDocument> ApplyPutAsync(
+        ChartStrategyListDocument previous,
+        ChartStrategyListDocument incoming,
+        CancellationToken cancellationToken)
+    {
+        if (ChartStrategyLiveExecutionFingerprint.OnlySelectionChanged(previous, incoming))
+        {
+            return _strategies.SaveDocument(incoming);
+        }
+
+        foreach (var entry in incoming.Entries)
+        {
+            var prev = previous.Entries.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.Ordinal));
+            var wasLive = prev?.LiveTradingEnabled == true;
+            if (entry.LiveTradingEnabled && (!wasLive || RequiresRestart(prev, entry)))
+            {
+                await ValidateLiveEnableAsync(entry, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var saved = _strategies.SaveDocument(incoming);
+        await SyncRunnersAfterSaveAsync(previous, saved, cancellationToken).ConfigureAwait(false);
+        return saved;
+    }
+
+    public async Task<ChartStrategyListDocument> TryEnableLiveBeforeSaveAsync(
+        ChartStrategyListDocument previous,
+        ChartStrategyListDocument incoming,
+        CancellationToken cancellationToken)
+    {
+        if (ChartStrategyLiveExecutionFingerprint.OnlySelectionChanged(previous, incoming))
+        {
+            return incoming;
+        }
+
+        foreach (var entry in incoming.Entries)
+        {
+            var prev = previous.Entries.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.Ordinal));
+            var enabling = entry.LiveTradingEnabled && prev?.LiveTradingEnabled != true;
+            var criticalRestart = entry.LiveTradingEnabled && prev?.LiveTradingEnabled == true && RequiresRestart(prev, entry);
+            if (!enabling && !criticalRestart)
+            {
+                continue;
+            }
+
+            try
+            {
+                await ValidateLiveEnableAsync(entry, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                entry.LiveTradingEnabled = prev?.LiveTradingEnabled ?? false;
+                throw new InvalidOperationException(ex.Message, ex);
+            }
+        }
+
+        return incoming;
+    }
+
+    public async Task<ChartLiveStrategyStatus> StartAsync(string entryId, CancellationToken cancellationToken)
+    {
+        await StopAsync(entryId).ConfigureAwait(false);
+        var entry = LoadEntry(entryId);
+        if (!entry.LiveTradingEnabled)
+        {
+            throw new InvalidOperationException("Live trading is not enabled for this strategy entry.");
+        }
+
+        await ValidateLiveEnableAsync(entry, cancellationToken).ConfigureAwait(false);
+        var runner = await CreateAndStartRunnerAsync(entry, cancellationToken).ConfigureAwait(false);
+        _runners[entryId] = runner;
+        _runningFingerprints[entryId] = ChartStrategyLiveExecutionFingerprint.Compute(entry);
+        EnsureMarketListener();
+        EnsureSessionFlushTimer();
+        PersistVirtualPosition(entryId, runner.GetStatus());
+        return runner.GetStatus();
+    }
+
+    public Task StopAsync(string entryId)
+    {
+        _runningFingerprints.TryRemove(entryId, out _);
+        if (_runners.TryRemove(entryId, out var runner))
+        {
+            runner.Dispose();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _marketListener?.Dispose();
+        _sessionFlushTimer?.Dispose();
+        foreach (var id in _runners.Keys.ToArray())
+        {
+            StopAsync(id).GetAwaiter().GetResult();
+        }
+    }
+
+    private async Task SyncRunnersAfterSaveAsync(
+        ChartStrategyListDocument previous,
+        ChartStrategyListDocument saved,
+        CancellationToken cancellationToken)
+    {
+        foreach (var entry in saved.Entries)
+        {
+            var prev = previous.Entries.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.Ordinal));
+            if (!entry.LiveTradingEnabled)
+            {
+                if (prev?.LiveTradingEnabled == true)
+                {
+                    await StopAsync(entry.Id).ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            if (prev?.LiveTradingEnabled == true
+                && !RequiresRestart(prev, entry)
+                && _runners.ContainsKey(entry.Id))
+            {
+                continue;
+            }
+
+            await StartAsync(entry.Id, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static bool RequiresRestart(ChartStrategyEntry? previous, ChartStrategyEntry next)
+    {
+        if (previous is null)
+        {
+            return true;
+        }
+
+        return !string.Equals(
+            ChartStrategyLiveExecutionFingerprint.Compute(previous),
+            ChartStrategyLiveExecutionFingerprint.Compute(next),
+            StringComparison.Ordinal);
+    }
+
+    private async Task<ChartLiveStrategyRunner> CreateAndStartRunnerAsync(
+        ChartStrategyEntry entry,
+        CancellationToken cancellationToken)
+    {
+        var account = new AccountId(entry.AccountId!);
         var strategy = _catalog.Create(entry.StrategyId, entry.StrategyParameters) as StrategyBase
             ?? throw new InvalidOperationException($"Strategy '{entry.StrategyId}' is not a StrategyBase implementation.");
         strategy.MaxBarsBack = entry.MaxBarsBack;
+        HydratePositions(entry, strategy);
 
+        var kernel = _trading.TryGetActiveKernel()
+            ?? throw new InvalidOperationException("No active trading kernel.");
         var router = new StrategyLiveOrderRouter(
             new StrategyOrderRouterContext(
                 account,
@@ -90,17 +240,30 @@ public sealed class ChartStrategyLiveService : IDisposable
                 entry.VirtualPositionManagementEnabled,
                 entry.ExecutionMode),
             _rollover,
+            _virtualPositions,
             async (request, ct) =>
             {
                 var result = await _trading.SubmitManualOrderAsync(request, ct).ConfigureAwait(false);
                 if (!result.Accepted)
                 {
-                    throw new InvalidOperationException(result.Message ?? result.ErrorCode ?? "Order rejected.");
+                    return StrategyOrderSubmitResult.Failure(result.ErrorCode, result.Message);
                 }
+
+                var order = kernel.Execution.GetOrder(new OrderId(result.OrderId!));
+                var filled = order?.FilledQuantity.Value ?? request.Quantity.Value;
+                if (filled <= 0m && order?.Status is OrderStatus.Accepted or OrderStatus.PartiallyFilled or OrderStatus.Submitted)
+                {
+                    filled = order.FilledQuantity.Value;
+                }
+
+                if (filled <= 0m)
+                {
+                    return StrategyOrderSubmitResult.Failure("NO_FILL", "Order was accepted but reported zero fill quantity.");
+                }
+
+                return StrategyOrderSubmitResult.Success(filled);
             });
 
-        var kernel = _trading.TryGetActiveKernel()
-            ?? throw new InvalidOperationException("No active trading kernel.");
         var context = new StrategyContext(
             kernel.Clock,
             kernel.MarketData,
@@ -125,58 +288,63 @@ public sealed class ChartStrategyLiveService : IDisposable
                 });
             });
 
-        var runner = new ChartLiveStrategyRunner(entryId, strategy, entry, router, context);
-        var instruments = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.InstrumentId };
-        foreach (var r in entry.ReferenceSeries ?? [])
+        var runner = new ChartLiveStrategyRunner(entry.Id, strategy, entry, router, context, _holidays);
+        await RegisterMarketDataAsync(entry, account, kernel, cancellationToken).ConfigureAwait(false);
+        var loader = new BarHistoricalLoader(_dataCatalog, _holidays);
+        await runner.WarmupAsync(loader, cancellationToken).ConfigureAwait(false);
+        return runner;
+    }
+
+    private void HydratePositions(ChartStrategyEntry entry, StrategyBase strategy)
+    {
+        if (!entry.VirtualPositionManagementEnabled)
         {
-            instruments.Add(r.InstrumentId);
+            return;
         }
 
-        foreach (var symbol in instruments)
+        var saved = entry.VirtualPosition;
+        var net = saved?.NetQuantity ?? 0;
+        var avg = saved?.AvgEntryPrice ?? 0m;
+        _virtualPositions.Set(entry.Id, new VirtualPositionState(net, avg));
+        strategy.RestoreSignalPosition(net, avg);
+    }
+
+    private async Task RegisterMarketDataAsync(
+        ChartStrategyEntry entry,
+        AccountId account,
+        ITradingKernel kernel,
+        CancellationToken cancellationToken)
+    {
+        if (kernel.DataEngine is not QuantTrading.DataEngine.DataEngine dataEngine)
+        {
+            return;
+        }
+
+        async Task RegisterSeries(string symbol, string interval, string session)
         {
             var instrument = new InstrumentId(symbol);
             await _trading.SubscribeMarketDataAsync(account, instrument, MarketDataType.Trade, cancellationToken)
                 .ConfigureAwait(false);
-            if (kernel.DataEngine is QuantTrading.DataEngine.DataEngine dataEngine)
+            dataEngine.RegisterBarAggregation(instrument, BarAggregation.OneMinute, session);
+            if (BarAggregation.TryParseInterval(interval, out var barType, out _))
             {
-                dataEngine.RegisterBarAggregation(instrument, BarAggregation.OneMinute, entry.Session);
-                if (BarAggregation.TryParseInterval(entry.BarType, out var barType, out _))
-                {
-                    dataEngine.RegisterBarAggregation(instrument, barType, entry.Session);
-                }
+                dataEngine.RegisterBarAggregation(instrument, barType, session);
             }
         }
 
-        EnsureMarketListener();
-        _runners[entryId] = runner;
-        var loader = new BarHistoricalLoader(_dataCatalog);
-        await runner.WarmupAsync(loader, cancellationToken).ConfigureAwait(false);
-        SaveVirtualPosition(document, entryId, runner.GetStatus());
-        return runner.GetStatus();
+        await RegisterSeries(entry.InstrumentId, entry.BarType, entry.Session).ConfigureAwait(false);
+        foreach (var reference in entry.ReferenceSeries ?? [])
+        {
+            await RegisterSeries(reference.InstrumentId, reference.BarType, reference.Session)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task StopAsync(string entryId)
+    private ChartStrategyEntry LoadEntry(string entryId)
     {
-        if (_runners.TryRemove(entryId, out var runner))
-        {
-            runner.Dispose();
-        }
-
-        if (_tradeSubscriptions.TryRemove(entryId, out var sub))
-        {
-            sub.Dispose();
-        }
-
-        return Task.CompletedTask;
-    }
-
-    public void Dispose()
-    {
-        _marketListener?.Dispose();
-        foreach (var id in _runners.Keys.ToArray())
-        {
-            StopAsync(id).GetAwaiter().GetResult();
-        }
+        var document = _strategies.LoadDocument();
+        return document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Strategy entry '{entryId}' was not found.");
     }
 
     private void EnsureMarketListener()
@@ -200,8 +368,30 @@ public sealed class ChartStrategyLiveService : IDisposable
         });
     }
 
-    private void SaveVirtualPosition(ChartStrategyListDocument document, string entryId, ChartLiveStrategyStatus status)
+    private void EnsureSessionFlushTimer()
     {
+        if (_sessionFlushTimer is not null)
+        {
+            return;
+        }
+
+        _sessionFlushTimer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        _sessionFlushTask = Task.Run(async () =>
+        {
+            while (await _sessionFlushTimer.WaitForNextTickAsync().ConfigureAwait(false))
+            {
+                var ns = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L;
+                foreach (var runner in _runners.Values)
+                {
+                    runner.OnSessionFlushTick(ns);
+                }
+            }
+        });
+    }
+
+    private void PersistVirtualPosition(string entryId, ChartLiveStrategyStatus status)
+    {
+        var document = _strategies.LoadDocument();
         var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal));
         if (entry is null)
         {

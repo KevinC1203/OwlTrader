@@ -471,23 +471,16 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 var body = await JsonSerializer.DeserializeAsync<ChartStrategyListDocument>(http.Request.Body, JsonOptions, ct)
                     .ConfigureAwait(false)
                     ?? new ChartStrategyListDocument();
-                var saved = chartStrategies.SaveDocument(body);
                 if (chartStrategyLive is not null)
                 {
-                    foreach (var entry in saved.Entries)
-                    {
-                        if (entry.LiveTradingEnabled)
-                        {
-                            await chartStrategyLive.StartAsync(entry.Id, ct).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await chartStrategyLive.StopAsync(entry.Id).ConfigureAwait(false);
-                        }
-                    }
+                    var previous = chartStrategies.LoadDocument();
+                    body = await chartStrategyLive.TryEnableLiveBeforeSaveAsync(previous, body, ct).ConfigureAwait(false);
+                    var saved = await chartStrategyLive.ApplyPutAsync(previous, body, ct).ConfigureAwait(false);
+                    return WriteJson(saved);
                 }
 
-                return WriteJson(saved);
+                var savedWithoutLive = chartStrategies.SaveDocument(body);
+                return WriteJson(savedWithoutLive);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or JsonException)
             {
@@ -508,6 +501,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     entryId = pair.Key,
                     state = pair.Value.State.ToString(),
                     error = pair.Value.Error,
+                    warning = pair.Value.Warning,
                     virtualPosition = new
                     {
                         netQuantity = pair.Value.VirtualNetQuantity,

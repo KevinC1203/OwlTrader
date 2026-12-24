@@ -58,6 +58,20 @@ public sealed class ChartLiveStrategyRunnerTests
     }
 
     [Fact]
+    public void REQ_LiveWarmup_LastHistoricalBarNotDuplicatedOnFirstLiveTick()
+    {
+        var entry = ChartStrategyService.CreateDefaultEntry("TX");
+        var strategy = new TickProbeStrategy();
+        var runner = CreateRunner(entry, strategy, []);
+        var bars = BuildTrendBars("TX", "1m", 30, 10m);
+        runner.WarmupWithHistoricalBars([bars]);
+        var last = bars[^1];
+        runner.OnTrade(CreateTradeAt(last.StartTimestamp.Value, last.Close.Value, "TX"));
+        runner.OnTrade(CreateTradeAt(last.StartTimestamp.Value + 30_000_000_000L, last.Close.Value + 1m, "TX"));
+        Assert.True(strategy.IntraBarUpdates >= 1);
+    }
+
+    [Fact]
     public void REQ_LiveLifecycle_StopPreventsFurtherEvaluation()
     {
         var entry = ChartStrategyService.CreateDefaultEntry("TX");
@@ -79,6 +93,7 @@ public sealed class ChartLiveStrategyRunnerTests
         var instruments = Path.Combine(FindRepoRoot(), "docs", "config", "instruments.taifex.json");
         var holidays = Path.Combine(FindRepoRoot(), "docs", "config", "taifex-holidays-2026.json");
         var rollover = TaifexContractRollover.Load(instruments, TaifexHolidayCalendar.LoadFromFile(holidays));
+        var holidaysCal = TaifexHolidayCalendar.LoadFromFile(holidays);
         var router = new StrategyLiveOrderRouter(
             new StrategyOrderRouterContext(
                 new AccountId("acct"),
@@ -91,12 +106,13 @@ public sealed class ChartLiveStrategyRunnerTests
                 entry.VirtualPositionManagementEnabled,
                 entry.ExecutionMode),
             rollover,
+            new VirtualPositionManager(),
             (request, _) =>
             {
                 sink.Add(request);
-                return Task.CompletedTask;
+                return Task.FromResult(StrategyOrderSubmitResult.Success(request.Quantity.Value));
             });
-        return new ChartLiveStrategyRunner("entry", strategy, entry, router, new NullContext());
+        return new ChartLiveStrategyRunner("entry", strategy, entry, router, new NullContext(), holidaysCal);
     }
 
     private static TradeTick CreateTrade(ChartLiveStrategyRunner runner, decimal price) =>

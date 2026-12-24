@@ -65,18 +65,19 @@ public sealed class TaifexContractRollover
     public bool IsPastLastTradingDay(string productCode, string expiry, DateOnly tradingDay) =>
         tradingDay > GetLastTradingDay(productCode, expiry);
 
-    public DateOnly GetRollTriggerDay(string productCode, string expiry)
+    public DateOnly GetRollTriggerDay(string productCode, string expiry, int? tradingDaysBeforeExpiryOverride = null)
     {
         var entry = ResolveContract(expiry)
             ?? throw new InvalidOperationException($"No contract calendar entry for expiry {expiry}.");
-        var n = _tradingDaysBeforeExpiryByProduct.GetValueOrDefault(productCode, 2);
+        var n = tradingDaysBeforeExpiryOverride
+            ?? _tradingDaysBeforeExpiryByProduct.GetValueOrDefault(productCode, 2);
         return SubtractTradingDays(entry.LastTradingDay, n);
     }
 
-    public bool ShouldRollOff(string productCode, string expiry, DateOnly tradingDay) =>
-        tradingDay >= GetRollTriggerDay(productCode, expiry);
+    public bool ShouldRollOff(string productCode, string expiry, DateOnly tradingDay, int? tradingDaysBeforeExpiryOverride = null) =>
+        tradingDay >= GetRollTriggerDay(productCode, expiry, tradingDaysBeforeExpiryOverride);
 
-    public string? SelectFrontMonthExpiry(string productCode, DateOnly tradingDay)
+    public string? SelectFrontMonthExpiry(string productCode, DateOnly tradingDay, int? tradingDaysBeforeExpiryOverride = null)
     {
         foreach (var contract in _contracts)
         {
@@ -85,7 +86,7 @@ public sealed class TaifexContractRollover
                 continue;
             }
 
-            if (tradingDay >= GetRollTriggerDay(productCode, contract.Expiry))
+            if (tradingDay >= GetRollTriggerDay(productCode, contract.Expiry, tradingDaysBeforeExpiryOverride))
             {
                 continue;
             }

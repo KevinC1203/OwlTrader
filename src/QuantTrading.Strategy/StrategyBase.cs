@@ -180,6 +180,50 @@ public abstract class StrategyBase : IStrategy
     {
     }
 
+    internal void ApplySignalFill(int signedSignalQuantityDelta, decimal fillPrice)
+    {
+        if (signedSignalQuantityDelta == 0)
+        {
+            return;
+        }
+
+        var previous = _currentContracts;
+        _currentContracts += signedSignalQuantityDelta;
+        _marketPosition = _currentContracts switch
+        {
+            > 0 => 1,
+            < 0 => -1,
+            _ => 0,
+        };
+
+        if (_currentContracts == 0)
+        {
+            _entryPrice = 0m;
+            return;
+        }
+
+        if (previous == 0 || Math.Sign(previous) != Math.Sign(_currentContracts))
+        {
+            _entryPrice = fillPrice;
+            return;
+        }
+
+        var total = (Math.Abs(previous) * _entryPrice) + (Math.Abs(signedSignalQuantityDelta) * fillPrice);
+        _entryPrice = total / Math.Abs(_currentContracts);
+    }
+
+    internal void RestoreSignalPosition(int netQuantity, decimal avgEntryPrice)
+    {
+        _currentContracts = netQuantity;
+        _marketPosition = netQuantity switch
+        {
+            > 0 => 1,
+            < 0 => -1,
+            _ => 0,
+        };
+        _entryPrice = netQuantity == 0 ? 0m : avgEntryPrice;
+    }
+
     internal void ApplyVirtualFill(StrategyOrderActionKind kind, int quantity, decimal fillPrice)
     {
         switch (kind)

@@ -10,12 +10,13 @@ public sealed class StrategyLiveOrderRouter
     private readonly ContinuousContractResolver _continuousResolver;
     private readonly OrderSymbolMapper _symbolMapper;
     private readonly VirtualPositionManager _virtualPositions;
-    private readonly Func<OrderRequest, CancellationToken, Task> _submitOrder;
+    private readonly Func<OrderRequest, CancellationToken, Task<StrategyOrderSubmitResult>> _submitOrder;
 
     public StrategyLiveOrderRouter(
         StrategyOrderRouterContext context,
         TaifexContractRollover rollover,
-        Func<OrderRequest, CancellationToken, Task> submitOrder)
+        VirtualPositionManager virtualPositions,
+        Func<OrderRequest, CancellationToken, Task<StrategyOrderSubmitResult>> submitOrder)
     {
         _context = context;
         _continuousResolver = new ContinuousContractResolver(rollover, context.RolloverDaysBeforeSettlement);
@@ -23,18 +24,13 @@ public sealed class StrategyLiveOrderRouter
             context.SignalInstrumentId,
             context.ExecutionInstrumentId ?? string.Empty,
             context.QuantityMultiplier));
-        _virtualPositions = new VirtualPositionManager
-        {
-            Mode = string.Equals(context.ExecutionMode, "sync", StringComparison.OrdinalIgnoreCase)
-                ? StrategyExecutionMode.Sync
-                : StrategyExecutionMode.AA,
-        };
+        _virtualPositions = virtualPositions;
         _submitOrder = submitOrder;
     }
 
     public VirtualPositionManager VirtualPositions => _virtualPositions;
 
-    public async Task RouteIntentsAsync(
+    public async Task<IReadOnlyList<string>> RouteIntentsAsync(
         string strategyEntryId,
         StrategyBase strategy,
         IReadOnlyList<StrategyOrderIntent> intents,
@@ -42,23 +38,16 @@ public sealed class StrategyLiveOrderRouter
         DateOnly tradingDay,
         CancellationToken cancellationToken)
     {
+        var errors = new List<string>();
         foreach (var intent in intents)
         {
-            var signedDelta = SignedDeltaForIntent(intent, strategy);
-            if (signedDelta == 0)
+            var currentSignalQty = _context.VirtualPositionManagementEnabled
+                ? _virtualPositions.Get(strategyEntryId).NetQuantity
+                : strategy.CurrentContracts;
+            var targetSignalQty = ComputeTargetSignalQuantity(intent, currentSignalQty);
+            var signalDelta = targetSignalQty - currentSignalQty;
+            if (signalDelta == 0)
             {
-                continue;
-            }
-
-            if (_context.VirtualPositionManagementEnabled)
-            {
-                var desired = _virtualPositions.Get(strategyEntryId).NetQuantity + signedDelta;
-                signedDelta = _virtualPositions.ComputeOrderDelta(strategyEntryId, desired);
-            }
-
-            if (signedDelta == 0)
-            {
-                strategy.ApplyVirtualFill(intent.Kind, intent.Quantity, referencePrice);
                 continue;
             }
 
@@ -67,19 +56,19 @@ public sealed class StrategyLiveOrderRouter
                     _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId),
                     tradingDay).Value
                 : _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId);
-            var qty = _symbolMapper.MapQuantity(Math.Abs(signedDelta));
-            if (qty <= 0)
+            var execQty = _symbolMapper.MapQuantity(Math.Abs(signalDelta));
+            if (execQty <= 0)
             {
                 continue;
             }
 
-            var side = signedDelta > 0 ? OrderSide.Buy : OrderSide.Sell;
+            var side = signalDelta > 0 ? OrderSide.Buy : OrderSide.Sell;
             var request = new OrderRequest
             {
                 InstrumentId = new InstrumentId(execSymbol),
                 Side = side,
                 OrderType = OrderType.Market,
-                Quantity = new Quantity(qty),
+                Quantity = new Quantity(execQty),
                 LimitPrice = null,
                 TimeInForce = TimeInForce.ImmediateOrCancel,
                 StrategyId = _context.StrategyId,
@@ -88,22 +77,59 @@ public sealed class StrategyLiveOrderRouter
                 Tags = intent.Label is null ? null : new Dictionary<string, string> { ["label"] = intent.Label },
             };
             OrderRequestValidation.ValidateShape(request);
-            await _submitOrder(request, cancellationToken).ConfigureAwait(false);
-            strategy.ApplyVirtualFill(intent.Kind, intent.Quantity, referencePrice);
+            var submit = await _submitOrder(request, cancellationToken).ConfigureAwait(false);
+            if (!submit.Accepted || submit.FilledExecutionQuantity <= 0m)
+            {
+                errors.Add(submit.Message ?? submit.ErrorCode ?? "Order was not filled.");
+                continue;
+            }
+
+            var filledSignalQty = MapFilledExecutionToSignalQuantity(
+                submit.FilledExecutionQuantity,
+                Math.Abs(signalDelta),
+                _context.QuantityMultiplier);
+            if (filledSignalQty == 0)
+            {
+                errors.Add("Broker reported zero filled quantity.");
+                continue;
+            }
+
+            var signedFilledSignal = signalDelta > 0 ? filledSignalQty : -filledSignalQty;
+            strategy.ApplySignalFill(signedFilledSignal, referencePrice);
             if (_context.VirtualPositionManagementEnabled)
             {
-                _virtualPositions.ApplyFill(strategyEntryId, signedDelta > 0 ? qty : -qty, referencePrice);
+                _virtualPositions.ApplyFill(strategyEntryId, signedFilledSignal, referencePrice);
             }
         }
+
+        return errors;
     }
 
-    private static int SignedDeltaForIntent(StrategyOrderIntent intent, StrategyBase strategy) =>
-        intent.Kind switch
+    internal static int ComputeTargetSignalQuantity(StrategyOrderIntent intent, int currentSignalQty)
+    {
+        var qty = intent.Quantity > 0 ? intent.Quantity : 1;
+        return intent.Kind switch
         {
-            StrategyOrderActionKind.Buy => intent.Quantity,
-            StrategyOrderActionKind.SellShort => -intent.Quantity,
-            StrategyOrderActionKind.ExitLong => -Math.Min(intent.Quantity, Math.Max(strategy.CurrentContracts, 0)),
-            StrategyOrderActionKind.ExitShort => Math.Min(intent.Quantity, Math.Max(-strategy.CurrentContracts, 0)),
-            _ => 0,
+            StrategyOrderActionKind.Buy => currentSignalQty < 0 ? qty : currentSignalQty + qty,
+            StrategyOrderActionKind.SellShort => currentSignalQty > 0 ? -qty : currentSignalQty - qty,
+            StrategyOrderActionKind.ExitLong => Math.Max(0, Math.Max(currentSignalQty, 0) - qty),
+            StrategyOrderActionKind.ExitShort => Math.Min(0, Math.Min(currentSignalQty, 0) + qty),
+            _ => currentSignalQty,
         };
+    }
+
+    internal static int MapFilledExecutionToSignalQuantity(
+        decimal filledExecutionQty,
+        int signalDeltaMagnitude,
+        decimal quantityMultiplier)
+    {
+        if (filledExecutionQty <= 0m)
+        {
+            return 0;
+        }
+
+        var mult = quantityMultiplier <= 0m ? 1m : quantityMultiplier;
+        var signal = (int)Math.Round(filledExecutionQty / mult, MidpointRounding.AwayFromZero);
+        return Math.Min(signal, signalDeltaMagnitude);
+    }
 }
