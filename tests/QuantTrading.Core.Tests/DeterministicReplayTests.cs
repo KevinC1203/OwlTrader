@@ -44,18 +44,19 @@ public sealed class DeterministicReplayTests
             CommandTimestampNs = 1,
         });
         var orderId = new OrderId("det-c1");
-        for (var attempt = 0; attempt < 50; attempt++)
+        for (var attempt = 0; attempt < 100; attempt++)
         {
             await kernel.FlushAsync(CancellationToken.None).ConfigureAwait(true);
             var status = kernel.Execution.GetOrder(orderId)?.Status;
-            if (status is not null)
+            if (status is OrderStatus.Accepted or OrderStatus.Denied or OrderStatus.Rejected)
             {
-                return status;
+                return status.Value;
             }
 
-            await Task.Delay(10, CancellationToken.None).ConfigureAwait(true);
+            await Task.Delay(5, CancellationToken.None).ConfigureAwait(true);
         }
 
-        return kernel.Execution.GetOrder(orderId)?.Status;
+        return kernel.Execution.GetOrder(orderId)?.Status
+            ?? throw new InvalidOperationException($"Order {orderId.Value} was not created.");
     }
 }

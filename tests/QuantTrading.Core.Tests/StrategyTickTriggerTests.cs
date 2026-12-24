@@ -21,10 +21,11 @@ public sealed class StrategyTickTriggerTests
             ExecutionClient = new SimulatedExecutionClient(),
         });
 
-        await kernel.StartAsync(CancellationToken.None);
         kernel.AttachStrategy(probe);
+        await kernel.StartAsync(CancellationToken.None);
         kernel.DataEngine.Subscribe(new InstrumentId("TX"), MarketDataType.Trade);
         kernel.DataEngine.Subscribe(new InstrumentId("TX"), MarketDataType.Bar);
+        await kernel.FlushAsync(CancellationToken.None);
 
         var trade = new TradeTick
         {

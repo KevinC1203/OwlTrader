@@ -8,17 +8,33 @@ public sealed class MarketDataCache
     private readonly Dictionary<InstrumentId, TradeTick> _lastTrades = new();
     private readonly Dictionary<(InstrumentId, BarType), Bar> _lastBars = new();
     private readonly HashSet<(InstrumentId, MarketDataType)> _subscriptions = new();
+    private readonly object _subscriptionGate = new();
     private readonly Dictionary<InstrumentId, long> _lastSourceSequence = new();
     private readonly HashSet<InstrumentId> _gapDetected = new();
 
-    public void Subscribe(InstrumentId instrumentId, MarketDataType dataType) =>
-        _subscriptions.Add((instrumentId, dataType));
+    public void Subscribe(InstrumentId instrumentId, MarketDataType dataType)
+    {
+        lock (_subscriptionGate)
+        {
+            _subscriptions.Add((instrumentId, dataType));
+        }
+    }
 
-    public void Unsubscribe(InstrumentId instrumentId, MarketDataType dataType) =>
-        _subscriptions.Remove((instrumentId, dataType));
+    public void Unsubscribe(InstrumentId instrumentId, MarketDataType dataType)
+    {
+        lock (_subscriptionGate)
+        {
+            _subscriptions.Remove((instrumentId, dataType));
+        }
+    }
 
-    public bool IsSubscribed(InstrumentId instrumentId, MarketDataType dataType) =>
-        _subscriptions.Contains((instrumentId, dataType));
+    public bool IsSubscribed(InstrumentId instrumentId, MarketDataType dataType)
+    {
+        lock (_subscriptionGate)
+        {
+            return _subscriptions.Contains((instrumentId, dataType));
+        }
+    }
 
     public void SetLastQuote(QuoteTick quote) => _lastQuotes[quote.InstrumentId] = quote;
 

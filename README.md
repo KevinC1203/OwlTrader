@@ -2,6 +2,13 @@
 
 QuantTrading specification and agent guidance for a Taiwan futures trading engine (C#/.NET).
 
+## Prerequisites
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (any **10.0.x** at or above the minimum in [`global.json`](global.json); `rollForward: latestFeature` picks the highest installed 10.0 SDK).
+- Windows desktop UI: SDK workload includes `net10.0-windows` (WPF).
+
+If Visual Studio reports that it cannot resolve the SDK in `global.json`, install or update the .NET 10 SDK, then run `dotnet --list-sdks` and confirm a `10.0.xxx` entry exists.
+
 - **[AGENTS.md](AGENTS.md)** — start here for AI-assisted development
 - **[docs/](docs/)** — architecture specs, requirements (REQ-*), ADRs, TAIFEX instrument config
 - **`.cursor/skills/`** — project Cursor Agent Skills
