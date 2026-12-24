@@ -228,12 +228,19 @@ body,
   font-size: 11px;
 }
 
+.owl-order-entry,
+.owl-order-entry * {
+  box-sizing: border-box;
+}
+
 .owl-order-entry {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
+  padding: 10px 10px 10px 8px;
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .owl-order-entry__symbol {
@@ -271,8 +278,24 @@ body,
 
 .owl-order-entry__grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
+  width: 100%;
+}
+
+.owl-order-entry__grid .owl-field {
+  min-width: 0;
+}
+
+.owl-order-entry__grid .owl-field input,
+.owl-order-entry__grid .owl-field select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.owl-chart-dock .oac-panel-dock__body {
+  overflow-x: hidden;
 }
 
 .owl-order-entry__submit {

@@ -979,6 +979,7 @@ async function mountChart(): Promise<void> {
     symbol: chartSymbol,
     exchange: chartExchange,
     interval: chartInterval,
+    timezone: 'Asia/Taipei',
     theme: 'dark',
     persist: 'owltrader',
     branding: false,
@@ -1005,6 +1006,7 @@ async function mountChart(): Promise<void> {
 
   await widget.ready;
   const chart = widget.chart;
+  chart.setTimezone('Asia/Taipei');
   chart.on('trading:order_cancel', (payload) => {
     const id = (payload as { id?: string }).id;
     if (id) void orderFeed.cancel(id);
