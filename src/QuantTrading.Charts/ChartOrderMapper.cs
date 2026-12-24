@@ -25,7 +25,7 @@ public static class ChartOrderMapper
             AccountId = accountId,
             StrategyId = ManualChartStrategyId,
             ClientOrderId = new ClientOrderId(clientToken),
-            TimeInForce = TimeInForce.Day,
+            TimeInForce = ParseTimeInForce(request.TimeInForce),
         };
         OrderRequestValidation.ValidateShape(order);
         return order;
@@ -60,6 +60,30 @@ public static class ChartOrderMapper
             "LIMIT" => OrderType.Limit,
             _ => throw new ArgumentException($"Unsupported order type '{type}' for OwlTrader MVP."),
         };
+
+    private static TimeInForce ParseTimeInForce(string? value) =>
+        (value ?? "DAY").ToUpperInvariant() switch
+        {
+            "DAY" or "ROD" => TimeInForce.Day,
+            "IOC" => TimeInForce.ImmediateOrCancel,
+            "FOK" => TimeInForce.FillOrKill,
+            "GTC" => TimeInForce.GoodTillCanceled,
+            _ => throw new ArgumentException($"Unsupported time in force '{value}'."),
+        };
+
+    public static ChartFillRowDto ToChartFillRow(Order order, string exchange)
+    {
+        return new ChartFillRowDto(
+            Id: order.OrderId.Value.ToString(),
+            OrderId: order.OrderId.Value.ToString(),
+            Symbol: order.InstrumentId.Value,
+            Exchange: exchange,
+            Side: order.Side == OrderSide.Buy ? "BUY" : "SELL",
+            Qty: order.FilledQuantity.Value,
+            Price: order.LimitPrice?.Value,
+            Status: order.Status.ToString(),
+            UpdatedAtUtcNs: order.UpdatedTimestamp.Value);
+    }
 }
 
 public sealed record ChartPlaceOrderRequest(
@@ -71,7 +95,8 @@ public sealed record ChartPlaceOrderRequest(
     decimal? Price,
     string? ClientToken,
     string? Account,
-    string Mode);
+    string Mode,
+    string? TimeInForce = null);
 
 public sealed record ChartCancelOrderRequest(string OrderId, string? Account);
 
@@ -94,6 +119,18 @@ public sealed record ChartPositionRowDto(
     decimal AvgPrice,
     decimal? UnrealizedPnl);
 
+public sealed record ChartFillRowDto(
+    string Id,
+    string OrderId,
+    string Symbol,
+    string Exchange,
+    string Side,
+    decimal Qty,
+    decimal? Price,
+    string Status,
+    long UpdatedAtUtcNs);
+
 public sealed record ChartTradingSnapshotDto(
     IReadOnlyList<ChartOrderRowDto> Orders,
-    IReadOnlyList<ChartPositionRowDto> Positions);
+    IReadOnlyList<ChartPositionRowDto> Positions,
+    IReadOnlyList<ChartFillRowDto> Fills);

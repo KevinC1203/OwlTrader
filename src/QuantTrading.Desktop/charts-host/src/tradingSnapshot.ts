@@ -1,7 +1,8 @@
-/** Shape accepted by chart.trading.syncState — mirrors OwlTrader loopback API. */
+/** Shape accepted by chart trading panels — mirrors OwlTrader loopback API. */
 export interface TradingSnapshot {
   orders: readonly ChartOrderRow[];
   positions: readonly ChartPositionRow[];
+  fills: readonly ChartFillRow[];
 }
 
 export interface ChartOrderRow {
@@ -16,6 +17,18 @@ export interface ChartOrderRow {
   price?: number;
 }
 
+export interface ChartFillRow {
+  id: string;
+  orderId: string;
+  symbol: string;
+  exchange: string;
+  side: 'BUY' | 'SELL';
+  qty: number;
+  price?: number;
+  status: string;
+  updatedAtUtcNs: number;
+}
+
 export interface ChartPositionRow {
   symbol: string;
   exchange: string;
@@ -23,4 +36,8 @@ export interface ChartPositionRow {
   qty: number;
   avgPrice: number;
   unrealizedPnl?: number;
+}
+
+export function emptyTradingSnapshot(): TradingSnapshot {
+  return { orders: [], positions: [], fills: [] };
 }

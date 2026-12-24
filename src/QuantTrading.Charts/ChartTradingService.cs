@@ -49,20 +49,30 @@ public sealed class ChartTradingService
 
     public ChartTradingSnapshotDto GetSnapshot(AccountId accountId)
     {
-        var exchange = _defaultExchange;
-        var orders = _trading.GetOpenOrders(accountId)
-            .Select(o => ChartOrderMapper.ToChartOrderRow(o, exchange))
-            .ToList();
-        var positions = _trading.GetPositions(accountId)
-            .Select(p => new ChartPositionRowDto(
-                Symbol: p.InstrumentId.Value,
-                Exchange: exchange,
-                Side: p.Quantity.Value > 0 ? "LONG" : p.Quantity.Value < 0 ? "SHORT" : "FLAT",
-                Qty: Math.Abs(p.Quantity.Value),
-                AvgPrice: p.AverageEntryPrice.Value,
-                UnrealizedPnl: p.UnrealizedPnL.Value))
-            .ToList();
-        return new ChartTradingSnapshotDto(orders, positions);
+        try
+        {
+            var exchange = _defaultExchange;
+            var orders = _trading.GetOpenOrders(accountId)
+                .Select(o => ChartOrderMapper.ToChartOrderRow(o, exchange))
+                .ToList();
+            var fills = _trading.GetOrdersWithFills(accountId)
+                .Select(o => ChartOrderMapper.ToChartFillRow(o, exchange))
+                .ToList();
+            var positions = _trading.GetPositions(accountId)
+                .Select(p => new ChartPositionRowDto(
+                    Symbol: p.InstrumentId.Value,
+                    Exchange: exchange,
+                    Side: p.Quantity.Value > 0 ? "LONG" : p.Quantity.Value < 0 ? "SHORT" : "FLAT",
+                    Qty: Math.Abs(p.Quantity.Value),
+                    AvgPrice: p.AverageEntryPrice.Value,
+                    UnrealizedPnl: p.UnrealizedPnL.Value))
+                .ToList();
+            return new ChartTradingSnapshotDto(orders, positions, fills);
+        }
+        catch (InvalidOperationException)
+        {
+            return new ChartTradingSnapshotDto([], [], []);
+        }
     }
 
     private AccountId ResolveAccountId(string? accountValue)
