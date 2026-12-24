@@ -1,6 +1,8 @@
 namespace QuantTrading.Application;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Adapters.Fubon;
+using QuantTrading.BrokerRouting;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
 using QuantTrading.Live;
@@ -13,6 +15,8 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private LiveRuntime? _live;
     private IAccountBindingCatalog? _accountCatalog;
     private IAccountMarketDataClient? _marketDataClient;
+    private IMarginRiskSnapshotProvider? _marginProvider;
+    private BrokerRuntimeRegistry? _brokerRegistry;
     private bool _requireAccountIdOnOrders;
 
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
@@ -32,6 +36,24 @@ public sealed class TradingApplicationService : ITradingApplicationService
             DefaultRiskLimits(),
             [SampleTradeEvent()]);
         return _live.RunAsync(cancellationToken);
+    }
+
+    public Task StartFubonNeoLiveAsync(CancellationToken cancellationToken)
+    {
+        var root = RepoLayout.FindRepositoryRoot();
+        var paths = new MultiBrokerApplicationPaths
+        {
+            BrokersJsonPath = Path.Combine(root, "docs", "config", "samples", "fubon-neo", "brokers.json"),
+            AccountsJsonPath = Path.Combine(root, "docs", "config", "samples", "fubon-neo", "accounts.json"),
+            InstrumentsConfigPath = Path.Combine(root, "docs", "config", "instruments.taifex.json"),
+            RiskLimitsPath = Path.Combine(root, "docs", "config", "risk.limits.paper.example.json"),
+            HolidayCalendarPath = Path.Combine(root, "docs", "config", "taifex-holidays-2026.json"),
+            EventJournalDbPath = Path.Combine(Path.GetTempPath(), $"owl-fubon-{Guid.NewGuid():N}.db"),
+            LoadFubonNeoCredentialsFromEnvironment = true,
+            RequireBrokerReconciliation = true,
+            MarginCheckEnabled = true,
+        };
+        return StartMultiBrokerAsync(paths, cancellationToken);
     }
 
     public Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken)
@@ -68,20 +90,56 @@ public sealed class TradingApplicationService : ITradingApplicationService
             },
         };
 
+        var fubonConnections = ResolveFubonConnections(paths);
         var components = MultiBrokerLiveBootstrap.Create(
             livePaths,
             new Strategies.NoOpLiveStrategy(),
             holder.PostExecution,
             holder.PostMarket,
-            marginCheckEnabled: false);
+            fubonConnections,
+            marginCheckEnabled: paths.MarginCheckEnabled);
 
         holder.Kernel = components.Runtime.Kernel;
         _live = components.Runtime;
         _accountCatalog = components.Catalog;
         _marketDataClient = components.MarketDataRouter;
+        _marginProvider = components.MarginProvider;
+        _brokerRegistry = components.Registry;
         _requireAccountIdOnOrders = true;
         await _live.Kernel.StartAsync(cancellationToken).ConfigureAwait(false);
-        _live.EnableTradingAfterReconcile();
+        await components.Registry.ConnectAllAsync(cancellationToken).ConfigureAwait(false);
+
+        if (paths.RequireBrokerReconciliation)
+        {
+            var aligned = await _live.TryCompleteStartupReconciliationAsync(cancellationToken).ConfigureAwait(false);
+            if (!aligned)
+            {
+                throw new InvalidOperationException(
+                    "Broker position reconciliation did not align; trading remains disabled.");
+            }
+        }
+        else
+        {
+            _live.EnableTradingAfterReconcile();
+        }
+    }
+
+    public Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken)
+    {
+        _ = accountId;
+        var live = _live ?? throw new InvalidOperationException("Live runtime is not active.");
+        return live.TryCompleteStartupReconciliationAsync(cancellationToken);
+    }
+
+    public Task<BrokerMarginSnapshot?> GetBrokerMarginSnapshotAsync(
+        AccountId accountId,
+        CancellationToken cancellationToken)
+    {
+        _ = cancellationToken;
+        var snapshot = _marginProvider?.TryGetSnapshot(accountId);
+        return Task.FromResult(snapshot is null
+            ? null
+            : new BrokerMarginSnapshot(snapshot.Equity, snapshot.EstimatedTotalMargin));
     }
 
     public Task SubscribeMarketDataAsync(
@@ -105,13 +163,35 @@ public sealed class TradingApplicationService : ITradingApplicationService
 
         if (_live is not null)
         {
+            if (_brokerRegistry is not null)
+            {
+                await _brokerRegistry.DisconnectAllAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             await _live.DisposeAsync().ConfigureAwait(false);
             _live = null;
         }
 
         _accountCatalog = null;
         _marketDataClient = null;
+        _marginProvider = null;
+        _brokerRegistry = null;
         _requireAccountIdOnOrders = false;
+    }
+
+    private static IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? ResolveFubonConnections(
+        MultiBrokerApplicationPaths paths)
+    {
+        if (!paths.LoadFubonNeoCredentialsFromEnvironment)
+        {
+            return null;
+        }
+
+        var loaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
+        var fubonClientIds = loaded.Brokers
+            .Where(b => !string.Equals(b.Adapter, "example", StringComparison.OrdinalIgnoreCase))
+            .Select(b => b.ClientId);
+        return FubonNeoConnectionLoader.LoadRequiredForBrokers(fubonClientIds);
     }
 
     public Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken)

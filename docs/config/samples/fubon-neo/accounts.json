@@ -1,0 +1,12 @@
+{
+  "accounts": [
+    {
+      "accountId": "fubon-futopt",
+      "displayName": "Fubon Neo Futures",
+      "executionClientId": "fubon-neo-futopt",
+      "dataClientId": "fubon-neo-futopt",
+      "liveTradingEnabled": true,
+      "riskLimitsRef": null
+    }
+  ]
+}

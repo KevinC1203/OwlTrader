@@ -58,4 +58,38 @@ public sealed class BrokerRuntimeRegistry
 
     public CompositeMarginRiskSnapshotProvider CreateCompositeMarginProvider(IAccountBindingCatalog catalog) =>
         new(_marginProviders, catalog);
+
+    public async Task ConnectAllAsync(CancellationToken cancellationToken)
+    {
+        var connectedExecution = new HashSet<IExecutionClient>();
+        foreach (var client in _execution.Values)
+        {
+            if (connectedExecution.Add(client))
+            {
+                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var connectedData = new HashSet<IDataClient>();
+        foreach (var client in _marketData.Values)
+        {
+            if (connectedData.Add(client))
+            {
+                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async Task DisconnectAllAsync(CancellationToken cancellationToken)
+    {
+        foreach (var client in _marketData.Values)
+        {
+            await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var client in _execution.Values)
+        {
+            await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

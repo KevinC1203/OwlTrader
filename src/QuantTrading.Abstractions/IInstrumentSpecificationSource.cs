@@ -11,6 +11,10 @@ public interface IInstrumentSpecificationSource
         bool requireVerifiedProducts);
 
     string? TryGetBrokerOrderSymbol(InstrumentId instrumentId);
+
+    /// <summary>REQ-000 <c>brokerSymbols.marketData</c>; defaults to order symbol when not configured.</summary>
+    string? TryGetBrokerMarketDataSymbol(InstrumentId instrumentId) =>
+        TryGetBrokerOrderSymbol(instrumentId);
 }
 
 public readonly record struct InstrumentSpecificationValidation(bool IsValid, string Code, string Reason)

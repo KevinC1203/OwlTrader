@@ -7,6 +7,7 @@ using QuantTrading.BrokerRouting;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
 using QuantTrading.Risk;
+using QuantTrading.TradingCalendar;
 
 public sealed record MultiBrokerLivePaths
 {
@@ -26,7 +27,8 @@ public static class MultiBrokerLiveBootstrap
         LiveRuntime Runtime,
         IAccountBindingCatalog Catalog,
         AccountMarketDataRouter MarketDataRouter,
-        BrokerRuntimeRegistry Registry);
+        BrokerRuntimeRegistry Registry,
+        IMarginRiskSnapshotProvider MarginProvider);
 
     public static Components Create(
         MultiBrokerLivePaths paths,
@@ -42,6 +44,8 @@ public static class MultiBrokerLiveBootstrap
         ArgumentNullException.ThrowIfNull(postMarketDataIngress);
 
         var loaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
+        var specifications = TaifexInstrumentSpecificationSource.LoadFromFile(
+            paths.TradingPaths.InstrumentsConfigPath);
         var catalog = new AccountBindingCatalog(loaded.Accounts, loaded.Brokers);
         var accountsDirectory = Path.GetDirectoryName(Path.GetFullPath(paths.AccountsJsonPath))
             ?? throw new InvalidOperationException("accounts.json path must include a directory.");
@@ -66,7 +70,8 @@ public static class MultiBrokerLiveBootstrap
                 loaded.Accounts,
                 postExecutionIngress,
                 postMarketDataIngress,
-                fubonConnections);
+                fubonConnections,
+                specifications);
         }
 
         var routingExecution = registry.CreateRoutingExecutionClient(catalog);
@@ -95,7 +100,7 @@ public static class MultiBrokerLiveBootstrap
             marginRiskSnapshotProvider: marginProvider,
             accountRiskLimitsProvider: accountRiskLimits);
 
-        return new Components(runtime, catalog, marketRouter, registry);
+        return new Components(runtime, catalog, marketRouter, registry, marginProvider);
     }
 
     private static void RegisterBroker(
@@ -104,7 +109,8 @@ public static class MultiBrokerLiveBootstrap
         IReadOnlyList<TradingAccountBinding> accounts,
         Action<IExecutionIngressEvent> postExecutionIngress,
         Action<MarketDataEvent> postMarketDataIngress,
-        IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections)
+        IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
+        IInstrumentSpecificationSource specifications)
     {
         var clientId = broker.ClientId;
         if (string.Equals(broker.Adapter, "example", StringComparison.OrdinalIgnoreCase))
@@ -138,10 +144,11 @@ public static class MultiBrokerLiveBootstrap
             book,
             publisher,
             router,
-            postExecutionIngress);
+            postExecutionIngress,
+            specifications);
 
         var fubonQueries = new FubonNeoBrokerQueries(session);
-        var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress);
+        var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
         registry.Register(clientId, fubonExecution, marketData, fubonQueries, fubonQueries, fubonQueries);
     }
 }

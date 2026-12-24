@@ -27,7 +27,15 @@ Live 若要同時註冊多個 `clientId`（例如富邦 Neo + `QuantTrading.Adap
 2. [`docs/config/templates/accounts.json`](../config/templates/accounts.json) — 每個 `accountId` 綁定 `executionClientId` 與 `dataClientId`。
 3. 範例（可本地跑雙帳 demo）：[`docs/config/samples/multi-broker/`](../config/samples/multi-broker/)。
 
-組裝入口：`MultiBrokerLiveBootstrap.Create`（`QuantTrading.Live`）。Application 提供 `StartMultiBrokerAsync`（自訂路徑）或 `StartMultiBrokerDemoAsync`（samples）、`SubscribeMarketDataAsync`（依帳訂閱行情）。帳號可選 `riskLimitsRef` 指向獨立 `risk.json`（相對於 `accounts.json` 目錄）。桌面 UI 以 ComboBox 選帳下單／訂閱 TX 試撮。
+組裝入口：`MultiBrokerLiveBootstrap.Create`（`QuantTrading.Live`）。Application 提供：
+
+- `StartMultiBrokerDemoAsync` — example 上手 demo
+- `StartFubonNeoLiveAsync` — 讀取 `docs/config/samples/fubon-neo/` + 環境變數登入、連線行情／交易、持倉對帳後啟用交易
+- `StartMultiBrokerAsync` — 自訂路徑（可設 `LoadFubonNeoCredentialsFromEnvironment`）
+- `SubscribeMarketDataAsync` — 依帳訂閱 `Trade` / `Quote`（五檔）
+- `GetBrokerMarginSnapshotAsync` / `ReconcileBrokerPositionsAsync` — 期貨帳務查詢與對帳
+
+環境變數與樣本設定見 [`docs/config/samples/fubon-neo/README.md`](../config/samples/fubon-neo/README.md)。桌面 UI 仍以 example demo 為預設；富邦實連請呼叫 Application API 或擴充 UI。
 
 ## 與核心 REQ 的分工
 
