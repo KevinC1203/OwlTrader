@@ -17,6 +17,16 @@ public sealed class ChartStrategyScriptService
 
     public object ListScripts() => new { scripts = _loader.ListScripts() };
 
+    public object ReadScript(string fileName) =>
+        new { fileName = Path.GetFileName(fileName), source = _loader.ReadSource(fileName) };
+
+    public object SaveScript(string fileName, string source)
+    {
+        var result = _loader.SaveAndCompile(fileName, source);
+        _catalog.Refresh();
+        return ToResponse(result);
+    }
+
     public object CompilePaste(string fileName, string source)
     {
         var result = _loader.CompileSource(fileName, source);

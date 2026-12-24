@@ -58,6 +58,25 @@ public sealed class RoslynStrategyLoader
         return CompileInternal(path, source);
     }
 
+    public string ReadSource(string fileName)
+    {
+        var path = Path.Combine(_strategiesDirectory, SanitizeFileName(fileName));
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException($"Strategy script '{fileName}' was not found.", path);
+        }
+
+        return File.ReadAllText(path);
+    }
+
+    public RoslynStrategyLoadResult SaveAndCompile(string fileName, string source)
+    {
+        EnsureDirectory();
+        var path = Path.Combine(_strategiesDirectory, SanitizeFileName(fileName));
+        File.WriteAllText(path, source);
+        return CompileInternal(path, source);
+    }
+
     public RoslynStrategyLoadResult CompileFile(string absolutePath) =>
         CompileInternal(absolutePath, File.ReadAllText(absolutePath));
 

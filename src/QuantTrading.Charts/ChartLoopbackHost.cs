@@ -449,6 +449,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             strategyCatalog,
             _trade);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
+        var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
 
@@ -494,7 +495,35 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
+        app.MapPost("/api/chart/strategies/{entryId}/optimize", async (string entryId, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<ChartStrategyOptimizeApiRequest>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? new ChartStrategyOptimizeApiRequest();
+                var payload = await chartStrategyOptimization.OptimizeEntryAsync(entryId, body, ct).ConfigureAwait(false);
+                return WriteJson(payload);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         app.MapGet("/api/chart/strategies/scripts", () => WriteJson(strategyScripts.ListScripts()));
+
+        app.MapGet("/api/chart/strategies/scripts/{fileName}", (string fileName) =>
+        {
+            try
+            {
+                return WriteJson(strategyScripts.ReadScript(fileName));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
 
         app.MapPost("/api/chart/strategies/scripts", async (HttpContext http, CancellationToken ct) =>
         {
@@ -504,7 +533,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 var root = doc.RootElement;
                 var fileName = root.GetProperty("fileName").GetString() ?? "strategy.cs";
                 var source = root.GetProperty("source").GetString() ?? string.Empty;
-                return WriteJson(strategyScripts.CompilePaste(fileName, source));
+                var save = root.TryGetProperty("save", out var saveEl) && saveEl.ValueKind == JsonValueKind.True;
+                return WriteJson(save ? strategyScripts.SaveScript(fileName, source) : strategyScripts.CompilePaste(fileName, source));
             }
             catch (Exception ex)
             {

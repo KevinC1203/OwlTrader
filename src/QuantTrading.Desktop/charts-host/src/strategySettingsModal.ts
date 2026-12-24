@@ -1,4 +1,3 @@
-import { sendJson } from './settingsApi';
 import type { ChartStrategyEntry, ChartStrategyDocument, RegisteredStrategy } from './strategyListPanel';
 
 export type StrategySettingsModalOptions = {
@@ -6,6 +5,7 @@ export type StrategySettingsModalOptions = {
   localInstruments: string[];
   getAccountId: () => string | undefined;
   onSave: (entry: ChartStrategyEntry, doc: ChartStrategyDocument) => Promise<void>;
+  onOpenScriptEditor?: () => void;
 };
 
 type ParameterDto = {
@@ -59,11 +59,9 @@ export function mountStrategySettingsModal(
   let activeEntry: ChartStrategyEntry | null = null;
   let activeDoc: ChartStrategyDocument | null = null;
   let activeTab: TabId = 'strategy';
-  let compileErrors: string[] = [];
-  let scriptSource = '';
 
   const overlay = document.createElement('div');
-  overlay.className = 'owl-strategy-modal';
+  overlay.className = 'owl-modal owl-strategy-modal';
   overlay.hidden = true;
   host.append(overlay);
 
@@ -143,10 +141,8 @@ export function mountStrategySettingsModal(
             <label class="owl-field"><span>策略</span><select class="owl-strategy-modal__input" data-f="strategyId">${stratOpts}</select></label>
             <h3 class="owl-strategy-modal__section-title">參數</h3>
             ${renderParameterInputs()}
-            <h3 class="owl-strategy-modal__section-title">匯入／貼上 .cs</h3>
-            <textarea class="owl-strategy-modal__script" data-script rows="8" placeholder="貼上 StrategyBase 策略程式…">${escapeHtml(scriptSource)}</textarea>
-            <button type="button" class="oac-btn oac-btn--secondary" data-compile>編譯驗證</button>
-            <pre class="owl-strategy-modal__errors">${compileErrors.map(escapeHtml).join('\n')}</pre>
+            <p class="owl-muted owl-strategy-modal__hint">策略程式請在專用撰寫視窗編輯或匯入 .cs。</p>
+            <button type="button" class="oac-btn oac-btn--secondary" data-open-script>開啟策略撰寫視窗</button>
           </section>
           <section class="owl-strategy-modal__panel" data-tab-panel="data"${panelAttr('data')}>
             <h3 class="owl-strategy-modal__section-title">主商品 Data1</h3>
@@ -230,7 +226,6 @@ export function mountStrategySettingsModal(
         params[name] = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
       });
       activeEntry.strategyParameters = params;
-      scriptSource = (panel.querySelector('[data-script]') as HTMLTextAreaElement | null)?.value ?? scriptSource;
       return;
     }
 
@@ -294,7 +289,7 @@ export function mountStrategySettingsModal(
       });
     });
     overlay.querySelector('[data-save]')?.addEventListener('click', () => void save());
-    overlay.querySelector('[data-compile]')?.addEventListener('click', () => void compileScript());
+    overlay.querySelector('[data-open-script]')?.addEventListener('click', () => options.onOpenScriptEditor?.());
     overlay.querySelector('[data-ref-add]')?.addEventListener('click', () => {
       syncFromDom(overlay.querySelector('[data-tab-panel="data"]'));
       activeEntry!.referenceSeries = [...(activeEntry!.referenceSeries ?? []), { instrumentId: 'TX', barType: '1m', session: 'regular' }];
@@ -313,26 +308,6 @@ export function mountStrategySettingsModal(
     overlay.addEventListener('click', (ev) => {
       if (ev.target === overlay) close();
     });
-  }
-
-  async function compileScript(): Promise<void> {
-    syncFromDom(overlay.querySelector('[data-tab-panel="strategy"]'));
-    const source = scriptSource.trim();
-    if (!source) return;
-    try {
-      const result = await sendJson<{ success: boolean; diagnostics: Array<{ line: number; column: number; message: string }> }>(
-        '/api/chart/strategies/scripts',
-        'POST',
-        { fileName: 'PastedStrategy.cs', source },
-      );
-      compileErrors = result.success
-        ? ['編譯成功']
-        : result.diagnostics.map((d) => `L${d.line}:${d.column} ${d.message}`);
-    } catch (err) {
-      compileErrors = [String(err)];
-    }
-    render();
-    setActiveTab('strategy');
   }
 
   async function save(): Promise<void> {
@@ -355,8 +330,6 @@ export function mountStrategySettingsModal(
     activeDoc = doc;
     visible = true;
     activeTab = 'strategy';
-    compileErrors = [];
-    scriptSource = '';
     render();
     setActiveTab('strategy');
   }
