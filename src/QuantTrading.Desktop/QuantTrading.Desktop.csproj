@@ -11,7 +11,19 @@
 
   <ItemGroup>
     <ProjectReference Include="..\QuantTrading.Application\QuantTrading.Application.csproj" />
+    <ProjectReference Include="..\QuantTrading.Charts\QuantTrading.Charts.csproj" />
     <ProjectReference Include="..\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="charts-host\dist\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>charts-host\dist\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
 </Project>

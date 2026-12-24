@@ -1,0 +1,87 @@
+namespace QuantTrading.Charts;
+
+using System.Text.Json;
+
+public sealed class ChartInstrumentRegistry
+{
+    private readonly IReadOnlyList<ChartSymbolEntry> _entries;
+
+    private ChartInstrumentRegistry(IReadOnlyList<ChartSymbolEntry> entries) =>
+        _entries = entries;
+
+    public static ChartInstrumentRegistry LoadFromFile(string instrumentsConfigPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentsConfigPath);
+        using var stream = File.OpenRead(instrumentsConfigPath);
+        using var doc = JsonDocument.Parse(stream);
+        var exchange = doc.RootElement.TryGetProperty("exchange", out var ex)
+            ? ex.GetString() ?? "TAIFEX"
+            : "TAIFEX";
+        var list = new List<ChartSymbolEntry>();
+        if (doc.RootElement.TryGetProperty("products", out var products) && products.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var product in products.EnumerateArray())
+            {
+                if (!product.TryGetProperty("productCode", out var codeEl))
+                {
+                    continue;
+                }
+
+                var code = codeEl.GetString();
+                if (string.IsNullOrWhiteSpace(code))
+                {
+                    continue;
+                }
+
+                var name = product.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
+                var tick = ResolveMinTick(product);
+                list.Add(new ChartSymbolEntry(code, exchange, name, tick));
+            }
+        }
+
+        return new ChartInstrumentRegistry(list);
+    }
+
+    public decimal? TryGetTickSize(string symbol)
+    {
+        var entry = _entries.FirstOrDefault(e =>
+            string.Equals(e.Symbol, symbol, StringComparison.OrdinalIgnoreCase));
+        return entry?.TickSize;
+    }
+
+    public IReadOnlyList<ChartSymbolEntry> Search(string query, int maxResults = 20)
+    {
+        query = query.Trim();
+        if (query.Length == 0)
+        {
+            return _entries.Take(maxResults).ToList();
+        }
+
+        return _entries
+            .Where(e =>
+                e.Symbol.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (e.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Take(maxResults)
+            .ToList();
+    }
+
+    private static decimal ResolveMinTick(JsonElement product)
+    {
+        if (!product.TryGetProperty("tickTable", out var table) || table.ValueKind != JsonValueKind.Array)
+        {
+            return 1m;
+        }
+
+        foreach (var row in table.EnumerateArray())
+        {
+            if (row.TryGetProperty("tick", out var tickEl) && tickEl.TryGetDecimal(out var tick))
+            {
+                return tick;
+            }
+        }
+
+        return 1m;
+    }
+}
+
+public sealed record ChartSymbolEntry(string Symbol, string Exchange, string? Name, decimal TickSize);

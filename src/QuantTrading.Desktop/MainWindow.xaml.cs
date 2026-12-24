@@ -25,7 +25,9 @@ public partial class MainWindow : Window
             .Select(i => new ViewModels.InstrumentOption(i.Id, i.Symbol))
             .OrderBy(i => i.DisplayName, StringComparer.Ordinal)
             .ToList();
-        DataContext = new MainViewModel(backtest, trading, importService, profiles, instrumentOptions);
+        var chartPanel = new ChartPanelViewModel(trading, repoRoot);
+        chartPanel.AttachWebView(ChartWebView);
+        DataContext = new MainViewModel(backtest, trading, importService, profiles, instrumentOptions, chartPanel);
     }
 
     private static string? FindRepoRoot()

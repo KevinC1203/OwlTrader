@@ -30,6 +30,8 @@ public interface ITradingApplicationService
 
     Task SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken);
 
+    Task CancelManualOrderAsync(OrderId orderId, CancellationToken cancellationToken);
+
     IReadOnlyList<TradingAccountBinding> GetTradingAccounts();
 
     IReadOnlyList<Position> GetPositions(AccountId accountId);
