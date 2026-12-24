@@ -48,4 +48,25 @@ public sealed class ChartOrderMapperTests
 
         Assert.Throws<ArgumentException>(() => ChartOrderMapper.ToOrderRequest(request, account));
     }
+
+    [Fact]
+    public void REQ011_ChartOrderMapper_MapsIocTimeInForce()
+    {
+        var account = new AccountId("acct-demo-1");
+        var request = new ChartPlaceOrderRequest(
+            Symbol: "TX",
+            Exchange: "TAIFEX",
+            Side: "BUY",
+            Type: "LIMIT",
+            Qty: 1m,
+            Price: 21000m,
+            ClientToken: null,
+            Account: null,
+            Mode: "analyzer",
+            TimeInForce: "IOC");
+
+        var order = ChartOrderMapper.ToOrderRequest(request, account);
+
+        Assert.Equal(TimeInForce.ImmediateOrCancel, order.TimeInForce);
+    }
 }

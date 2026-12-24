@@ -74,8 +74,249 @@ body,
   flex: none;
 }
 
+.owl-chart-workspace {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.owl-chart-row {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.owl-chart-center {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 #terminal {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.owl-chart-dock {
+  flex: none;
+  max-width: 50vw;
+}
+
+.owl-chart-dock-rail {
+  flex: none;
+  width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-left: 1px solid var(--oac-bd-soft, #2a3140);
+  background: var(--oac-panel, #171b23);
+}
+
+.owl-chart-dock-rail__btn {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  flex: 1;
+  min-height: 72px;
+  padding: 8px 4px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.owl-chart-bottom {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--oac-bd, #343b48);
+  background: var(--oac-panel, #171b23);
+}
+
+.owl-chart-bottom__resize {
+  flex: none;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.owl-chart-bottom__resize:hover,
+.owl-chart-bottom__resize:focus-visible {
+  background: var(--oac-ring-soft, rgba(90, 120, 200, 0.25));
+}
+
+.owl-chart-bottom__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--oac-bd-soft, #2a3140);
+}
+
+.owl-chart-bottom__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.owl-chart-bottom__tab[aria-pressed='true'] {
+  background: var(--oac-elev, #222833);
+  border-color: var(--oac-bd, #343b48);
+}
+
+.owl-chart-bottom__collapse {
+  flex: none;
+  min-width: 28px;
+  padding: 0 6px;
+}
+
+.owl-chart-bottom__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.owl-trade-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.owl-tabnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.owl-table-empty {
+  color: var(--oac-mut, #9aa3b2);
+  font-size: 11px;
+  text-align: center;
+  padding: 16px 8px;
+}
+
+.owl-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--oac-elev, #222833);
+  color: var(--oac-mut, #9aa3b2);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.owl-side-buy {
+  color: var(--oac-up, #3dd68c);
+}
+
+.owl-side-sell {
+  color: var(--oac-danger, #f07178);
+}
+
+.owl-btn-compact {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.owl-order-entry,
+.owl-order-entry * {
+  box-sizing: border-box;
+}
+
+.owl-order-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 10px 8px;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.owl-order-entry__symbol {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.owl-order-entry__sym {
+  font-weight: 700;
+  color: var(--oac-tx-strong, #f2f5fa);
+  font-size: 14px;
+}
+
+.owl-order-entry__ex {
+  font-size: 10px;
+  color: var(--oac-mut, #9aa3b2);
+}
+
+.owl-order-entry__sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.owl-order-entry__side[aria-pressed='true'].owl-side-buy {
+  background: color-mix(in srgb, var(--oac-up, #3dd68c) 22%, var(--oac-elev, #222833));
+  border-color: var(--oac-up, #3dd68c);
+}
+
+.owl-order-entry__side[aria-pressed='true'].owl-side-sell {
+  background: color-mix(in srgb, var(--oac-danger, #f07178) 22%, var(--oac-elev, #222833));
+  border-color: var(--oac-danger, #f07178);
+}
+
+.owl-order-entry__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+
+.owl-order-entry__grid .owl-field {
+  min-width: 0;
+}
+
+.owl-order-entry__grid .owl-field input,
+.owl-order-entry__grid .owl-field select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.owl-chart-dock .oac-panel-dock__body {
+  overflow-x: hidden;
+}
+
+.owl-order-entry__submit {
+  width: 100%;
+  height: 32px;
+  font-weight: 600;
+}
+
+.owl-order-entry__disabled {
+  padding: 8px;
+  border: 1px dashed var(--oac-bd-soft, #2a3140);
+  border-radius: 6px;
+  line-height: 1.4;
+}
+
+.owl-order-entry__msg {
+  min-height: 1.2em;
+  white-space: pre-wrap;
+}
+
+.owl-dock-panel-host {
   min-height: 0;
 }
 

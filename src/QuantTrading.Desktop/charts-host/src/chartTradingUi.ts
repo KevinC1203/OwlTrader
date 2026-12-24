@@ -1,0 +1,612 @@
+import { PANEL_DOCK_CSS } from 'openalgo-charts/widget';
+import { OrderEngine } from 'openalgo-charts/trade';
+import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
+import type { ChartFillRow, ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
+import { emptyTradingSnapshot } from './tradingSnapshot';
+import { apiBase, getJson } from './settingsApi';
+
+export type ChartTradingContext = {
+  getSymbol: () => string;
+  getExchange: () => string;
+  getAccountId: () => string | undefined;
+  getTickSize: () => number;
+  onSnapshotChange?: (snapshot: TradingSnapshot) => void;
+};
+
+export type ChartTradingUiHandle = {
+  refreshSnapshot: () => Promise<void>;
+  setRuntimeActive: (active: boolean) => void;
+  destroy: () => void;
+};
+
+const DOCK_WIDTH_KEY = 'owl.chart.dockWidth';
+const DOCK_OPEN_KEY = 'owl.chart.dockOpen';
+const BOTTOM_HEIGHT_KEY = 'owl.chart.bottomHeight';
+const BOTTOM_OPEN_KEY = 'owl.chart.bottomOpen';
+
+function readBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = globalThis.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === '1' || raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBool(key: string, value: boolean): void {
+  try {
+    globalThis.localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+function readNumber(key: string, fallback: number): number {
+  try {
+    const raw = globalThis.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeNumber(key: string, value: number): void {
+  try {
+    globalThis.localStorage.setItem(key, String(value));
+  } catch {
+    // ignore
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function sideClass(side: string): string {
+  const normalized = side.toUpperCase();
+  if (normalized === 'BUY' || normalized === 'LONG') return 'owl-side-buy';
+  if (normalized === 'SELL' || normalized === 'SHORT') return 'owl-side-sell';
+  return '';
+}
+
+type DockPanelId = 'order';
+
+type DockPanelDef = {
+  id: DockPanelId;
+  label: string;
+  title: string;
+  render: (host: HTMLElement) => void;
+};
+
+async function fetchTradingSnapshot(accountId: string | undefined): Promise<TradingSnapshot> {
+  if (!accountId) return emptyTradingSnapshot();
+  const params = new URLSearchParams({ accountId });
+  const response = await fetch(`${apiBase()}/api/trading/snapshot?${params.toString()}`);
+  if (!response.ok) return emptyTradingSnapshot();
+  const json = (await response.json()) as TradingSnapshot;
+  return {
+    orders: json.orders ?? [],
+    positions: json.positions ?? [],
+    fills: json.fills ?? [],
+  };
+}
+
+async function fetchRuntimeActive(): Promise<boolean> {
+  try {
+    const status = await getJson<{ runtimeActive?: boolean }>('/api/runtime/status');
+    return status.runtimeActive === true;
+  } catch {
+    return false;
+  }
+}
+
+export function mountChartTradingUi(
+  workspace: HTMLElement,
+  chartContainer: HTMLElement,
+  ctx: ChartTradingContext,
+): ChartTradingUiHandle {
+  injectDockStyles();
+
+  const row = document.createElement('div');
+  row.className = 'owl-chart-row';
+  const center = document.createElement('div');
+  center.className = 'owl-chart-center';
+  chartContainer.parentElement?.insertBefore(row, chartContainer);
+  row.append(center);
+  center.append(chartContainer);
+
+  let dockOpen = readBool(DOCK_OPEN_KEY, true);
+  let dockWidth = readNumber(DOCK_WIDTH_KEY, 280);
+  let bottomOpen = readBool(BOTTOM_OPEN_KEY, true);
+  let bottomHeight = readNumber(BOTTOM_HEIGHT_KEY, 200);
+  let activeDockPanel: DockPanelId = 'order';
+  let runtimeActive = false;
+  let snapshot: TradingSnapshot = emptyTradingSnapshot();
+  let bottomTab: 'orders' | 'fills' | 'positions' = 'orders';
+
+  const orderFeed = new OwlTraderOrderFeed();
+  const orderEngine = new OrderEngine({
+    feed: orderFeed,
+    mode: 'analyzer',
+    armed: true,
+    constraints: { tickSize: ctx.getTickSize() },
+    gate: async () => globalThis.confirm('送出這筆委託？'),
+    features: { modify: () => false, bracket: () => false },
+  });
+
+  const collapsedRail = document.createElement('div');
+  collapsedRail.className = 'owl-chart-dock-rail';
+  collapsedRail.hidden = dockOpen;
+  const expandBtn = document.createElement('button');
+  expandBtn.type = 'button';
+  expandBtn.className = 'oac-btn owl-chart-dock-rail__btn';
+  expandBtn.title = '展開側欄';
+  expandBtn.setAttribute('aria-label', '展開側欄');
+  expandBtn.textContent = '下單';
+  collapsedRail.append(expandBtn);
+
+  const dock = document.createElement('aside');
+  dock.className = 'oac-panel-dock owl-chart-dock';
+  dock.hidden = !dockOpen;
+  dock.style.width = `${dockWidth}px`;
+
+  const dockHeader = document.createElement('div');
+  dockHeader.className = 'oac-panel-dock__header';
+  const dockTabs = document.createElement('div');
+  dockTabs.className = 'oac-panel-dock__tabs';
+  dockTabs.setAttribute('role', 'tablist');
+  const dockClose = document.createElement('button');
+  dockClose.type = 'button';
+  dockClose.className = 'oac-btn oac-panel-dock__close';
+  dockClose.title = '收合側欄';
+  dockClose.setAttribute('aria-label', '收合側欄');
+  dockClose.textContent = '×';
+  dockHeader.append(dockTabs, dockClose);
+
+  const dockBody = document.createElement('div');
+  dockBody.className = 'oac-panel-dock__body';
+  const dockResize = document.createElement('div');
+  dockResize.className = 'oac-panel-dock__resize';
+  dockResize.setAttribute('role', 'separator');
+  dockResize.setAttribute('aria-orientation', 'vertical');
+  dock.append(dockResize, dockHeader, dockBody);
+
+  row.append(collapsedRail, dock);
+
+  const bottom = document.createElement('section');
+  bottom.className = 'owl-chart-bottom';
+  bottom.hidden = !bottomOpen;
+  bottom.style.height = `${bottomHeight}px`;
+  const bottomHandle = document.createElement('div');
+  bottomHandle.className = 'owl-chart-bottom__resize';
+  bottomHandle.setAttribute('role', 'separator');
+  bottomHandle.setAttribute('aria-orientation', 'horizontal');
+  const bottomBar = document.createElement('div');
+  bottomBar.className = 'owl-chart-bottom__bar';
+  const bottomTabs = document.createElement('div');
+  bottomTabs.className = 'owl-chart-bottom__tabs';
+  bottomTabs.setAttribute('role', 'tablist');
+  const bottomToggle = document.createElement('button');
+  bottomToggle.type = 'button';
+  bottomToggle.className = 'oac-btn owl-chart-bottom__collapse';
+  bottomToggle.title = '收合交易面板';
+  bottomToggle.textContent = '▾';
+  bottomBar.append(bottomTabs, bottomToggle);
+  const bottomBody = document.createElement('div');
+  bottomBody.className = 'owl-chart-bottom__body';
+  bottom.append(bottomHandle, bottomBar, bottomBody);
+  center.append(bottom);
+
+  const orderPanelHost = document.createElement('div');
+  orderPanelHost.className = 'owl-order-entry';
+
+  const orderMsg = document.createElement('div');
+  orderMsg.className = 'owl-order-entry__msg owl-muted';
+  const orderDisabled = document.createElement('div');
+  orderDisabled.className = 'owl-order-entry__disabled owl-muted';
+  orderDisabled.textContent = '尚未啟動交易 Runtime。請至「登入」或「系統」啟動 Live／Demo 後再下單。';
+
+  const symbolLine = document.createElement('div');
+  symbolLine.className = 'owl-order-entry__symbol';
+  const sideRow = document.createElement('div');
+  sideRow.className = 'owl-order-entry__sides';
+  const buyBtn = document.createElement('button');
+  buyBtn.type = 'button';
+  buyBtn.className = 'oac-btn owl-order-entry__side owl-side-buy';
+  buyBtn.dataset.side = 'BUY';
+  buyBtn.textContent = '買進';
+  const sellBtn = document.createElement('button');
+  sellBtn.type = 'button';
+  sellBtn.className = 'oac-btn owl-order-entry__side owl-side-sell';
+  sellBtn.dataset.side = 'SELL';
+  sellBtn.textContent = '賣出';
+  sideRow.append(buyBtn, sellBtn);
+
+  const formGrid = document.createElement('div');
+  formGrid.className = 'owl-order-entry__grid';
+  formGrid.innerHTML = `
+    <label class="owl-field"><span>委託類型</span>
+      <select id="oe-type">
+        <option value="LIMIT">限價</option>
+        <option value="MARKET">市價</option>
+      </select>
+    </label>
+    <label class="owl-field"><span>有效期限</span>
+      <select id="oe-tif">
+        <option value="DAY">ROD</option>
+        <option value="IOC">IOC</option>
+        <option value="FOK">FOK</option>
+      </select>
+    </label>
+    <label class="owl-field"><span>價格</span><input id="oe-price" type="number" step="any" /></label>
+    <label class="owl-field"><span>口數</span><input id="oe-qty" type="number" min="1" step="1" value="1" /></label>`;
+
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'oac-btn owl-order-entry__submit';
+  submitBtn.textContent = '送出委託';
+
+  orderPanelHost.append(symbolLine, orderDisabled, sideRow, formGrid, submitBtn, orderMsg);
+
+  let selectedSide: 'BUY' | 'SELL' = 'BUY';
+
+  const dockPanels: DockPanelDef[] = [
+    {
+      id: 'order',
+      label: '下單',
+      title: '下單匣',
+      render: (host) => {
+        host.replaceChildren(orderPanelHost);
+      },
+    },
+  ];
+
+  function renderDockTabs(): void {
+    dockTabs.replaceChildren(
+      ...dockPanels.map((panel) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'oac-btn';
+        btn.dataset.panel = panel.id;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-pressed', panel.id === activeDockPanel ? 'true' : 'false');
+        btn.textContent = panel.label;
+        btn.addEventListener('click', () => {
+          activeDockPanel = panel.id;
+          renderDockBody();
+          renderDockTabs();
+        });
+        return btn;
+      }),
+    );
+  }
+
+  function renderDockBody(): void {
+    const panel = dockPanels.find((p) => p.id === activeDockPanel) ?? dockPanels[0];
+    dockBody.replaceChildren();
+    const host = document.createElement('div');
+    host.className = 'owl-dock-panel-host';
+    dockBody.append(host);
+    panel?.render(host);
+    syncOrderEntryUi();
+  }
+
+  function setDockOpen(open: boolean): void {
+    dockOpen = open;
+    dock.hidden = !open;
+    collapsedRail.hidden = open;
+    writeBool(DOCK_OPEN_KEY, open);
+    notifyChartResize();
+  }
+
+  function setBottomOpen(open: boolean): void {
+    bottomOpen = open;
+    bottom.hidden = !open;
+    bottomToggle.textContent = open ? '▾' : '▴';
+    bottomToggle.title = open ? '收合交易面板' : '展開交易面板';
+    writeBool(BOTTOM_OPEN_KEY, open);
+    notifyChartResize();
+  }
+
+  function syncOrderEntryUi(): void {
+    const symbol = ctx.getSymbol();
+    const exchange = ctx.getExchange();
+    symbolLine.innerHTML = `<span class="owl-order-entry__sym">${escapeHtml(symbol)}</span><span class="owl-order-entry__ex">${escapeHtml(exchange)}</span>`;
+    buyBtn.setAttribute('aria-pressed', selectedSide === 'BUY' ? 'true' : 'false');
+    sellBtn.setAttribute('aria-pressed', selectedSide === 'SELL' ? 'true' : 'false');
+    const canTrade = runtimeActive && Boolean(ctx.getAccountId());
+    orderDisabled.hidden = canTrade;
+    submitBtn.disabled = !canTrade;
+    formGrid.querySelectorAll('input, select').forEach((el) => {
+      (el as HTMLInputElement | HTMLSelectElement).disabled = !canTrade;
+    });
+    buyBtn.disabled = !canTrade;
+    sellBtn.disabled = !canTrade;
+    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
+    const priceInput = formGrid.querySelector('#oe-price') as HTMLInputElement;
+    priceInput.disabled = !canTrade || type === 'MARKET';
+  }
+
+  function notifyChartResize(): void {
+    globalThis.dispatchEvent(new Event('resize'));
+  }
+
+  function renderBottomTabs(): void {
+    const defs: Array<{ id: typeof bottomTab; label: string; count: number }> = [
+      { id: 'orders', label: '委託', count: snapshot.orders.length },
+      { id: 'fills', label: '成交', count: snapshot.fills.length },
+      { id: 'positions', label: '未平倉', count: snapshot.positions.filter((p) => p.side !== 'FLAT' && p.qty > 0).length },
+    ];
+    bottomTabs.replaceChildren(
+      ...defs.map((tab) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'oac-btn owl-chart-bottom__tab';
+        btn.dataset.tab = tab.id;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-pressed', tab.id === bottomTab ? 'true' : 'false');
+        btn.innerHTML = `${escapeHtml(tab.label)} <span class="owl-badge">${tab.count}</span>`;
+        btn.addEventListener('click', () => {
+          bottomTab = tab.id;
+          renderBottomBody();
+          renderBottomTabs();
+        });
+        return btn;
+      }),
+    );
+  }
+
+  function emptyRow(message: string): string {
+    return `<tr><td colspan="99" class="owl-table-empty">${escapeHtml(message)}</td></tr>`;
+  }
+
+  function renderOrdersTable(): string {
+    if (!runtimeActive) return emptyRow('尚未啟動交易 Runtime');
+    if (snapshot.orders.length === 0) return emptyRow('目前無委託');
+    return snapshot.orders
+      .map(
+        (o: ChartOrderRow) => `
+        <tr>
+          <td>${escapeHtml(o.symbol)}</td>
+          <td class="${sideClass(o.side)}">${escapeHtml(o.side === 'BUY' ? '買' : '賣')}</td>
+          <td>${escapeHtml(o.type)}</td>
+          <td class="owl-tabnum">${o.price ?? '—'}</td>
+          <td class="owl-tabnum">${o.qty}</td>
+          <td>${escapeHtml(o.status)}</td>
+          <td><button type="button" class="oac-btn owl-btn-compact" data-cancel="${escapeHtml(o.id)}">取消</button></td>
+        </tr>`,
+      )
+      .join('');
+  }
+
+  function renderFillsTable(): string {
+    if (!runtimeActive) return emptyRow('尚未啟動交易 Runtime');
+    if (snapshot.fills.length === 0) return emptyRow('尚無成交紀錄');
+    return snapshot.fills
+      .map(
+        (f: ChartFillRow) => `
+        <tr>
+          <td>${escapeHtml(f.symbol)}</td>
+          <td class="${sideClass(f.side)}">${escapeHtml(f.side === 'BUY' ? '買' : '賣')}</td>
+          <td class="owl-tabnum">${f.qty}</td>
+          <td class="owl-tabnum">${f.price ?? '—'}</td>
+          <td>${escapeHtml(f.status)}</td>
+        </tr>`,
+      )
+      .join('');
+  }
+
+  function renderPositionsTable(): string {
+    if (!runtimeActive) return emptyRow('尚未啟動交易 Runtime');
+    const rows = snapshot.positions.filter((p) => p.side !== 'FLAT' && p.qty > 0);
+    if (rows.length === 0) return emptyRow('目前無未平倉');
+    return rows
+      .map(
+        (p: ChartPositionRow) => `
+        <tr>
+          <td>${escapeHtml(p.symbol)}</td>
+          <td class="${sideClass(p.side)}">${escapeHtml(p.side === 'LONG' ? '多' : '空')}</td>
+          <td class="owl-tabnum">${p.qty}</td>
+          <td class="owl-tabnum">${p.avgPrice}</td>
+          <td class="owl-tabnum">${p.unrealizedPnl ?? '—'}</td>
+          <td><button type="button" class="oac-btn owl-btn-compact" data-close="${escapeHtml(p.symbol)}" data-side="${escapeHtml(p.side)}">平倉</button></td>
+        </tr>`,
+      )
+      .join('');
+  }
+
+  function renderBottomBody(): void {
+    const tables: Record<typeof bottomTab, string> = {
+      orders: `<table class="owl-table owl-trade-table"><thead><tr>
+        <th>商品</th><th>方向</th><th>類型</th><th>價格</th><th>剩餘</th><th>狀態</th><th></th>
+      </tr></thead><tbody>${renderOrdersTable()}</tbody></table>`,
+      fills: `<table class="owl-table owl-trade-table"><thead><tr>
+        <th>商品</th><th>方向</th><th>成交量</th><th>價格</th><th>狀態</th>
+      </tr></thead><tbody>${renderFillsTable()}</tbody></table>`,
+      positions: `<table class="owl-table owl-trade-table"><thead><tr>
+        <th>商品</th><th>方向</th><th>口數</th><th>均價</th><th>未實現損益</th><th></th>
+      </tr></thead><tbody>${renderPositionsTable()}</tbody></table>`,
+    };
+    bottomBody.innerHTML = tables[bottomTab];
+    bottomBody.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => void cancelOrder(btn.dataset.cancel ?? ''));
+    });
+    bottomBody.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () =>
+        void closePosition(btn.dataset.close ?? '', (btn.dataset.side ?? 'LONG') as 'LONG' | 'SHORT'),
+      );
+    });
+  }
+
+  async function cancelOrder(orderId: string): Promise<void> {
+    if (!orderId) return;
+    try {
+      await orderFeed.cancel(orderId);
+      await refreshSnapshot();
+    } catch (err) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = String(err);
+    }
+  }
+
+  async function closePosition(symbol: string, side: 'LONG' | 'SHORT'): Promise<void> {
+    if (!symbol) return;
+    const closeSide = side === 'LONG' ? 'SELL' : 'BUY';
+    const row = snapshot.positions.find((p) => p.symbol === symbol);
+    const qty = row?.qty ?? 1;
+    if (!globalThis.confirm(`以市價平倉 ${symbol}（${qty} 口）？`)) return;
+    try {
+      await orderEngine.placeMarket(symbol, closeSide, qty, {
+        exchange: ctx.getExchange(),
+        product: 'NRML',
+      });
+      orderMsg.className = 'owl-order-entry__msg owl-ok';
+      orderMsg.textContent = '平倉委託已送出';
+      await refreshSnapshot();
+    } catch (err) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = String(err);
+    }
+  }
+
+  async function submitOrder(): Promise<void> {
+    orderMsg.textContent = '';
+    orderMsg.className = 'owl-order-entry__msg owl-muted';
+    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value as 'LIMIT' | 'MARKET';
+    const tif = (formGrid.querySelector('#oe-tif') as HTMLSelectElement).value;
+    const qty = Number((formGrid.querySelector('#oe-qty') as HTMLInputElement).value);
+    const priceRaw = (formGrid.querySelector('#oe-price') as HTMLInputElement).value;
+    const price = priceRaw ? Number(priceRaw) : undefined;
+    if (!Number.isFinite(qty) || qty <= 0) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '請輸入有效口數';
+      return;
+    }
+    if (type === 'LIMIT' && (price === undefined || !Number.isFinite(price))) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '限價單請輸入價格';
+      return;
+    }
+    try {
+      await orderEngine.placeOrder({
+        symbol: ctx.getSymbol(),
+        exchange: ctx.getExchange(),
+        side: selectedSide,
+        type,
+        qty,
+        price: type === 'LIMIT' ? price : undefined,
+        product: 'NRML',
+        duration: tif === 'DAY' ? 'day' : tif === 'IOC' ? 'ioc' : 'fok',
+      });
+      orderMsg.className = 'owl-order-entry__msg owl-ok';
+      orderMsg.textContent = '委託已送出';
+      await refreshSnapshot();
+    } catch (err) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = String(err);
+    }
+  }
+
+  async function refreshSnapshot(): Promise<void> {
+    runtimeActive = await fetchRuntimeActive();
+    syncOrderEntryUi();
+    snapshot = await fetchTradingSnapshot(ctx.getAccountId());
+    renderBottomTabs();
+    renderBottomBody();
+    ctx.onSnapshotChange?.(snapshot);
+  }
+
+  expandBtn.addEventListener('click', () => setDockOpen(true));
+  dockClose.addEventListener('click', () => setDockOpen(false));
+  bottomToggle.addEventListener('click', () => setBottomOpen(!bottomOpen));
+  buyBtn.addEventListener('click', () => {
+    selectedSide = 'BUY';
+    syncOrderEntryUi();
+  });
+  sellBtn.addEventListener('click', () => {
+    selectedSide = 'SELL';
+    syncOrderEntryUi();
+  });
+  (formGrid.querySelector('#oe-type') as HTMLSelectElement).addEventListener('change', () => syncOrderEntryUi());
+  submitBtn.addEventListener('click', () => void submitOrder());
+
+  let dockDrag: { startX: number; startW: number } | undefined;
+  dockResize.addEventListener('pointerdown', (ev) => {
+    if (!dockOpen) return;
+    dockDrag = { startX: ev.clientX, startW: dockWidth };
+    dockResize.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+  dockResize.addEventListener('pointermove', (ev) => {
+    if (!dockDrag) return;
+    const delta = dockDrag.startX - ev.clientX;
+    dockWidth = Math.min(480, Math.max(220, dockDrag.startW + delta));
+    dock.style.width = `${dockWidth}px`;
+    notifyChartResize();
+  });
+  dockResize.addEventListener('pointerup', () => {
+    if (dockDrag) writeNumber(DOCK_WIDTH_KEY, dockWidth);
+    dockDrag = undefined;
+  });
+
+  let bottomDrag: { startY: number; startH: number } | undefined;
+  bottomHandle.addEventListener('pointerdown', (ev) => {
+    if (!bottomOpen) return;
+    bottomDrag = { startY: ev.clientY, startH: bottomHeight };
+    bottomHandle.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+  bottomHandle.addEventListener('pointermove', (ev) => {
+    if (!bottomDrag) return;
+    const delta = bottomDrag.startY - ev.clientY;
+    bottomHeight = Math.min(420, Math.max(120, bottomDrag.startH + delta));
+    bottom.style.height = `${bottomHeight}px`;
+    notifyChartResize();
+  });
+  bottomHandle.addEventListener('pointerup', () => {
+    if (bottomDrag) writeNumber(BOTTOM_HEIGHT_KEY, bottomHeight);
+    bottomDrag = undefined;
+  });
+
+  renderDockTabs();
+  renderDockBody();
+  renderBottomTabs();
+  renderBottomBody();
+
+  const poll = globalThis.setInterval(() => void refreshSnapshot(), 1000);
+  void refreshSnapshot();
+
+  const resizeObs = new ResizeObserver(() => notifyChartResize());
+  resizeObs.observe(center);
+
+  return {
+    refreshSnapshot,
+    setRuntimeActive: (active: boolean) => {
+      runtimeActive = active;
+      syncOrderEntryUi();
+      void refreshSnapshot();
+    },
+    destroy: () => {
+      globalThis.clearInterval(poll);
+      resizeObs.disconnect();
+      row.replaceWith(chartContainer);
+    },
+  };
+}
+
+let dockStylesInjected = false;
+
+function injectDockStyles(): void {
+  if (dockStylesInjected) return;
+  dockStylesInjected = true;
+  const style = document.createElement('style');
+  style.textContent = PANEL_DOCK_CSS;
+  document.head.append(style);
+}

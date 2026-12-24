@@ -183,6 +183,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 orders = snapshot.Orders,
                 positions = snapshot.Positions,
+                fills = snapshot.Fills,
             });
         });
 

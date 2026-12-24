@@ -11,6 +11,13 @@ function accountId(): string | undefined {
   return (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__;
 }
 
+function mapDuration(duration?: string): string {
+  const raw = (duration ?? 'day').toLowerCase();
+  if (raw === 'ioc') return 'IOC';
+  if (raw === 'fok') return 'FOK';
+  return 'DAY';
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, {
     method: 'POST',
@@ -36,8 +43,17 @@ export class OwlTraderOrderFeed implements OrderFeed {
       throw err;
     }
     const result = await postJson<{ orderId: string }>('/api/trading/place', {
-      ...req,
+      symbol: req.symbol,
+      exchange: req.exchange,
+      side: req.side,
+      type: req.type,
+      qty: req.qty,
+      price: req.price,
+      clientToken: req.clientToken,
+      product: req.product,
+      mode: req.mode,
       account: req.account ?? accountId(),
+      timeInForce: mapDuration(req.duration),
     });
     return result;
   }

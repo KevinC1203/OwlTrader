@@ -207,6 +207,9 @@ public sealed class ExecutionEngine : IExecutionEngine
     public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) =>
         _cache.GetOpenOrders().Where(o => o.AccountId == accountId).ToList();
 
+    public IReadOnlyList<Order> GetAllOrders(AccountId accountId) =>
+        _cache.GetAllOrders().Where(o => o.AccountId == accountId).ToList();
+
     public OrderTransitionResult ApplyBrokerAccepted(OrderId orderId)
     {
         _assertCoreThread();

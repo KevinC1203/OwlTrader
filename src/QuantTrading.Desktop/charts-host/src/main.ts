@@ -6,6 +6,7 @@ import type { TradingOrder, TradingPosition, TradingSyncPayload } from 'openalgo
 import { OwlTraderDataFeed } from './owlTraderDataFeed';
 import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
+import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 
 type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'system';
@@ -31,6 +32,9 @@ type InstrumentsDoc = {
 
 let chartMounted = false;
 let chartDestroy: (() => void) | undefined;
+let chartTradingUi: ChartTradingUiHandle | undefined;
+let chartTickSize = 1;
+let syncTradingSnapshot: ((snapshot: TradingSnapshot) => void) | undefined;
 let selectedProductIndex = 0;
 let selectedRemoteIndex = 0;
 let selectedLocalIndex = 0;
@@ -906,15 +910,6 @@ async function loadConfig(): Promise<{ tickSize: number; symbol: string; exchang
   }
 }
 
-async function fetchSnapshot(): Promise<TradingSnapshot | null> {
-  const account = accountId();
-  if (!account) return null;
-  const params = new URLSearchParams({ accountId: account });
-  const response = await fetch(`${apiBase()}/api/trading/snapshot?${params.toString()}`);
-  if (!response.ok) return null;
-  return (await response.json()) as TradingSnapshot;
-}
-
 function mapSnapshot(snapshot: TradingSnapshot): TradingSyncPayload {
   const orders: TradingOrder[] = snapshot.orders.map((o: ChartOrderRow) => ({
     id: o.id,
@@ -940,13 +935,23 @@ function mapSnapshot(snapshot: TradingSnapshot): TradingSyncPayload {
 async function mountChart(): Promise<void> {
   if (chartMounted) return;
   const container = document.getElementById('terminal');
-  if (!container) throw new Error('Chart container #terminal not found');
+  const workspace = document.getElementById('chart-workspace');
+  if (!container || !workspace) throw new Error('Chart workspace not found');
   chartMounted = true;
 
   const cfg = await loadConfig();
+  chartTickSize = cfg.tickSize;
   if (!chartSymbol) chartSymbol = cfg.symbol;
   if (!chartExchange) chartExchange = cfg.exchange;
   applyChartToolbar();
+
+  chartTradingUi = mountChartTradingUi(workspace, container, {
+    getSymbol: () => chartSymbol,
+    getExchange: () => chartExchange,
+    getAccountId: accountId,
+    getTickSize: () => chartTickSize,
+    onSnapshotChange: (snapshot) => syncTradingSnapshot?.(snapshot),
+  });
   const feed = new OwlTraderDataFeed();
   const orderFeed = new OwlTraderOrderFeed();
   const armed = (document.getElementById('chart-armed') as HTMLInputElement | null)?.checked === true
@@ -974,6 +979,7 @@ async function mountChart(): Promise<void> {
     symbol: chartSymbol,
     exchange: chartExchange,
     interval: chartInterval,
+    timezone: 'Asia/Taipei',
     theme: 'dark',
     persist: 'owltrader',
     branding: false,
@@ -1000,22 +1006,22 @@ async function mountChart(): Promise<void> {
 
   await widget.ready;
   const chart = widget.chart;
+  chart.setTimezone('Asia/Taipei');
   chart.on('trading:order_cancel', (payload) => {
     const id = (payload as { id?: string }).id;
     if (id) void orderFeed.cancel(id);
   });
 
-  const syncTrading = async () => {
-    const snapshot = await fetchSnapshot();
-    if (!snapshot) return;
+  syncTradingSnapshot = (snapshot) => {
     chart.trading.syncState(mapSnapshot(snapshot));
   };
+  await chartTradingUi.refreshSnapshot();
 
-  void syncTrading();
-  const syncTimer = globalThis.setInterval(() => void syncTrading(), 1000);
   chartDestroy = () => {
-    globalThis.clearInterval(syncTimer);
+    syncTradingSnapshot = undefined;
     widget.destroy();
+    chartTradingUi?.destroy();
+    chartTradingUi = undefined;
     chartMounted = false;
   };
 }
@@ -1040,6 +1046,7 @@ async function bootstrap(): Promise<void> {
     const value = (document.getElementById('chart-account') as HTMLSelectElement).value;
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = value;
     void sendJson('/api/runtime/selected-account', 'PUT', { accountId: value });
+    void chartTradingUi?.refreshSnapshot();
   });
   try {
     const status = await getJson<{ statusText?: string }>('/api/runtime/status');

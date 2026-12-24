@@ -335,5 +335,7 @@ public sealed class MarketDataCatalogTests
         public AccountSnapshot? GetAccountSnapshot(AccountId accountId) => null;
 
         public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) => [];
+
+        public IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId) => [];
     }
 }

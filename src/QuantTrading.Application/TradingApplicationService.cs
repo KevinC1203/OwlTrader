@@ -304,6 +304,28 @@ public sealed class TradingApplicationService : ITradingApplicationService
             : kernel.Execution.GetOpenOrders().Where(o => o.AccountId == accountId).ToList();
     }
 
+    public IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId)
+    {
+        var kernel = TryGetActiveKernel();
+        if (kernel is null)
+        {
+            return [];
+        }
+
+        if (kernel.Execution is ExecutionEngine engine)
+        {
+            return engine.GetAllOrders(accountId)
+                .Where(o => o.FilledQuantity.Value > 0)
+                .OrderByDescending(o => o.UpdatedTimestamp.Value)
+                .ToList();
+        }
+
+        return kernel.Execution.GetOpenOrders()
+            .Where(o => o.AccountId == accountId && o.FilledQuantity.Value > 0)
+            .OrderByDescending(o => o.UpdatedTimestamp.Value)
+            .ToList();
+    }
+
     private async Task StartSimulationAsync(
         SimulationMarketDataMode mode,
         IReadOnlyList<TradeTick>? trades,

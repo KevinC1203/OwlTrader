@@ -47,4 +47,6 @@ public interface ITradingApplicationService
     AccountSnapshot? GetAccountSnapshot(AccountId accountId);
 
     IReadOnlyList<Order> GetOpenOrders(AccountId accountId);
+
+    IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId);
 }
