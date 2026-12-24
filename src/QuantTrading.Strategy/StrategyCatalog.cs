@@ -1,0 +1,91 @@
+namespace QuantTrading.Strategy;
+
+using QuantTrading.Strategy.BuiltIn;
+using QuantTrading.Strategy.Roslyn;
+
+public sealed record StrategyCatalogEntry(
+    string Id,
+    string DisplayName,
+    string Description,
+    bool IsScript,
+    string? SourceFile,
+    IReadOnlyList<StrategyParameterDescriptor> Parameters);
+
+public sealed class StrategyCatalog
+{
+    private readonly RoslynStrategyLoader? _roslyn;
+    private IReadOnlyList<StrategyCatalogEntry> _cache = [];
+
+    public StrategyCatalog(RoslynStrategyLoader? roslyn = null) => _roslyn = roslyn;
+
+    public IReadOnlyList<StrategyCatalogEntry> Refresh()
+    {
+        var entries = new List<StrategyCatalogEntry>
+        {
+            Describe(typeof(SmaCrossStrategy), isScript: false, sourceFile: null),
+        };
+
+        if (_roslyn is not null)
+        {
+            foreach (var loaded in _roslyn.LoadAllFromDirectory())
+            {
+                if (entries.Any(e => string.Equals(e.Id, loaded.StrategyId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                entries.Add(new StrategyCatalogEntry(
+                    loaded.StrategyId,
+                    loaded.DisplayName,
+                    loaded.Description,
+                    true,
+                    loaded.SourceFile,
+                    StrategyParameterDiscovery.DiscoverParameters(loaded.ClrType)));
+            }
+        }
+
+        _cache = entries;
+        return _cache;
+    }
+
+    public IReadOnlyList<StrategyCatalogEntry> Entries => _cache.Count == 0 ? Refresh() : _cache;
+
+    public StrategyBase? Create(string strategyId, IReadOnlyDictionary<string, string> parameters)
+    {
+        if (string.Equals(strategyId, StrategyBase.ResolveStrategyId(typeof(SmaCrossStrategy)), StringComparison.OrdinalIgnoreCase))
+        {
+            var builtIn = new SmaCrossStrategy();
+            builtIn.BindParameters(parameters);
+            return builtIn;
+        }
+
+        if (_roslyn is null)
+        {
+            return null;
+        }
+
+        var type = _roslyn.LoadAllFromDirectory()
+            .FirstOrDefault(t => string.Equals(t.StrategyId, strategyId, StringComparison.OrdinalIgnoreCase));
+        if (type is null)
+        {
+            return null;
+        }
+
+        var instance = _roslyn.CreateInstance(type);
+        instance?.BindParameters(parameters);
+        return instance;
+    }
+
+    private static StrategyCatalogEntry Describe(Type type, bool isScript, string? sourceFile)
+    {
+        var attr = type.GetCustomAttributes(typeof(StrategyAttribute), false).OfType<StrategyAttribute>().FirstOrDefault();
+        var id = attr?.Id ?? type.Name;
+        return new StrategyCatalogEntry(
+            id,
+            attr?.DisplayName ?? id,
+            attr?.Description ?? string.Empty,
+            isScript,
+            sourceFile,
+            StrategyParameterDiscovery.DiscoverParameters(type));
+    }
+}

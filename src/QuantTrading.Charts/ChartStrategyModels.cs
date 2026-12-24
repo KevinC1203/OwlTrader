@@ -5,11 +5,27 @@ using System.Text.Json.Serialization;
 
 public sealed class ChartStrategyListDocument
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
     public string? SelectedEntryId { get; set; }
 
     public List<ChartStrategyEntry> Entries { get; set; } = [];
+}
+
+public sealed class ChartReferenceDataConfig
+{
+    public string InstrumentId { get; set; } = string.Empty;
+
+    public string BarType { get; set; } = "1m";
+
+    public string Session { get; set; } = "regular";
+}
+
+public sealed class ChartVirtualPositionDto
+{
+    public int NetQuantity { get; set; }
+
+    public decimal AvgEntryPrice { get; set; }
 }
 
 public sealed class ChartStrategyEntry
@@ -18,7 +34,7 @@ public sealed class ChartStrategyEntry
 
     public string? DisplayName { get; set; }
 
-    public string StrategyId { get; set; } = "limit-on-first-trade";
+    public string StrategyId { get; set; } = "sma-cross";
 
     public Dictionary<string, string> StrategyParameters { get; set; } = new(StringComparer.Ordinal);
 
@@ -27,6 +43,14 @@ public sealed class ChartStrategyEntry
     public string BarType { get; set; } = "1m";
 
     public string Session { get; set; } = "regular";
+
+    public string DataLoadMode { get; set; } = "dateRange";
+
+    public int? MaxLoadedBars { get; set; }
+
+    public int MaxBarsBack { get; set; } = 50;
+
+    public List<ChartReferenceDataConfig> ReferenceSeries { get; set; } = [];
 
     public bool LiveTradingEnabled { get; set; }
 
@@ -42,6 +66,12 @@ public sealed class ChartStrategyEntry
 
     public string AccountCurrency { get; set; } = "TWD";
 
+    public decimal CommissionPerUnit { get; set; } = 50m;
+
+    public decimal SlippagePerUnit { get; set; } = 200m;
+
+    public decimal PointValueTwd { get; set; } = 200m;
+
     public string FeeModelConfiguration { get; set; } = "fees=0";
 
     public string SlippageModelConfiguration { get; set; } = "slippage=0";
@@ -51,6 +81,20 @@ public sealed class ChartStrategyEntry
     public string DataManifestVersion { get; set; } = "mvp";
 
     public int? RandomSeed { get; set; }
+
+    public bool ContinuousRolloverEnabled { get; set; } = true;
+
+    public int RolloverDaysBeforeSettlement { get; set; }
+
+    public string? ExecutionInstrumentId { get; set; }
+
+    public decimal QuantityMultiplier { get; set; } = 1m;
+
+    public string ExecutionMode { get; set; } = "aa";
+
+    public bool VirtualPositionManagementEnabled { get; set; } = true;
+
+    public ChartVirtualPositionDto? VirtualPosition { get; set; }
 
     public ChartStrategyBacktestSummary? LastBacktest { get; set; }
 
@@ -71,6 +115,23 @@ public sealed class ChartStrategyBacktestSummary
 
     public IReadOnlyList<string> Warnings { get; set; } = Array.Empty<string>();
 }
+
+public sealed record ChartStrategyParameterDto(
+    string Name,
+    string DisplayName,
+    string Kind,
+    string DefaultValue,
+    double? Min,
+    double? Max,
+    double? Step);
+
+public sealed record ChartRegisteredStrategyDto(
+    string Id,
+    string DisplayName,
+    string Description,
+    bool IsScript,
+    string? SourceFile,
+    IReadOnlyList<ChartStrategyParameterDto> Parameters);
 
 public static class ChartStrategyDocumentSerializer
 {

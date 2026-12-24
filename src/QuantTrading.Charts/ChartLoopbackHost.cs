@@ -10,7 +10,11 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
+using QuantTrading.DataCatalog;
+using QuantTrading.Strategy;
+using QuantTrading.Strategy.Roslyn;
 using System.Text.Json.Serialization;
 
 public sealed class ChartLoopbackHost : IAsyncDisposable
@@ -430,7 +434,21 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         app.MapGet("/api/backtest/status", () => WriteJson(runtime.GetBacktestStatus()));
-        var chartStrategies = new ChartStrategyService(settings, settings.Layout.RepoRoot, _trade);
+        var strategiesDirectory = Path.Combine(settings.Layout.RepoRoot, "strategies");
+        var roslynLoader = new RoslynStrategyLoader(strategiesDirectory);
+        var strategyCatalog = new StrategyCatalog(roslynLoader);
+        strategyCatalog.Refresh();
+        var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(
+            settings.Layout.CatalogPath,
+            settings.Layout.RepoRoot);
+        var parquetCatalog = new ParquetDataCatalog(catalogOptions);
+        var chartStrategies = new ChartStrategyService(
+            settings,
+            settings.Layout.RepoRoot,
+            parquetCatalog,
+            strategyCatalog,
+            _trade);
+        var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
 
@@ -475,6 +493,53 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
+
+        app.MapGet("/api/chart/strategies/scripts", () => WriteJson(strategyScripts.ListScripts()));
+
+        app.MapPost("/api/chart/strategies/scripts", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                var root = doc.RootElement;
+                var fileName = root.GetProperty("fileName").GetString() ?? "strategy.cs";
+                var source = root.GetProperty("source").GetString() ?? string.Empty;
+                return WriteJson(strategyScripts.CompilePaste(fileName, source));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/chart/strategies/scripts/upload", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                if (!http.Request.HasFormContentType)
+                {
+                    return Results.BadRequest("multipart form required.");
+                }
+
+                var form = await http.Request.ReadFormAsync(ct).ConfigureAwait(false);
+                var file = form.Files.FirstOrDefault();
+                if (file is null)
+                {
+                    return Results.BadRequest("file is required.");
+                }
+
+                await using var stream = file.OpenReadStream();
+                var payload = await strategyScripts.UploadAsync(file.FileName, stream, ct).ConfigureAwait(false);
+                return WriteJson(payload);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/chart/strategies/scripts/{fileName}", (string fileName) =>
+            WriteJson(strategyScripts.Delete(fileName)));
 
         app.MapGet("/api/catalog/import-profiles", () => WriteJson(new { profiles = runtime.ListImportProfiles() }));
 
