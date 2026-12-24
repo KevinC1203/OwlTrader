@@ -4,6 +4,8 @@ import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { ChartFillRow, ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
 import { emptyTradingSnapshot } from './tradingSnapshot';
 import { apiBase, getJson } from './settingsApi';
+import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
+import { mountStrategyListPanel } from './strategyListPanel';
 
 export type ChartTradingContext = {
   getSymbol: () => string;
@@ -11,6 +13,8 @@ export type ChartTradingContext = {
   getAccountId: () => string | undefined;
   getTickSize: () => number;
   onSnapshotChange?: (snapshot: TradingSnapshot) => void;
+  onStrategySelected?: (entry: ChartStrategyEntry | null) => void;
+  onStrategySignals?: (points: TradePointDto[] | null) => void;
 };
 
 export type ChartTradingUiHandle = {
@@ -76,7 +80,7 @@ function sideClass(side: string): string {
   return '';
 }
 
-type DockPanelId = 'order';
+type DockPanelId = 'order' | 'strategies';
 
 type DockPanelDef = {
   id: DockPanelId;
@@ -150,7 +154,7 @@ export function mountChartTradingUi(
   expandBtn.className = 'oac-btn owl-chart-dock-rail__btn';
   expandBtn.title = '展開側欄';
   expandBtn.setAttribute('aria-label', '展開側欄');
-  expandBtn.textContent = '下單';
+  expandBtn.textContent = '側欄';
   collapsedRail.append(expandBtn);
 
   const dock = document.createElement('aside');
@@ -208,6 +212,14 @@ export function mountChartTradingUi(
   const orderPanelHost = document.createElement('div');
   orderPanelHost.className = 'owl-order-entry';
 
+  const strategyPanelHost = document.createElement('div');
+  strategyPanelHost.className = 'owl-strategy-panel-host';
+  const strategyPanel = mountStrategyListPanel(strategyPanelHost, {
+    getAccountId: () => ctx.getAccountId(),
+    onSelect: (entry) => ctx.onStrategySelected?.(entry),
+    onSignals: (points) => ctx.onStrategySignals?.(points),
+  });
+
   const orderMsg = document.createElement('div');
   orderMsg.className = 'owl-order-entry__msg owl-muted';
   const orderDisabled = document.createElement('div');
@@ -261,10 +273,18 @@ export function mountChartTradingUi(
   const dockPanels: DockPanelDef[] = [
     {
       id: 'order',
-      label: '下單',
+      label: '下單匣',
       title: '下單匣',
       render: (host) => {
         host.replaceChildren(orderPanelHost);
+      },
+    },
+    {
+      id: 'strategies',
+      label: '策略列表',
+      title: '策略列表',
+      render: (host) => {
+        host.replaceChildren(strategyPanelHost);
       },
     },
   ];
@@ -609,6 +629,7 @@ export function mountChartTradingUi(
     destroy: () => {
       globalThis.clearInterval(poll);
       resizeObs.disconnect();
+      strategyPanel.destroy();
       row.replaceWith(chartContainer);
     },
   };

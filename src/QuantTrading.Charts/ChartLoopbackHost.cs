@@ -432,6 +432,52 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         app.MapGet("/api/backtest/status", () => Results.Json(runtime.GetBacktestStatus()));
+        var chartStrategies = new ChartStrategyService(settings, settings.Layout.RepoRoot, _trade);
+
+        app.MapGet("/api/chart/strategies", () => Results.Json(chartStrategies.GetBootstrapPayload()));
+
+        app.MapPut("/api/chart/strategies", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<ChartStrategyListDocument>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? new ChartStrategyListDocument();
+                var saved = chartStrategies.SaveDocument(body);
+                return Results.Json(saved);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or JsonException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/chart/strategies/{entryId}/backtest", async (string entryId, CancellationToken ct) =>
+        {
+            try
+            {
+                var payload = await chartStrategies.RunBacktestForEntryAsync(entryId, ct).ConfigureAwait(false);
+                return Results.Json(payload);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/chart/strategies/{entryId}/signals", async (string entryId, CancellationToken ct) =>
+        {
+            try
+            {
+                var points = await chartStrategies.GetSignalsForEntryAsync(entryId, ct).ConfigureAwait(false);
+                return Results.Json(new { entryId, tradePoints = points });
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         app.MapGet("/api/catalog/import-profiles", () => Results.Json(new { profiles = runtime.ListImportProfiles() }));
 
         app.MapPost("/api/catalog/import", async (HttpContext http, CancellationToken ct) =>

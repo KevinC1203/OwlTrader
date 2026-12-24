@@ -37,6 +37,8 @@ public sealed class DesktopConfigLayout
 
     public string BacktestProfilePath => Path.Combine(RootDirectory, "backtest.profile.json");
 
+    public string ChartStrategiesPath => Path.Combine(RootDirectory, "chart.strategies.json");
+
     public string HolidayCalendarPath => Path.Combine(RepoRoot, "docs", "config", "taifex-holidays-2026.json");
 
     public string RepoInstrumentsPath => Path.Combine(RepoRoot, "docs", "config", InstrumentsFileName);
@@ -59,6 +61,7 @@ public sealed class DesktopConfigLayout
         "reconciliation" => ReconciliationPath,
         "instruments" => InstrumentsOverlayPath,
         "backtest.profile" => BacktestProfilePath,
+        "chart.strategies" => ChartStrategiesPath,
         _ => throw new ArgumentOutOfRangeException(nameof(document), document, "Unknown settings document."),
     };
 
@@ -78,6 +81,11 @@ public sealed class DesktopConfigLayout
         if (!File.Exists(BacktestProfilePath))
         {
             File.WriteAllText(BacktestProfilePath, DefaultBacktestProfileJson);
+        }
+
+        if (!File.Exists(ChartStrategiesPath))
+        {
+            File.WriteAllText(ChartStrategiesPath, DefaultChartStrategiesJson);
         }
 
         PointCatalogAtOverlay();
@@ -153,6 +161,15 @@ public sealed class DesktopConfigLayout
           "fillModelConfiguration": "slippage=1",
           "dataManifestVersion": "mvp",
           "randomSeed": null
+        }
+        """;
+
+    private const string DefaultChartStrategiesJson =
+        """
+        {
+          "version": 1,
+          "selectedEntryId": null,
+          "entries": []
         }
         """;
 }
