@@ -15,10 +15,10 @@ public sealed record BarModePerformanceMetrics(
 
 public static class BarModePerformanceAnalyzer
 {
-    public static BarModePerformanceMetrics Analyze(BarModeBacktestResult result, decimal initialCapital)
+    public static BarModePerformanceMetrics Analyze(BarModeBacktestResult result, decimal initialCapital, decimal pointValueTwd)
     {
         var netProfit = result.RealizedPnL - result.TotalFees;
-        var tradePnls = ExtractRoundTripPnls(result.Fills);
+        var tradePnls = ExtractRoundTripPnls(result.Fills, pointValueTwd);
         var tradeCount = tradePnls.Count;
         var wins = tradePnls.Count(static p => p > 0m);
         var winRate = tradeCount == 0 ? 0d : (double)wins / tradeCount;
@@ -28,7 +28,7 @@ public static class BarModePerformanceAnalyzer
             ? grossProfit > 0m ? double.PositiveInfinity : 0d
             : (double)(grossProfit / Math.Abs(grossLoss));
 
-        var maxDrawdown = ComputeMaxDrawdown(result.Fills, initialCapital, result.TotalFees, result.RealizedPnL);
+        var maxDrawdown = ComputeMaxDrawdown(result.Fills, initialCapital, pointValueTwd);
         var sharpe = ComputeSharpe(tradePnls);
         var romad = maxDrawdown > 0m ? (double)(netProfit / maxDrawdown) : netProfit > 0m ? double.PositiveInfinity : 0d;
 
@@ -54,7 +54,7 @@ public static class BarModePerformanceAnalyzer
             _ => (double)metrics.NetProfit,
         };
 
-    private static List<decimal> ExtractRoundTripPnls(IReadOnlyList<Fill> fills)
+    internal static List<decimal> ExtractRoundTripPnls(IReadOnlyList<Fill> fills, decimal pointValueTwd)
     {
         var trades = new List<decimal>();
         var position = 0;
@@ -86,9 +86,9 @@ public static class BarModePerformanceAnalyzer
 
             var closing = Math.Min(qty, Math.Abs(position));
             var avgEntry = entryNotional / Math.Abs(position);
-            var legPnl = position > 0
+            var legPnl = (position > 0
                 ? (price - avgEntry) * closing
-                : (avgEntry - price) * closing;
+                : (avgEntry - price) * closing) * pointValueTwd;
             tradePnl += legPnl - commission;
             var remaining = qty - closing;
             position += sideSign * closing;
@@ -114,13 +114,12 @@ public static class BarModePerformanceAnalyzer
         return trades;
     }
 
-    private static decimal ComputeMaxDrawdown(
+    internal static decimal ComputeMaxDrawdown(
         IReadOnlyList<Fill> fills,
         decimal initialCapital,
-        decimal totalFees,
-        decimal realizedPnL)
+        decimal pointValueTwd)
     {
-        if (fills.Count == 0)
+        if (fills.Count == 0 || pointValueTwd <= 0m)
         {
             return 0m;
         }
@@ -130,7 +129,7 @@ public static class BarModePerformanceAnalyzer
         decimal maxDd = 0m;
         var position = 0;
         decimal avgEntry = 0m;
-        decimal realized = 0m;
+        decimal realizedTwd = 0m;
         decimal fees = 0m;
 
         foreach (var fill in fills)
@@ -145,7 +144,7 @@ public static class BarModePerformanceAnalyzer
                 if (position < 0)
                 {
                     var cover = Math.Min(qty, Math.Abs(position));
-                    realized += (avgEntry - price) * cover;
+                    realizedTwd += (avgEntry - price) * cover * pointValueTwd;
                     position += cover;
                     qty -= cover;
                 }
@@ -162,7 +161,7 @@ public static class BarModePerformanceAnalyzer
                 if (position > 0)
                 {
                     var close = Math.Min(qty, position);
-                    realized += (price - avgEntry) * close;
+                    realizedTwd += (price - avgEntry) * close * pointValueTwd;
                     position -= close;
                     qty -= close;
                 }
@@ -175,7 +174,7 @@ public static class BarModePerformanceAnalyzer
                 }
             }
 
-            equity = initialCapital + realized - fees;
+            equity = initialCapital + realizedTwd - fees;
             if (equity > peak)
             {
                 peak = equity;
@@ -188,8 +187,6 @@ public static class BarModePerformanceAnalyzer
             }
         }
 
-        _ = totalFees;
-        _ = realizedPnL;
         return maxDd;
     }
 

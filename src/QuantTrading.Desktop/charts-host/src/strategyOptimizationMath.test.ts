@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countValuesForRange, totalSimulationCount } from './strategyOptimizationMath';
+import { countValuesForRange, formatSimulationCount, totalSimulationCount } from './strategyOptimizationMath';
 
 describe('strategyOptimizationMath', () => {
   it('computes per-row step counts and product simulation count', () => {
@@ -17,5 +17,10 @@ describe('strategyOptimizationMath', () => {
   it('scales to many parameter rows without overflow in JS number', () => {
     const rows = Array.from({ length: 50 }, () => ({ enabled: true, start: 1, end: 2, step: 1 }));
     expect(totalSimulationCount(rows)).toBe(Math.pow(2, 50));
+  });
+
+  it('formats large simulation counts with locale or scientific notation', () => {
+    expect(formatSimulationCount(5_942_595)).toBe('5,942,595');
+    expect(formatSimulationCount(5.942595005035401e46)).toMatch(/× 10\^46$/);
   });
 });

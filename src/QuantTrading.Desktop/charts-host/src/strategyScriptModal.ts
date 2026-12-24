@@ -37,6 +37,7 @@ export function mountStrategyScriptModal(
   let source = STRATEGY_BASE_STARTER;
   let diagnostics: Array<{ line: number; column: number; message: string; severity?: string }> = [];
   let compileOk = false;
+  let hasCompiled = false;
   let discovered: Array<{ id: string; displayName: string }> = [];
 
   const overlay = document.createElement('div');
@@ -62,6 +63,14 @@ export function mountStrategyScriptModal(
     source = payload.source;
     diagnostics = [];
     compileOk = false;
+    hasCompiled = false;
+    discovered = [];
+  }
+
+  function resetCompileState(): void {
+    diagnostics = [];
+    compileOk = false;
+    hasCompiled = false;
     discovered = [];
   }
 
@@ -70,12 +79,12 @@ export function mountStrategyScriptModal(
   }
 
   function renderDiagnostics(): string {
-    if (diagnostics.length === 0) {
-      return `<span class="owl-muted">按「編譯驗證」檢查 Roslyn 診斷。</span>`;
-    }
-    if (compileOk) {
+    if (compileOk && hasCompiled) {
       const ids = discovered.map((d) => d.id).join(', ');
       return `<span class="owl-ok">編譯成功 · 策略 [Strategy]: ${escapeHtml(ids || '—')}</span>`;
+    }
+    if (!hasCompiled || diagnostics.length === 0) {
+      return `<span class="owl-muted">按「編譯驗證」檢查 Roslyn 診斷。</span>`;
     }
     return diagnostics
       .map((d) => `<div class="owl-script-diag owl-error">L${d.line}:${d.column} ${escapeHtml(d.message)}</div>`)
@@ -141,6 +150,7 @@ export function mountStrategyScriptModal(
       strategies: Array<{ id: string; displayName: string }>;
     }>('/api/chart/strategies/scripts', 'POST', { fileName, source, save: false });
     compileOk = result.success;
+    hasCompiled = true;
     diagnostics = result.diagnostics ?? [];
     discovered = result.strategies ?? [];
     render();
@@ -154,6 +164,7 @@ export function mountStrategyScriptModal(
       strategies: Array<{ id: string; displayName: string }>;
     }>('/api/chart/strategies/scripts', 'POST', { fileName, source, save: true });
     compileOk = result.success;
+    hasCompiled = true;
     diagnostics = result.diagnostics ?? [];
     discovered = result.strategies ?? [];
     if (result.success) {
@@ -172,8 +183,7 @@ export function mountStrategyScriptModal(
       fileName = 'MyStrategy.cs';
       selectedFile = '';
       source = STRATEGY_BASE_STARTER;
-      diagnostics = [];
-      compileOk = false;
+      resetCompileState();
       render();
     });
     overlay.querySelector('[data-delete]')?.addEventListener('click', () => {
@@ -204,6 +214,7 @@ export function mountStrategyScriptModal(
       fileName = file.name.endsWith('.cs') ? file.name : `${file.name}.cs`;
       source = text;
       selectedFile = '';
+      resetCompileState();
       input.value = '';
       render();
     });

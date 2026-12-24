@@ -101,6 +101,51 @@ public sealed class WalkForwardBarModeOptimizerTests
         Assert.True(result.WalkForward.CombinedOosTrades >= 0);
     }
 
+    [Fact]
+    public void REQ_Optimizer_WalkForward_DistinctBarSlicesProduceDistinctCachedResults()
+    {
+        var bars = BuildBars(150);
+        var catalog = new StrategyCatalog();
+        var template = new BarModeBacktestRequest
+        {
+            Strategy = catalog.Create("sma-cross", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["FastLength"] = "10",
+                ["SlowLength"] = "25",
+                ["UseData2Filter"] = "false",
+            })!,
+            Data1 = new BarDataSeriesConfig("TX", "1m", "all"),
+            ReferenceSeries = [],
+            StartInclusive = bars[0].StartTimestamp,
+            EndExclusive = bars[^1].EndTimestamp,
+            CommissionPerUnit = 50m,
+            PointValueTwd = 200m,
+        };
+        var engine = new BarModeStrategyBacktestEngine(new BarHistoricalLoader(new EmptyCatalog()));
+        var runner = new BarModeOptimizationRunner(
+            engine,
+            template,
+            parameters => catalog.Create("sma-cross", parameters)!,
+            1_000_000m)
+        {
+            LoadedSeries = [bars],
+        };
+
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["FastLength"] = "6",
+            ["SlowLength"] = "22",
+            ["UseData2Filter"] = "false",
+        };
+        var sliceA = BarModeOptimizationRunner.SliceSeries([bars], 0, 70);
+        var sliceB = BarModeOptimizationRunner.SliceSeries([bars], 70, 120);
+        var metricsA = runner.Evaluate(parameters, sliceA);
+        var metricsB = runner.Evaluate(parameters, sliceB);
+
+        Assert.Equal(2, runner.CacheCount);
+        Assert.NotEqual(metricsA.NetProfit, metricsB.NetProfit);
+    }
+
     private static List<Bar> BuildBars(int count)
     {
         var bars = new List<Bar>(count);

@@ -690,11 +690,18 @@ body,
   padding: 2px 6px;
 }
 
+.owl-optimizer-param-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+}
+
 .owl-optimizer-table-wrap {
   max-height: min(42vh, 420px);
   overflow: auto;
   border: 1px solid #2a2e39;
-  border-radius: 6px;
+  border-radius: 6px 6px 0 0;
   background: #131722;
 }
 
@@ -702,6 +709,7 @@ body,
   width: 100%;
   border-collapse: collapse;
   font-size: 11px;
+  table-layout: auto;
 }
 
 .owl-optimizer-table th {
@@ -713,17 +721,57 @@ body,
   text-align: left;
   padding: 6px 8px;
   border-bottom: 1px solid #30363d;
+  white-space: nowrap;
+}
+
+.owl-optimizer-table th:nth-child(1) {
+  width: 2.2rem;
+}
+
+.owl-optimizer-table th:nth-child(3),
+.owl-optimizer-table td:nth-child(3) {
+  min-width: 5.5rem;
+}
+
+.owl-optimizer-table th:nth-child(4),
+.owl-optimizer-table td:nth-child(4) {
+  min-width: 3.5rem;
+}
+
+.owl-optimizer-table th:nth-child(5),
+.owl-optimizer-table th:nth-child(6),
+.owl-optimizer-table th:nth-child(7),
+.owl-optimizer-table td:nth-child(5),
+.owl-optimizer-table td:nth-child(6),
+.owl-optimizer-table td:nth-child(7) {
+  min-width: 4.5rem;
+}
+
+.owl-optimizer-table th:nth-child(8),
+.owl-optimizer-table td:nth-child(8) {
+  min-width: 3.25rem;
+  text-align: right;
 }
 
 .owl-optimizer-table td {
   padding: 4px 8px;
   border-bottom: 1px solid #21262d;
   color: #e6edf3;
+  white-space: nowrap;
+}
+
+.owl-optimizer-table td .owl-modal__input {
+  width: 4.25rem;
+  min-width: 4.25rem;
+  box-sizing: border-box;
 }
 
 .owl-optimizer-table-footer {
-  padding: 6px 10px;
-  border-top: 1px solid #30363d;
+  flex: none;
+  padding: 8px 12px;
+  border: 1px solid #2a2e39;
+  border-top: none;
+  border-radius: 0 0 6px 6px;
   font-size: 11px;
   color: #8b949e;
   background: #161b22;

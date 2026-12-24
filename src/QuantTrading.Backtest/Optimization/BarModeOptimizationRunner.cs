@@ -12,6 +12,7 @@ public sealed class BarModeOptimizationRunner
     private readonly BarModeBacktestRequest _requestTemplate;
     private readonly Func<IReadOnlyDictionary<string, string>, StrategyBase> _createStrategy;
     private readonly decimal _initialCapital;
+    private readonly decimal _pointValueTwd;
     private readonly ConcurrentDictionary<string, BarModePerformanceMetrics> _cache = new(StringComparer.Ordinal);
 
     public BarModeOptimizationRunner(
@@ -24,20 +25,21 @@ public sealed class BarModeOptimizationRunner
         _requestTemplate = requestTemplate;
         _createStrategy = createStrategy;
         _initialCapital = initialCapital;
+        _pointValueTwd = requestTemplate.PointValueTwd;
     }
 
     public IReadOnlyList<IReadOnlyList<Bar>> LoadedSeries { get; init; } = [];
 
     public BarModePerformanceMetrics Evaluate(IReadOnlyDictionary<string, string> parameters, IReadOnlyList<IReadOnlyList<Bar>>? seriesOverride = null)
     {
-        var key = string.Join('|', parameters.OrderBy(static kv => kv.Key, StringComparer.Ordinal).Select(static kv => $"{kv.Key}={kv.Value}"));
+        var series = seriesOverride ?? LoadedSeries;
+        var key = $"{BuildSeriesSliceKey(series)}|{BuildParameterKey(parameters)}";
         if (_cache.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
         var strategy = _createStrategy(parameters);
-        var series = seriesOverride ?? LoadedSeries;
         if (series.Count > 0)
         {
             var data1Count = series[0].Count;
@@ -48,10 +50,35 @@ public sealed class BarModeOptimizationRunner
         }
 
         var request = _requestTemplate with { Strategy = strategy };
-        var result = _engine.RunWithLoadedSeries(request, series);
-        var metrics = BarModePerformanceAnalyzer.Analyze(result, _initialCapital);
+        BarModeBacktestResult result;
+        try
+        {
+            result = _engine.RunWithLoadedSeries(request, series);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("MaxBarsBack", StringComparison.Ordinal))
+        {
+            var invalid = new BarModePerformanceMetrics(0m, 0m, 0, 0d, 0d, 0m, 0d, 0d);
+            _cache[key] = invalid;
+            return invalid;
+        }
+
+        var metrics = BarModePerformanceAnalyzer.Analyze(result, _initialCapital, _pointValueTwd);
         _cache[key] = metrics;
         return metrics;
+    }
+
+    public static string BuildParameterKey(IReadOnlyDictionary<string, string> parameters) =>
+        string.Join('|', parameters.OrderBy(static kv => kv.Key, StringComparer.Ordinal).Select(static kv => $"{kv.Key}={kv.Value}"));
+
+    private static string BuildSeriesSliceKey(IReadOnlyList<IReadOnlyList<Bar>> series)
+    {
+        if (series.Count == 0 || series[0].Count == 0)
+        {
+            return "bars:0";
+        }
+
+        var data1 = series[0];
+        return $"bars:{data1.Count}:{data1[0].EndTimestamp.Value}:{data1[^1].EndTimestamp.Value}";
     }
 
     public int CacheCount => _cache.Count;
@@ -135,6 +162,8 @@ public static class BarModeOptimizationOrchestrator
                 return (r.Parameters, r.Metrics, Score: score);
             })
             .Where(static r => !double.IsNegativeInfinity(r.Score))
+            .GroupBy(static r => BarModeOptimizationRunner.BuildParameterKey(r.Parameters), StringComparer.Ordinal)
+            .Select(static g => g.OrderByDescending(static r => r.Score).ThenByDescending(static r => r.Metrics.NetProfit).First())
             .OrderByDescending(static r => r.Score)
             .ThenByDescending(static r => r.Metrics.NetProfit)
             .Take(Math.Max(1, topN))

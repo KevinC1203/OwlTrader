@@ -58,6 +58,44 @@ public sealed class GeneticBarModeOptimizerTests
         Assert.NotEmpty(a.Results);
     }
 
+    [Fact]
+    public void REQ_Optimizer_Genetic_TopNDedupesIdenticalParameterSets()
+    {
+        var bars = BuildTrendBars(90);
+        var template = TemplateRequest(bars);
+        var engine = new BarModeStrategyBacktestEngine(new BarHistoricalLoader(new EmptyCatalog()));
+        var catalog = new StrategyCatalog();
+        var runner = new BarModeOptimizationRunner(
+            engine,
+            template,
+            parameters => catalog.Create("sma-cross", parameters)!,
+            1_000_000m)
+        {
+            LoadedSeries = [bars],
+        };
+
+        var request = new BarModeOptimizationRequest
+        {
+            Method = OptimizationMethod.Genetic,
+            Genetic = new GeneticAlgorithmSettings { PopulationSize = 8, Generations = 4, Seed = 7 },
+            ParameterRanges =
+            [
+                new OptimizationParameterRangeSpec("FastLength", true, "6", "10", "2"),
+                new OptimizationParameterRangeSpec("SlowLength", true, "20", "26", "3"),
+            ],
+            TopN = 10,
+        };
+
+        var baseline = new Dictionary<string, string>(StringComparer.Ordinal) { ["UseData2Filter"] = "false" };
+        var result = BarModeOptimizationOrchestrator.Run(request, runner, baseline);
+        var keys = result.Results
+            .Select(static r => string.Join('|', r.Parameters.OrderBy(static kv => kv.Key, StringComparer.Ordinal).Select(static kv => $"{kv.Key}={kv.Value}")))
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Equal(result.Results.Count, keys.Count);
+        Assert.True(result.Results.Count >= 1);
+    }
+
     private static BarModeBacktestRequest TemplateRequest(IReadOnlyList<Bar> bars)
     {
         var catalog = new StrategyCatalog();

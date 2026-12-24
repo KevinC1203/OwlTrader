@@ -1,7 +1,12 @@
 import { sendJson } from './settingsApi';
 import type { ChartStrategyDocument, ChartStrategyEntry, RegisteredStrategy } from './strategyListPanel';
 import { findParamValue } from './strategySettingsModal';
-import { countValuesForRange, totalSimulationCount, type OptimizerParamRow } from './strategyOptimizationMath';
+import {
+  countValuesForRange,
+  formatSimulationCount,
+  totalSimulationCount,
+  type OptimizerParamRow,
+} from './strategyOptimizationMath';
 
 export type StrategyOptimizerModalOptions = {
   registered: RegisteredStrategy[];
@@ -67,6 +72,7 @@ export function mountStrategyOptimizerModal(
   host.append(overlay);
 
   let genetic = { populationSize: 30, generations: 20, mutationRate: 0.15 };
+  let liveCountsBound = false;
   let walkForwardCfg = { inSampleSize: 200, outOfSampleSize: 50, unit: 'bars', anchored: false };
   let criteria = { objective: 'netProfit', minTrades: 0, topN: 10 };
 
@@ -97,8 +103,38 @@ export function mountStrategyOptimizerModal(
       });
   }
 
+  function syncParamRowsFromInputs(): void {
+    if (!overlay.isConnected) return;
+    overlay.querySelectorAll<HTMLInputElement>('[data-opt-enabled]').forEach((el) => {
+      const idx = Number(el.dataset.optEnabled);
+      if (paramRows[idx]) paramRows[idx].enabled = el.checked;
+    });
+    overlay.querySelectorAll<HTMLInputElement>('[data-opt-start]').forEach((el) => {
+      const idx = Number(el.dataset.optStart);
+      if (paramRows[idx]) paramRows[idx].start = Number(el.value);
+    });
+    overlay.querySelectorAll<HTMLInputElement>('[data-opt-end]').forEach((el) => {
+      const idx = Number(el.dataset.optEnd);
+      if (paramRows[idx]) paramRows[idx].end = Number(el.value);
+    });
+    overlay.querySelectorAll<HTMLInputElement>('[data-opt-step]').forEach((el) => {
+      const idx = Number(el.dataset.optStep);
+      if (paramRows[idx]) paramRows[idx].step = Number(el.value);
+    });
+  }
+
+  function refreshOptimizerCounts(): void {
+    syncParamRowsFromInputs();
+    paramRows.forEach((row, idx) => {
+      const cell = overlay.querySelector(`[data-opt-count="${idx}"]`);
+      if (cell) cell.textContent = String(countValuesForRange(row));
+    });
+    const totalEl = overlay.querySelector('[data-opt-sim-total]');
+    if (totalEl) totalEl.textContent = formatSimulationCount(totalSimulationCount(paramRows));
+  }
+
   function renderParamTable(): string {
-    const simCount = totalSimulationCount(paramRows);
+    const simCount = formatSimulationCount(totalSimulationCount(paramRows));
     const header = `<tr>
       <th><input type="checkbox" data-opt-select-all ${paramRows.every((r) => r.enabled) ? 'checked' : ''}/></th>
       <th>策略名稱</th><th>參數名稱</th><th>現值</th><th>起始值</th><th>結束值</th><th>遞增值</th><th>計算次數</th>
@@ -114,13 +150,15 @@ export function mountStrategyOptimizerModal(
           <td><input class="owl-modal__input owl-tabnum" type="number" data-opt-start="${idx}" value="${r.start}"/></td>
           <td><input class="owl-modal__input owl-tabnum" type="number" data-opt-end="${idx}" value="${r.end}"/></td>
           <td><input class="owl-modal__input owl-tabnum" type="number" data-opt-step="${idx}" value="${r.step}" step="any"/></td>
-          <td class="owl-tabnum">${count}</td>
+          <td class="owl-tabnum" data-opt-count="${idx}">${count}</td>
         </tr>`;
       })
       .join('');
-    return `<div class="owl-optimizer-table-wrap">
-      <table class="owl-optimizer-table"><thead>${header}</thead><tbody>${rows || '<tr><td colspan="8" class="owl-muted">此策略沒有可最佳化的數值參數。</td></tr>'}</tbody></table>
-      <div class="owl-optimizer-table-footer">模擬次數: <strong class="owl-tabnum">${simCount}</strong></div>
+    return `<div class="owl-optimizer-param-panel">
+      <div class="owl-optimizer-table-wrap">
+        <table class="owl-optimizer-table"><thead>${header}</thead><tbody>${rows || '<tr><td colspan="8" class="owl-muted">此策略沒有可最佳化的數值參數。</td></tr>'}</tbody></table>
+      </div>
+      <div class="owl-optimizer-table-footer">模擬次數: <strong class="owl-tabnum" data-opt-sim-total>${simCount}</strong></div>
     </div>`;
   }
 
@@ -304,6 +342,32 @@ export function mountStrategyOptimizerModal(
   }
 
   function bind(): void {
+    if (!liveCountsBound) {
+      liveCountsBound = true;
+      overlay.addEventListener('input', (ev) => {
+        const target = ev.target as HTMLElement;
+        if (target.matches('[data-opt-start], [data-opt-end], [data-opt-step]')) {
+          refreshOptimizerCounts();
+        }
+      });
+      overlay.addEventListener('change', (ev) => {
+        const target = ev.target as HTMLElement;
+        if (target.matches('[data-opt-enabled]')) {
+          refreshOptimizerCounts();
+        }
+        if (target.matches('[data-opt-select-all]')) {
+          const checked = (target as HTMLInputElement).checked;
+          paramRows.forEach((r) => {
+            r.enabled = checked;
+          });
+          overlay.querySelectorAll<HTMLInputElement>('[data-opt-enabled]').forEach((el) => {
+            el.checked = checked;
+          });
+          refreshOptimizerCounts();
+        }
+      });
+    }
+
     overlay.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
     overlay.querySelector('[data-run]')?.addEventListener('click', () => void runOptimization());
     overlay.querySelectorAll('[data-tab]').forEach((btn) => {
@@ -312,13 +376,6 @@ export function mountStrategyOptimizerModal(
         activeTab = (btn as HTMLElement).dataset.tab as TabId;
         render();
       });
-    });
-    overlay.querySelector('[data-opt-select-all]')?.addEventListener('change', (ev) => {
-      const checked = (ev.target as HTMLInputElement).checked;
-      paramRows.forEach((r) => {
-        r.enabled = checked;
-      });
-      render();
     });
     overlay.querySelectorAll('input[name="opt-method"], [data-wf-enabled]').forEach((el) => {
       el.addEventListener('change', () => {

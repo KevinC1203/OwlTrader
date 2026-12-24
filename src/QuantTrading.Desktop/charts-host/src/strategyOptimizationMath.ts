@@ -21,3 +21,13 @@ export function totalSimulationCount(rows: OptimizerParamRow[]): number {
   if (enabled.length === 0) return 1;
   return enabled.reduce((product, row) => product * countValuesForRange(row), 1);
 }
+
+export function formatSimulationCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '0';
+  if (n > 1e12) {
+    const exp = Math.floor(Math.log10(n));
+    const mantissa = n / 10 ** exp;
+    return `${mantissa.toFixed(2)} × 10^${exp}`;
+  }
+  return Math.round(n).toLocaleString('en-US');
+}
