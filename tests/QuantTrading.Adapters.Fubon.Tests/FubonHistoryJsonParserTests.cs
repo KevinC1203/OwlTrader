@@ -27,6 +27,31 @@ public sealed class FubonHistoryJsonParserTests
     }
 
     [Fact]
+    public void REQ012_AC02_ParseFutOptTickers_NormalizesProductListedAsFullSymbol()
+    {
+        const string json =
+            """
+            {
+              "data": [
+                {
+                  "symbol": "TXFA7",
+                  "name": "臺股期貨",
+                  "product": "TXFA7",
+                  "endDate": "2027-01-20",
+                  "exchange": "TAIFEX"
+                }
+              ]
+            }
+            """;
+
+        var rows = FubonHistoryJsonParser.ParseFutOptTickers(json, FubonQuoteAssetClass.Future);
+
+        Assert.Single(rows);
+        Assert.Equal("TXF", rows[0].Product);
+        Assert.Equal("202701", rows[0].ContractMonth);
+    }
+
+    [Fact]
     public void REQ012_ParseTrades_SkipsTrialAndAfterHoursSerial()
     {
         const string json =

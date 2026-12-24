@@ -55,7 +55,8 @@ public sealed class FubonNeoSession : IDisposable
                 return;
             }
 
-            _sdk.InitRealtime(Mode.Normal, new WebsocketVersionOptions(), string.Empty);
+            var baseUrl = NormalizeRealtimeWebSocketBaseUrl(_options.RealtimeWebSocketBaseUrl);
+            _sdk.InitRealtime(Mode.Normal, new WebsocketVersionOptions(), baseUrl);
             _realtimeInitialized = true;
         }
     }
@@ -92,21 +93,25 @@ public sealed class FubonNeoSession : IDisposable
 
     public void Dispose() => Disconnect();
 
+    public static string? NormalizeRealtimeWebSocketBaseUrl(string? configured) =>
+        string.IsNullOrWhiteSpace(configured) ? null : configured.Trim();
+
     private static LoginResponse Login(FubonSDK sdk, FubonNeoConnectionOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.ApiKey))
+        var plan = FubonNeoLoginPlanner.Plan(options);
+        if (plan.UseApiKey)
         {
             return sdk.ApikeyLogin(
-                options.ApiKey!,
-                options.ApiSecret!,
-                options.ApiAccountId!,
-                options.UserId ?? string.Empty);
+                plan.PersonalId,
+                plan.Second,
+                plan.CertPath,
+                plan.CertPass ?? plan.PersonalId);
         }
 
         return sdk.Login(
-            options.UserId!,
-            options.Password!,
-            options.CertPath!,
-            options.CertPassword!);
+            plan.PersonalId,
+            plan.Second,
+            plan.CertPath,
+            plan.CertPass!);
     }
 }

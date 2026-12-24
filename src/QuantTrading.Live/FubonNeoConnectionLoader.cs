@@ -30,6 +30,7 @@ public static class FubonNeoConnectionLoader
             ApiKey = Env(prefix, "API_KEY"),
             ApiSecret = Env(prefix, "API_SECRET"),
             ApiAccountId = Env(prefix, "API_ACCOUNT_ID"),
+            RealtimeWebSocketBaseUrl = Env(prefix, "REALTIME_WEBSOCKET_BASE_URL"),
             BranchNo = Required(prefix, "BRANCH_NO"),
             AccountNumber = Required(prefix, "ACCOUNT_NUMBER"),
             AccountName = Required(prefix, "ACCOUNT_NAME"),

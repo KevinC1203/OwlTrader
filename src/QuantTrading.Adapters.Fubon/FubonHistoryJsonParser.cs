@@ -23,7 +23,13 @@ public static class FubonHistoryJsonParser
                 continue;
             }
 
-            var product = ReadString(row, "product") ?? ReadString(row, "symbol");
+            var rawProduct = ReadString(row, "product");
+            var rawContractMonth = ReadString(row, "contractMonth") ?? ReadString(row, "endDate");
+            var (product, contractMonth) = FubonFutOptSymbolCodec.NormalizeHistoricalMetadata(
+                symbol,
+                assetClass,
+                rawProduct,
+                rawContractMonth);
             list.Add(new FubonDirectoryEntry
             {
                 InstrumentId = symbol,
@@ -31,7 +37,7 @@ public static class FubonHistoryJsonParser
                 BrokerSymbol = symbol,
                 Name = ReadString(row, "name") ?? symbol,
                 Product = product,
-                ContractMonth = ReadString(row, "contractMonth") ?? ReadString(row, "endDate"),
+                ContractMonth = contractMonth,
                 StrikePrice = ReadDecimal(row, "strikePrice"),
                 CallPut = ReadString(row, "callPut"),
                 Exchange = ReadString(row, "exchange") ?? "TAIFEX",

@@ -15,15 +15,17 @@ public sealed class FubonNeoConnectionLoaderTests
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_NUMBER", "1234567");
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_NAME", "Test");
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_TYPE", "F");
+            Environment.SetEnvironmentVariable($"{prefix}_USER_ID", "A123456789");
             Environment.SetEnvironmentVariable($"{prefix}_API_KEY", "key");
-            Environment.SetEnvironmentVariable($"{prefix}_API_SECRET", "secret");
-            Environment.SetEnvironmentVariable($"{prefix}_API_ACCOUNT_ID", "acct");
+            Environment.SetEnvironmentVariable($"{prefix}_CERT_PATH", "/tmp/test.p12");
 
             var options = FubonNeoConnectionLoader.LoadRequired(new BrokerClientId("fubon-neo-futopt"));
 
             Assert.Equal("001", options.BranchNo);
             Assert.Equal("1234567", options.AccountNumber);
             Assert.Equal("key", options.ApiKey);
+            Assert.Equal("A123456789", options.UserId);
+            Assert.Equal("/tmp/test.p12", options.CertPath);
         }
         finally
         {
@@ -31,9 +33,9 @@ public sealed class FubonNeoConnectionLoaderTests
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_NUMBER", null);
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_NAME", null);
             Environment.SetEnvironmentVariable($"{prefix}_ACCOUNT_TYPE", null);
+            Environment.SetEnvironmentVariable($"{prefix}_USER_ID", null);
             Environment.SetEnvironmentVariable($"{prefix}_API_KEY", null);
-            Environment.SetEnvironmentVariable($"{prefix}_API_SECRET", null);
-            Environment.SetEnvironmentVariable($"{prefix}_API_ACCOUNT_ID", null);
+            Environment.SetEnvironmentVariable($"{prefix}_CERT_PATH", null);
         }
     }
 }

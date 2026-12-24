@@ -13,9 +13,14 @@ public sealed class FubonNeoConnectionOptions
 
     public string? ApiKey { get; init; }
 
+    /// <summary>Legacy desktop/env field — not used by Fubon Neo SDK 2.5.0 API-key login.</summary>
     public string? ApiSecret { get; init; }
 
+    /// <summary>Legacy desktop/env field — not used by Fubon Neo SDK 2.5.0 API-key login.</summary>
     public string? ApiAccountId { get; init; }
+
+    /// <summary>Optional WebSocket base URL override (wss:// host); whitespace is ignored.</summary>
+    public string? RealtimeWebSocketBaseUrl { get; init; }
 
     public required string BranchNo { get; init; }
 
@@ -40,12 +45,16 @@ public sealed class FubonNeoConnectionOptions
             && !string.IsNullOrWhiteSpace(CertPath)
             && !string.IsNullOrWhiteSpace(CertPassword);
         var apiLogin = !string.IsNullOrWhiteSpace(ApiKey)
-            && !string.IsNullOrWhiteSpace(ApiSecret)
-            && !string.IsNullOrWhiteSpace(ApiAccountId);
+            && !string.IsNullOrWhiteSpace(CertPath);
         if (!certLogin && !apiLogin)
         {
             throw new InvalidOperationException(
-                "Fubon login requires either certificate (user/password/cert) or API key credentials.");
+                "Fubon login requires either certificate (user/password/cert) or API key login (user id, api key, cert path).");
+        }
+
+        if (apiLogin && string.IsNullOrWhiteSpace(UserId))
+        {
+            throw new InvalidOperationException("Fubon API-key login requires UserId (personal id).");
         }
     }
 }

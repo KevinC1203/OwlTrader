@@ -7,7 +7,7 @@ public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
     private readonly List<FubonDirectoryEntry> _directory;
     private readonly Dictionary<string, List<FubonHistoryBar>> _bars;
     private readonly Dictionary<string, List<FubonHistoryTick>> _ticks;
-    private readonly Dictionary<string, Action<TradeTick>> _subscribers = new(StringComparer.Ordinal);
+    private readonly FubonTradeSubscriberHub _tradeSubscribers = new();
     private bool _connected;
 
     public FixtureFubonQuoteGateway(
@@ -40,7 +40,7 @@ public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
     {
         _ = cancellationToken;
         _connected = false;
-        _subscribers.Clear();
+        _tradeSubscribers.Clear();
         return Task.CompletedTask;
     }
 
@@ -131,16 +131,15 @@ public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
     {
         EnsureConnected();
         cancellationToken.ThrowIfCancellationRequested();
-        _subscribers[$"{instrument.InstrumentId}|{session}"] = onTrade;
+        _ = session;
+        _tradeSubscribers.Subscribe(onTrade);
         return Task.CompletedTask;
     }
 
     public void PublishTrade(TradeTick trade, string session = "regular")
     {
-        if (_subscribers.TryGetValue($"{trade.InstrumentId.Value}|{session}", out var handler))
-        {
-            handler(trade);
-        }
+        _ = session;
+        _tradeSubscribers.Publish(trade);
     }
 
     public ValueTask DisposeAsync()

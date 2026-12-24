@@ -23,7 +23,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
     private FubonNeoSession? _session;
     private FugleWebsocketFutOptClient? _futWs;
     private FugleWebsocketStockClient? _stockWs;
-    private Action<TradeTick>? _onTrade;
+    private readonly FubonTradeSubscriberHub _tradeSubscribers = new();
     private int _historyApiCalls;
     private int _subscriptions;
 
@@ -70,7 +70,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         _session?.Dispose();
         _session = null;
         _subscriptions = 0;
-        _onTrade = null;
+        _tradeSubscribers.Clear();
     }
 
     public async Task<IReadOnlyList<FubonDirectoryEntry>> ListDirectoryAsync(
@@ -141,14 +141,23 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         }
         else
         {
-            var product = query.Instrument.Product
-                ?? throw new InvalidOperationException("Futures/option history requires product.");
+            var (product, contractMonth) = FubonFutOptSymbolCodec.NormalizeHistoricalMetadata(
+                query.Instrument.BrokerSymbol,
+                query.Instrument.AssetClass,
+                query.Instrument.Product,
+                query.Instrument.ContractMonth);
+            if (string.IsNullOrWhiteSpace(contractMonth))
+            {
+                throw new InvalidOperationException(
+                    $"Futures/option history requires contract month for {query.Instrument.BrokerSymbol}.");
+            }
+
             var request = new HistoricalCandlesRequest
             {
                 From = query.FromTaipei.ToDateTime(TimeOnly.MinValue),
                 To = query.ToTaipei.ToDateTime(TimeOnly.MinValue),
                 TimeFrame = query.Kind == "1d" ? HistoricalTimeFrame.Day : HistoricalTimeFrame.OneMin,
-                ContractMonth = query.Instrument.ContractMonth,
+                ContractMonth = contractMonth,
                 Sort = HistoricalSortType.Asc,
                 Session = IsAfterHours(query.Session) ? TradeSession.AfterHours : null,
                 StrikePrice = query.Instrument.StrikePrice,
@@ -263,6 +272,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
             offset += 500;
         }
 
+        rows = FubonFutOptSymbolCodec.SortTradesChronologically(rows).ToList();
         return new FubonHistoryResult<FubonHistoryTick> { Rows = rows, ApiCalls = calls };
     }
 
@@ -279,7 +289,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
             throw new InvalidOperationException("Quote subscription limit of 300 has been reached.");
         }
 
-        _onTrade = onTrade;
+        _tradeSubscribers.Subscribe(onTrade);
         lock (_gate)
         {
             _known[instrument.InstrumentId] = instrument;
@@ -313,8 +323,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
     private void HandleTradeMessage(string message)
     {
-        var handler = _onTrade;
-        if (handler is null)
+        if (_tradeSubscribers.HandlerCount == 0)
         {
             return;
         }
@@ -322,7 +331,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         var receive = new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
         foreach (var evt in FubonNeoTradeMessageParser.ParseTradesMessage(message, specifications: null, () => receive))
         {
-            handler(evt.Trade);
+            _tradeSubscribers.Publish(evt.Trade);
         }
     }
 

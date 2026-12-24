@@ -136,8 +136,7 @@ async function renderLogin(): Promise<void> {
             ${field('CertPath', 'fubon-certPath', secrets.certPath ?? '')}
             ${field('CertPassword', 'fubon-certPassword', '', 'password')}
             ${field('ApiKey', 'fubon-apiKey', '', 'password')}
-            ${field('ApiSecret', 'fubon-apiSecret', '', 'password')}
-            ${field('ApiAccountId', 'fubon-apiAccountId', '')}
+            <p class="owl-hint">API Key 登入仍須提供身分證字號（UserId）與憑證路徑／密碼，同官方 ApikeyLogin。</p>
           </div>
           <div class="owl-muted">密鑰已存：UserId ${secrets.hasUserId ? '是' : '否'} · Password ${secrets.hasPassword ? '是' : '否'} · Cert ${secrets.hasCertPassword ? '是' : '否'} · API ${secrets.hasApiKey ? '是' : '否'}。空白欄位不會覆寫既有密鑰。</div>
           <div class="owl-actions">
@@ -212,8 +211,6 @@ async function saveLogin(brokers: BrokerDoc, accounts: AccountDoc): Promise<void
       assignIfPresent(secrets, 'certPath', inputValue('fubon-certPath'));
       assignIfPresent(secrets, 'certPassword', inputValue('fubon-certPassword'));
       assignIfPresent(secrets, 'apiKey', inputValue('fubon-apiKey'));
-      assignIfPresent(secrets, 'apiSecret', inputValue('fubon-apiSecret'));
-      assignIfPresent(secrets, 'apiAccountId', inputValue('fubon-apiAccountId'));
       if (Object.keys(secrets).length > 0) {
         await sendJson(`/api/settings/secrets/${encodeURIComponent(connectionRef)}`, 'PUT', secrets);
       }

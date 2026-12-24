@@ -126,8 +126,6 @@ public sealed class DesktopSettingsService
             ["certPath"] = secrets.Get(connectionRef, "CertPath"),
             ["hasCertPassword"] = secrets.Has(connectionRef, "CertPassword"),
             ["hasApiKey"] = secrets.Has(connectionRef, "ApiKey"),
-            ["hasApiSecret"] = secrets.Has(connectionRef, "ApiSecret"),
-            ["hasApiAccountId"] = secrets.Has(connectionRef, "ApiAccountId"),
         };
     }
 
@@ -140,8 +138,6 @@ public sealed class DesktopSettingsService
         WriteSecretField(connectionRef, "CertPath", body, secrets);
         WriteSecretField(connectionRef, "CertPassword", body, secrets);
         WriteSecretField(connectionRef, "ApiKey", body, secrets);
-        WriteSecretField(connectionRef, "ApiSecret", body, secrets);
-        WriteSecretField(connectionRef, "ApiAccountId", body, secrets);
     }
 
     private void ValidateDocument(string document, string json)
