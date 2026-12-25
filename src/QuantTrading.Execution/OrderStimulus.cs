@@ -15,4 +15,7 @@ public enum OrderStimulus
     RemainderCanceled = 10,
     ReconciledFromUnknown = 11,
     ReconciliationOutcomeApplied = 12,
+    ModifyRequested = 13,
+    ModifySucceeded = 14,
+    ModifyFailed = 15,
 }

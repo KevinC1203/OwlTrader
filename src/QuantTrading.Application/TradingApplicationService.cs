@@ -348,6 +348,53 @@ public sealed class TradingApplicationService : ITradingApplicationService
         };
     }
 
+    public async Task<ManualTradingResult> ModifyManualOrderAsync(
+        OrderId orderId,
+        AccountId accountId,
+        OrderModification modification,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(modification);
+        var kernel = TryGetActiveKernel()
+            ?? throw new InvalidOperationException("No runtime is active.");
+        var existing = kernel.Execution.GetOrder(orderId);
+        if (existing is null)
+        {
+            return ManualTradingResult.Reject("ORDER_NOT_FOUND", "Order was not found.");
+        }
+
+        if (existing.AccountId is { } owner && owner != accountId)
+        {
+            return ManualTradingResult.Reject("ACCOUNT_MISMATCH", "Order does not belong to the requested account.");
+        }
+
+        kernel.Post(new ModifyOrderCommand
+        {
+            OrderId = orderId,
+            Modification = modification,
+            CorrelationId = Guid.NewGuid(),
+            CommandTimestampNs = kernel.Clock.UtcNowNs,
+        });
+        await kernel.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var updated = kernel.Execution.GetOrder(orderId);
+        if (updated is null)
+        {
+            return ManualTradingResult.Reject("ORDER_NOT_FOUND", "Order disappeared after modify.");
+        }
+
+        return updated.Status switch
+        {
+            OrderStatus.PendingUpdate => ManualTradingResult.Accept(orderId.Value),
+            OrderStatus.Accepted or OrderStatus.PartiallyFilled =>
+                ManualTradingResult.Accept(orderId.Value),
+            OrderStatus.UpdateRejected =>
+                ManualTradingResult.Reject("MODIFY_REJECTED", updated.RejectReason ?? updated.Status.ToString()),
+            OrderStatus.Denied or OrderStatus.Rejected =>
+                ManualTradingResult.Reject("MODIFY_REJECTED", updated.RejectReason ?? updated.Status.ToString()),
+            _ => ManualTradingResult.Accept(orderId.Value),
+        };
+    }
+
     public async Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
         AccountId accountId,
         CancellationToken cancellationToken)

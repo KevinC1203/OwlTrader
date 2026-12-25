@@ -14,6 +14,12 @@ public sealed record TradingAccountBinding
 
     /// <summary>Optional path to risk limits JSON (relative to accounts.json directory or absolute).</summary>
     public string? RiskLimitsRef { get; init; }
+
+    /// <summary>When empty, defaults to Taiwan futures only.</summary>
+    public IReadOnlyList<AssetClass> AllowedAssetClasses { get; init; } = [AssetClass.Future];
+
+    public bool AllowsAssetClass(AssetClass assetClass) =>
+        AllowedAssetClasses.Contains(assetClass);
 }
 
 public sealed record BrokerCapabilityDeclaration

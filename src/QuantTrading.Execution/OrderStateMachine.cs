@@ -31,6 +31,9 @@ public static class OrderStateMachine
                 order,
                 eventTime,
                 reconciliationTarget),
+            OrderStimulus.ModifyRequested => ApplyModifyRequested(order, eventTime),
+            OrderStimulus.ModifySucceeded => ApplyModifySucceeded(order, eventTime),
+            OrderStimulus.ModifyFailed => ApplyModifyFailed(order, eventTime),
             _ => Invalid(order, $"Unsupported stimulus {stimulus}."),
         };
     }
@@ -341,6 +344,71 @@ public static class OrderStateMachine
                 OrderEventKind.Reconciled),
             _ => Invalid(order, $"Unsupported reconciliation target {target}."),
         };
+    }
+
+    private static OrderTransitionResult ApplyModifyRequested(Order order, UtcNanoseconds eventTime)
+    {
+        if (order.Status is not (OrderStatus.Accepted or OrderStatus.PartiallyFilled))
+        {
+            return Invalid(order, "Modify request is only valid from Accepted or PartiallyFilled.");
+        }
+
+        return Transition(
+            order,
+            order with
+            {
+                Status = OrderStatus.PendingUpdate,
+                UpdatedTimestamp = eventTime,
+            },
+            OrderEventKind.UpdateRequested);
+    }
+
+    private static OrderTransitionResult ApplyModifySucceeded(Order order, UtcNanoseconds eventTime)
+    {
+        if (order.Status != OrderStatus.PendingUpdate)
+        {
+            return Invalid(order, "Modify success is only valid from PendingUpdate.");
+        }
+
+        var status = order.FilledQuantity.Value switch
+        {
+            0 => OrderStatus.Accepted,
+            var filled when filled < order.OriginalQuantity.Value => OrderStatus.PartiallyFilled,
+            _ => OrderStatus.Filled,
+        };
+
+        return Transition(
+            order,
+            order with
+            {
+                Status = status,
+                UpdatedTimestamp = eventTime,
+            },
+            OrderEventKind.Updated);
+    }
+
+    private static OrderTransitionResult ApplyModifyFailed(Order order, UtcNanoseconds eventTime)
+    {
+        if (order.Status != OrderStatus.PendingUpdate)
+        {
+            return Invalid(order, "Modify failed is only valid from PendingUpdate.");
+        }
+
+        var status = order.FilledQuantity.Value switch
+        {
+            0 => OrderStatus.Accepted,
+            var filled when filled < order.OriginalQuantity.Value => OrderStatus.PartiallyFilled,
+            _ => OrderStatus.Filled,
+        };
+
+        return Transition(
+            order,
+            order with
+            {
+                Status = status,
+                UpdatedTimestamp = eventTime,
+            },
+            OrderEventKind.UpdateRejected);
     }
 
     private static OrderTransitionResult ApplyRemainderCanceled(Order order, UtcNanoseconds eventTime)

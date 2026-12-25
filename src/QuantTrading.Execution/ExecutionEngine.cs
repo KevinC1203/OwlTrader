@@ -78,6 +78,20 @@ public sealed class ExecutionEngine : IExecutionEngine
             return;
         }
 
+        if (!AccountAssetRoutingValidator.TryValidate(request, _accountCatalog, out var assetReason))
+        {
+            var deniedAsset = CreateInitializedOrder(request, now);
+            ApplyTransition(deniedAsset, OrderStimulus.LocalValidationFailed, now, assetReason);
+            return;
+        }
+
+        if (!EquityOrderShapeValidator.TryValidate(request, out var equityCode, out var equityReason))
+        {
+            var deniedEquity = CreateInitializedOrder(request, now);
+            ApplyTransition(deniedEquity, OrderStimulus.LocalValidationFailed, now, $"{equityCode}:{equityReason}");
+            return;
+        }
+
         if (!OrderPreSubmitValidator.TryValidate(
                 request,
                 out var preCode,
@@ -149,6 +163,23 @@ public sealed class ExecutionEngine : IExecutionEngine
         _ = _executionClient?.SubmitOrderAsync(order, CancellationToken.None);
     }
 
+    private void DispatchOutboundModify(OrderId orderId, BrokerClientId executionClientId, OrderModification modification)
+    {
+        if (_outboundSink is not null)
+        {
+            _outboundSink.EnqueueModify(orderId, executionClientId, modification);
+            return;
+        }
+
+        if (_executionClient is IExecutionClientWithRoutedModify routed)
+        {
+            _ = routed.ModifyOrderAsync(orderId, executionClientId, modification, CancellationToken.None);
+            return;
+        }
+
+        _ = _executionClient?.ModifyOrderAsync(orderId, modification, CancellationToken.None);
+    }
+
     private void DispatchOutboundCancel(OrderId orderId, BrokerClientId executionClientId)
     {
         if (_outboundSink is not null)
@@ -197,7 +228,69 @@ public sealed class ExecutionEngine : IExecutionEngine
     public void ModifyOrder(ModifyOrderCommand command)
     {
         _assertCoreThread();
-        throw new NotSupportedException("Order modification is not supported in the MVP.");
+        ArgumentNullException.ThrowIfNull(command);
+
+        var order = _cache.GetOrder(command.OrderId);
+        if (order is null)
+        {
+            return;
+        }
+
+        var now = _clock();
+        if (!OrderModificationValidator.TryValidate(order, command.Modification, out var code, out var reason))
+        {
+            EmitEvent(order, OrderEventKind.UpdateRejected, now, $"{code}:{reason}");
+            return;
+        }
+
+        var riskProbe = OrderModificationValidator.ToRiskProbeRequest(order, command.Modification);
+        var risk = _riskEngine.ValidateOrder(riskProbe);
+        if (!risk.IsAccepted)
+        {
+            EmitEvent(order, OrderEventKind.UpdateRejected, now, risk.Reason);
+            return;
+        }
+
+        var pending = ApplyTransition(order, OrderStimulus.ModifyRequested, now, null);
+        if (pending.InvalidTransition || pending.Order.Status != OrderStatus.PendingUpdate)
+        {
+            return;
+        }
+
+        if (_routingBook is null || !_routingBook.TryGet(command.OrderId, out var clientId))
+        {
+            ApplyTransition(pending.Order, OrderStimulus.ModifyFailed, now, "Modify routing: unknown execution client for order.");
+            return;
+        }
+
+        DispatchOutboundModify(command.OrderId, clientId, command.Modification);
+    }
+
+    public OrderTransitionResult ApplyModifySucceeded(OrderId orderId, OrderModification modification)
+    {
+        _assertCoreThread();
+        var order = _cache.GetOrder(orderId);
+        if (order is null)
+        {
+            throw new InvalidOperationException($"Order {orderId} was not found.");
+        }
+
+        var now = _clock();
+        var updatedFields = OrderModificationValidator.ApplyModification(order, modification, now);
+        var result = ApplyTransition(updatedFields, OrderStimulus.ModifySucceeded, now, null);
+        return result;
+    }
+
+    public OrderTransitionResult ApplyModifyFailed(OrderId orderId, string? reason = null)
+    {
+        _assertCoreThread();
+        var result = ApplyToCached(orderId, OrderStimulus.ModifyFailed);
+        if (reason is not null && _cache.GetOrder(orderId) is { } order)
+        {
+            _cache.UpsertOrder(order with { RejectReason = reason });
+        }
+
+        return result;
     }
 
     public Order? GetOrder(OrderId orderId) => _cache.GetOrder(orderId);

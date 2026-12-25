@@ -142,6 +142,13 @@ public sealed class ChartStrategyLiveServiceRuntimeTests
             CancellationToken cancellationToken) =>
             Task.FromResult(ManualTradingResult.Accept(orderId.Value));
 
+        public Task<ManualTradingResult> ModifyManualOrderAsync(
+            OrderId orderId,
+            AccountId accountId,
+            OrderModification modification,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+
         public Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
             AccountId accountId,
             CancellationToken cancellationToken) =>

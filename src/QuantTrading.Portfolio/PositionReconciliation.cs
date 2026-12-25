@@ -15,7 +15,15 @@ public sealed record BrokerPositionLine(
     bool IsSpread,
     decimal? AveragePrice = null,
     decimal? UnrealizedProfit = null,
-    decimal? MarketPrice = null);
+    decimal? MarketPrice = null,
+  IReadOnlyList<BrokerSpreadLeg>? SpreadLegs = null);
+
+public sealed record BrokerSpreadLeg(InstrumentId InstrumentId, decimal SignedLots);
+
+public sealed record SpreadLegReconciliationReport(
+    InstrumentId SpreadKey,
+    bool IsMatched,
+    string Detail);
 
 public static class PositionReconciliationService
 {
@@ -26,7 +34,11 @@ public static class PositionReconciliationService
         decimal LocalFilledLots,
         decimal? BrokerFilledLots);
 
-    public sealed record Result(bool IsAligned, bool HaltTrading, string? Reason);
+    public sealed record Result(
+        bool IsAligned,
+        bool HaltTrading,
+        string? Reason,
+        IReadOnlyList<SpreadLegReconciliationReport> SpreadReports);
 
     public static Result Evaluate(
         IReadOnlyDictionary<InstrumentId, decimal> localSignedLotsByInstrument,
@@ -37,12 +49,27 @@ public static class PositionReconciliationService
         ArgumentNullException.ThrowIfNull(brokerLines);
         ArgumentNullException.ThrowIfNull(inFlightOrders);
 
+        var spreadReports = new List<SpreadLegReconciliationReport>();
         foreach (var line in brokerLines)
         {
-            if (line.IsSpread)
+            if (line.IsSpread && line.SpreadLegs is { Count: > 0 } legs)
             {
-                return new(false, true, "Broker spread position is not supported in MVP.");
+                var detail = DescribeSpreadLegs(legs, localSignedLotsByInstrument);
+                var matched = legs.All(leg =>
+                    localSignedLotsByInstrument.TryGetValue(leg.InstrumentId, out var local)
+                    && local == leg.SignedLots);
+                spreadReports.Add(new SpreadLegReconciliationReport(line.InstrumentId, matched, detail));
             }
+        }
+
+        var spreadMismatchEarly = spreadReports.FirstOrDefault(r => !r.IsMatched);
+        if (spreadMismatchEarly is not null)
+        {
+            return new(
+                false,
+                true,
+                $"Spread leg mismatch for {spreadMismatchEarly.SpreadKey.Value}: {spreadMismatchEarly.Detail}",
+                spreadReports);
         }
 
         var brokerNet = AggregateSignedLots(brokerLines);
@@ -68,10 +95,23 @@ public static class PositionReconciliationService
             return new(
                 false,
                 true,
-                $"Position mismatch for {instrumentId.Value}: local net {local} lots, broker net {broker} lots.");
+                $"Position mismatch for {instrumentId.Value}: local net {local} lots, broker net {broker} lots.",
+                spreadReports);
         }
 
-        return new(true, false, null);
+        return new(true, false, null, spreadReports);
+    }
+
+    private static string DescribeSpreadLegs(
+        IReadOnlyList<BrokerSpreadLeg> legs,
+        IReadOnlyDictionary<InstrumentId, decimal> localSignedLotsByInstrument)
+    {
+        var parts = legs.Select(leg =>
+        {
+            localSignedLotsByInstrument.TryGetValue(leg.InstrumentId, out var local);
+            return $"{leg.InstrumentId.Value}: broker {leg.SignedLots}, local {local}";
+        });
+        return string.Join("; ", parts);
     }
 
     private static Dictionary<InstrumentId, decimal> AggregateSignedLots(IReadOnlyList<BrokerPositionLine> lines)
@@ -79,6 +119,16 @@ public static class PositionReconciliationService
         var result = new Dictionary<InstrumentId, decimal>();
         foreach (var line in lines)
         {
+            if (line.IsSpread && line.SpreadLegs is { Count: > 0 } legs)
+            {
+                foreach (var leg in legs)
+                {
+                    result[leg.InstrumentId] = result.GetValueOrDefault(leg.InstrumentId) + leg.SignedLots;
+                }
+
+                continue;
+            }
+
             result[line.InstrumentId] = result.GetValueOrDefault(line.InstrumentId) + line.SignedLots;
         }
 

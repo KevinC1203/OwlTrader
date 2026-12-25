@@ -154,7 +154,7 @@ public sealed class MarketDataCatalogTests
     }
 
     [Fact]
-    public async Task REQ013_StockOrder_IsDeniedUntilApproved()
+    public async Task REQ013_StockOrder_ExplicitDenyCallbackStillBlocks()
     {
         var trade = new ChartTradingService(new ThrowingTrading(), "TAIFEX")
         {
@@ -173,7 +173,28 @@ public sealed class MarketDataCatalogTests
                 "analyzer"),
             CancellationToken.None);
         Assert.False(result.Accepted);
-        Assert.Contains("REQ-013", result.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal("DENIED_ASSET", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task REQ013_StockOrder_RoutesWhenDenyUnset()
+    {
+        var trading = new RecordingTrading();
+        var trade = new ChartTradingService(trading, "TAIFEX");
+        var result = await trade.PlaceOrderAsync(
+            new ChartPlaceOrderRequest(
+                "2330",
+                "TWSE",
+                "BUY",
+                "LIMIT",
+                1000m,
+                500m,
+                null,
+                "acct",
+                "analyzer"),
+            CancellationToken.None);
+        Assert.True(result.Accepted);
+        Assert.Equal("2330", trading.LastRequest?.InstrumentId.Value);
     }
 
     private static FubonDirectoryEntry Future() =>
@@ -383,6 +404,13 @@ public sealed class MarketDataCatalogTests
             CancellationToken cancellationToken) =>
             Task.FromResult(ManualTradingResult.Accept(orderId.Value));
 
+        public Task<ManualTradingResult> ModifyManualOrderAsync(
+            OrderId orderId,
+            AccountId accountId,
+            OrderModification modification,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+
         public Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
             AccountId accountId,
             CancellationToken cancellationToken) =>
@@ -415,5 +443,40 @@ public sealed class MarketDataCatalogTests
         public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) => [];
 
         public IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId) => [];
+    }
+
+    private sealed class RecordingTrading : ITradingApplicationService
+    {
+        public OrderRequest? LastRequest { get; private set; }
+
+        public Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken)
+        {
+            LastRequest = request;
+            return Task.FromResult(ManualTradingResult.Accept("oid1"));
+        }
+
+        public Task StartSimulationAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartLiveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartFubonNeoLiveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(true);
+        public Task<BrokerMarginSnapshot?> GetBrokerMarginSnapshotAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<BrokerMarginSnapshot?>(null);
+        public Task SubscribeMarketDataAsync(AccountId accountId, InstrumentId instrumentId, MarketDataType dataType, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<ManualTradingResult> CancelManualOrderAsync(OrderId orderId, AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+        public Task<ManualTradingResult> ModifyManualOrderAsync(OrderId orderId, AccountId accountId, OrderModification modification, CancellationToken cancellationToken) => Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+        public Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(new BrokerTradingSyncResult(true));
+        public IReadOnlyList<Fill> GetRecordedFills(AccountId accountId) => [];
+        public IReadOnlyList<TradingAccountBinding> GetTradingAccounts() => [];
+        public IReadOnlyList<Position> GetPositions(AccountId accountId) => [];
+        public AccountSnapshot? GetAccountSnapshot(AccountId accountId) => null;
+        public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) => [];
+        public IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId) => [];
+        public bool IsRuntimeActive => false;
+        public bool IsMultiBrokerLiveRuntimeActive => false;
+        public ITradingKernel? TryGetActiveKernel() => null;
+        public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>([]);
+        public Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Fill>>([]);
     }
 }

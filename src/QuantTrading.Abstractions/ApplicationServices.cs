@@ -43,6 +43,12 @@ public interface ITradingApplicationService
         AccountId accountId,
         CancellationToken cancellationToken);
 
+    Task<ManualTradingResult> ModifyManualOrderAsync(
+        OrderId orderId,
+        AccountId accountId,
+        OrderModification modification,
+        CancellationToken cancellationToken);
+
     Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(
         AccountId accountId,
         CancellationToken cancellationToken);

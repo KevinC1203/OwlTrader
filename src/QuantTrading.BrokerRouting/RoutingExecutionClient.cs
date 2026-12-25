@@ -3,7 +3,7 @@ namespace QuantTrading.BrokerRouting;
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
-public sealed class RoutingExecutionClient : IExecutionClientWithRoutedCancel
+public sealed class RoutingExecutionClient : IExecutionClientWithRoutedCancel, IExecutionClientWithRoutedModify
 {
     private readonly IReadOnlyDictionary<BrokerClientId, IExecutionClient> _clients;
     private readonly IAccountBindingCatalog _catalog;
@@ -49,10 +49,15 @@ public sealed class RoutingExecutionClient : IExecutionClientWithRoutedCancel
         return ResolveClient(executionClientId).CancelOrderAsync(orderId, cancellationToken);
     }
 
-    public async Task ModifyOrderAsync(OrderId orderId, OrderModification modification, CancellationToken cancellationToken)
-    {
-        throw new NotSupportedException("Order modification is not supported in the MVP.");
-    }
+    public Task ModifyOrderAsync(OrderId orderId, OrderModification modification, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("Use ModifyOrderAsync with BrokerClientId on the routed client.");
+
+    public Task ModifyOrderAsync(
+        OrderId orderId,
+        BrokerClientId executionClientId,
+        OrderModification modification,
+        CancellationToken cancellationToken) =>
+        ResolveClient(executionClientId).ModifyOrderAsync(orderId, modification, cancellationToken);
 
     public async Task QueryOpenOrdersAsync(CancellationToken cancellationToken)
     {

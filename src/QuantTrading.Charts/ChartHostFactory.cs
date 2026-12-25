@@ -115,9 +115,7 @@ public static class ChartHostFactory
             trading,
             registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX")
         {
-            DenyStockOrOption = marketData is null
-                ? null
-                : symbol => marketData.LocalCatalog.IsStockOrOption(symbol),
+            DenyStockOrOption = null,
             ResolveOutrightSymbol = marketData is null
                 ? null
                 : symbol =>

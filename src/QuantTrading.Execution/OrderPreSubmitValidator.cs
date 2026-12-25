@@ -48,7 +48,9 @@ public static class OrderPreSubmitValidator
             return false;
         }
 
-        if (instrumentSpecifications is not null)
+        var assetClass = InstrumentAssetClassifier.Classify(request.InstrumentId);
+        if (instrumentSpecifications is not null
+            && assetClass is AssetClass.Future or AssetClass.Option)
         {
             var spec = instrumentSpecifications.ValidateOrder(request, sessionKind, requireVerifiedProducts);
             if (!spec.IsValid)
