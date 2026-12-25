@@ -584,6 +584,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             _trade);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
         var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
+        var chartPortfolioBacktest = new ChartPortfolioBacktestService(strategyCatalog, parquetCatalog);
+        var optimizerPresets = new StrategyOptimizerPresetService(settings);
         ChartStrategyLiveService? chartStrategyLive = null;
         if (_desktop is not null)
         {
@@ -747,6 +749,51 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     ?? new ChartStrategyOptimizeApiRequest();
                 var payload = await chartStrategyOptimization.OptimizeEntryAsync(entryId, body, ct).ConfigureAwait(false);
                 return WriteJson(payload);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/strategies/portfolio-backtest", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var body = await JsonSerializer.DeserializeAsync<ChartPortfolioBacktestApiRequest>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? new ChartPortfolioBacktestApiRequest();
+                var report = await chartPortfolioBacktest.RunAsync(body, ct).ConfigureAwait(false);
+                return WriteJson(report);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/strategies/optimizer/presets", () => WriteJson(optimizerPresets.Load()));
+
+        app.MapPost("/api/strategies/optimizer/presets", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var preset = await JsonSerializer.DeserializeAsync<OptimizerParameterPreset>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Preset body is required.");
+                return WriteJson(optimizerPresets.Upsert(preset));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/strategies/optimizer/presets/{name}", (string name) =>
+        {
+            try
+            {
+                return WriteJson(optimizerPresets.Delete(name));
             }
             catch (Exception ex)
             {

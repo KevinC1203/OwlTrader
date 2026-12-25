@@ -58,6 +58,7 @@ public sealed class BarModeCommissionTests
             1,
             bar,
             request,
+            fillPriceOverride: null,
             ref pos,
             ref entry,
             ref realized,

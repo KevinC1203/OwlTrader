@@ -167,6 +167,109 @@ public abstract class StrategyBase : IStrategy
     protected IndicatorSeries Lowest(PriceSeries series, int length) =>
         new(barsAgo => StrategyIndicators.Lowest(i => (decimal)series[barsAgo + i], length));
 
+    protected double RSI(int period) => StrategyIndicators.RSI(i => (decimal)Close[i], period);
+
+    protected double RSI(PriceSeries series, int period) =>
+        StrategyIndicators.RSI(i => (decimal)series[i], period);
+
+    protected IndicatorSeries RSISeries(int period) =>
+        new(barsAgo => StrategyIndicators.RSIAt(i => (decimal)Close[barsAgo + i], period, barsAgo));
+
+    protected IndicatorSeries RSISeries(PriceSeries series, int period) =>
+        new(barsAgo => StrategyIndicators.RSIAt(i => (decimal)series[barsAgo + i], period, barsAgo));
+
+    protected MacdValue MACD(int fastPeriod = 12, int slowPeriod = 26, int signalPeriod = 9) =>
+        StrategyIndicators.MACD(i => (decimal)Close[i], fastPeriod, slowPeriod, signalPeriod);
+
+    protected IndicatorSeries MacdLine(int fastPeriod = 12, int slowPeriod = 26) =>
+        new(barsAgo => StrategyIndicators.MACDAt(
+            i => (decimal)Close[barsAgo + i],
+            fastPeriod,
+            slowPeriod,
+            1,
+            barsAgo).Macd);
+
+    protected IndicatorSeries MacdSignal(int fastPeriod = 12, int slowPeriod = 26, int signalPeriod = 9) =>
+        new(barsAgo => StrategyIndicators.MACDAt(
+            i => (decimal)Close[barsAgo + i],
+            fastPeriod,
+            slowPeriod,
+            signalPeriod,
+            barsAgo).Signal);
+
+    protected IndicatorSeries MacdHist(int fastPeriod = 12, int slowPeriod = 26, int signalPeriod = 9) =>
+        new(barsAgo => StrategyIndicators.MACDAt(
+            i => (decimal)Close[barsAgo + i],
+            fastPeriod,
+            slowPeriod,
+            signalPeriod,
+            barsAgo).Histogram);
+
+    protected BollingerValue BollingerBands(int period = 20, decimal stdDevMultiplier = 2m) =>
+        StrategyIndicators.BollingerBands(
+            i => (decimal)Close[i],
+            period,
+            (double)stdDevMultiplier);
+
+    protected IndicatorSeries BollingerUpper(int period = 20, decimal stdDevMultiplier = 2m) =>
+        new(barsAgo => StrategyIndicators.BollingerBandsAt(
+            i => (decimal)Close[barsAgo + i],
+            period,
+            (double)stdDevMultiplier,
+            barsAgo).Upper);
+
+    protected IndicatorSeries BollingerMiddle(int period = 20, decimal stdDevMultiplier = 2m) =>
+        new(barsAgo => StrategyIndicators.BollingerBandsAt(
+            i => (decimal)Close[barsAgo + i],
+            period,
+            (double)stdDevMultiplier,
+            barsAgo).Middle);
+
+    protected IndicatorSeries BollingerLower(int period = 20, decimal stdDevMultiplier = 2m) =>
+        new(barsAgo => StrategyIndicators.BollingerBandsAt(
+            i => (decimal)Close[barsAgo + i],
+            period,
+            (double)stdDevMultiplier,
+            barsAgo).Lower);
+
+    protected StochasticValue Stochastic(int kPeriod = 9, int kSmooth = 3, int dPeriod = 3) =>
+        StrategyIndicators.Stochastic(Data1, kPeriod, kSmooth, dPeriod);
+
+    protected IndicatorSeries StochasticK(int kPeriod = 9, int kSmooth = 3, int dPeriod = 3) =>
+        new(barsAgo => StrategyIndicators.StochasticAt(Data1, kPeriod, kSmooth, dPeriod, barsAgo).K);
+
+    protected IndicatorSeries StochasticD(int kPeriod = 9, int kSmooth = 3, int dPeriod = 3) =>
+        new(barsAgo => StrategyIndicators.StochasticAt(Data1, kPeriod, kSmooth, dPeriod, barsAgo).D);
+
+    protected AdxValue ADX(int period = 14) => StrategyIndicators.ADX(Data1, period);
+
+    protected IndicatorSeries AdxSeries(int period = 14) =>
+        new(barsAgo => StrategyIndicators.ADXAt(Data1, period, barsAgo).Adx);
+
+    protected IndicatorSeries PlusDiSeries(int period = 14) =>
+        new(barsAgo => StrategyIndicators.ADXAt(Data1, period, barsAgo).PlusDi);
+
+    protected IndicatorSeries MinusDiSeries(int period = 14) =>
+        new(barsAgo => StrategyIndicators.ADXAt(Data1, period, barsAgo).MinusDi);
+
+    protected double StdDev(int period) => StrategyIndicators.StdDev(i => (decimal)Close[i], period);
+
+    protected double StdDev(PriceSeries series, int period) =>
+        StrategyIndicators.StdDev(i => (decimal)series[i], period);
+
+    protected IndicatorSeries StdDevSeries(int period) =>
+        new(barsAgo => StrategyIndicators.StdDevAt(i => (decimal)Close[barsAgo + i], period, barsAgo));
+
+    protected double ROC(int period) => StrategyIndicators.ROC(i => (decimal)Close[i], period);
+
+    protected IndicatorSeries ROCSeries(int period) =>
+        new(barsAgo => StrategyIndicators.ROCAt(i => (decimal)Close[barsAgo + i], period, barsAgo));
+
+    protected double VWAP() => StrategyIndicators.VWAP(Data1);
+
+    protected IndicatorSeries VWAPSeries() =>
+        new(barsAgo => StrategyIndicators.VWAPAt(Data1, barsAgo));
+
     protected bool CrossOver(double a, double b, double aPrevious, double bPrevious) =>
         StrategyIndicators.CrossOver(a, aPrevious, b, bPrevious);
 
@@ -256,6 +359,78 @@ public abstract class StrategyBase : IStrategy
 
         var qty = quantity ?? Math.Abs(_currentContracts);
         EnqueueIntent(StrategyOrderActionKind.ExitShort, qty, label);
+    }
+
+    protected void BuyNextBarAtStop(decimal stopPrice, int qty = 1, string? signalName = null) =>
+        EnqueuePendingOrder(StrategyOrderActionKind.Buy, qty, signalName, StrategyOrderExecutionStyle.Stop, stopPrice);
+
+    protected void BuyNextBarAtLimit(decimal limitPrice, int qty = 1, string? signalName = null) =>
+        EnqueuePendingOrder(StrategyOrderActionKind.Buy, qty, signalName, StrategyOrderExecutionStyle.Limit, limitPrice);
+
+    protected void SellShortNextBarAtStop(decimal stopPrice, int qty = 1, string? signalName = null) =>
+        EnqueuePendingOrder(StrategyOrderActionKind.SellShort, qty, signalName, StrategyOrderExecutionStyle.Stop, stopPrice);
+
+    protected void SellShortNextBarAtLimit(decimal limitPrice, int qty = 1, string? signalName = null) =>
+        EnqueuePendingOrder(StrategyOrderActionKind.SellShort, qty, signalName, StrategyOrderExecutionStyle.Limit, limitPrice);
+
+    protected void SellNextBarAtStop(decimal stopPrice, int? qty = null, string? signalName = null)
+    {
+        if (_marketPosition <= 0)
+        {
+            return;
+        }
+
+        EnqueuePendingOrder(
+            StrategyOrderActionKind.ExitLong,
+            qty ?? Math.Abs(_currentContracts),
+            signalName,
+            StrategyOrderExecutionStyle.Stop,
+            stopPrice);
+    }
+
+    protected void SellNextBarAtLimit(decimal limitPrice, int? qty = null, string? signalName = null)
+    {
+        if (_marketPosition <= 0)
+        {
+            return;
+        }
+
+        EnqueuePendingOrder(
+            StrategyOrderActionKind.ExitLong,
+            qty ?? Math.Abs(_currentContracts),
+            signalName,
+            StrategyOrderExecutionStyle.Limit,
+            limitPrice);
+    }
+
+    protected void BuyToCoverNextBarAtStop(decimal stopPrice, int? qty = null, string? signalName = null)
+    {
+        if (_marketPosition >= 0)
+        {
+            return;
+        }
+
+        EnqueuePendingOrder(
+            StrategyOrderActionKind.ExitShort,
+            qty ?? Math.Abs(_currentContracts),
+            signalName,
+            StrategyOrderExecutionStyle.Stop,
+            stopPrice);
+    }
+
+    protected void BuyToCoverNextBarAtLimit(decimal limitPrice, int? qty = null, string? signalName = null)
+    {
+        if (_marketPosition >= 0)
+        {
+            return;
+        }
+
+        EnqueuePendingOrder(
+            StrategyOrderActionKind.ExitShort,
+            qty ?? Math.Abs(_currentContracts),
+            signalName,
+            StrategyOrderExecutionStyle.Limit,
+            limitPrice);
     }
 
     protected virtual void Initialize()
@@ -560,7 +735,6 @@ public abstract class StrategyBase : IStrategy
             return;
         }
 
-        var close = (double)Data1.Close(0);
         var high = (double)Data1.High(0);
         var low = (double)Data1.Low(0);
         var entry = (double)_entryPrice;
@@ -571,30 +745,30 @@ public abstract class StrategyBase : IStrategy
 
             if (_stopLossPoints > 0)
             {
-                var stop = entry - _stopLossPoints;
-                if (low <= stop || close <= stop)
+                var stop = (decimal)(entry - _stopLossPoints);
+                if (low <= (double)stop)
                 {
-                    EmitManagedExit(static s => s.ExitLong(label: s._stopLossLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitLong, stop, _stopLossLabel, StrategyOrderExecutionStyle.Stop);
                     return;
                 }
             }
 
             if (_profitTargetPoints > 0)
             {
-                var target = entry + _profitTargetPoints;
-                if (high >= target || close >= target)
+                var target = (decimal)(entry + _profitTargetPoints);
+                if (high >= (double)target)
                 {
-                    EmitManagedExit(static s => s.ExitLong(label: s._profitTargetLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitLong, target, _profitTargetLabel, StrategyOrderExecutionStyle.Limit);
                     return;
                 }
             }
 
             if (_trailingStopPoints > 0)
             {
-                if (_peakFavorablePrice - low >= _trailingStopPoints
-                    || _peakFavorablePrice - close >= _trailingStopPoints)
+                var trailStop = (decimal)(_peakFavorablePrice - _trailingStopPoints);
+                if (low <= (double)trailStop)
                 {
-                    EmitManagedExit(static s => s.ExitLong(label: s._trailingStopLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitLong, trailStop, _trailingStopLabel, StrategyOrderExecutionStyle.Stop);
                 }
             }
         }
@@ -604,39 +778,44 @@ public abstract class StrategyBase : IStrategy
 
             if (_stopLossPoints > 0)
             {
-                var stop = entry + _stopLossPoints;
-                if (high >= stop || close >= stop)
+                var stop = (decimal)(entry + _stopLossPoints);
+                if (high >= (double)stop)
                 {
-                    EmitManagedExit(static s => s.ExitShort(label: s._stopLossLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitShort, stop, _stopLossLabel, StrategyOrderExecutionStyle.Stop);
                     return;
                 }
             }
 
             if (_profitTargetPoints > 0)
             {
-                var target = entry - _profitTargetPoints;
-                if (low <= target || close <= target)
+                var target = (decimal)(entry - _profitTargetPoints);
+                if (low <= (double)target)
                 {
-                    EmitManagedExit(static s => s.ExitShort(label: s._profitTargetLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitShort, target, _profitTargetLabel, StrategyOrderExecutionStyle.Limit);
                     return;
                 }
             }
 
             if (_trailingStopPoints > 0)
             {
-                if (high - _troughFavorablePrice >= _trailingStopPoints
-                    || close - _troughFavorablePrice >= _trailingStopPoints)
+                var trailStop = (decimal)(_troughFavorablePrice + _trailingStopPoints);
+                if (high >= (double)trailStop)
                 {
-                    EmitManagedExit(static s => s.ExitShort(label: s._trailingStopLabel));
+                    EmitManagedIntrabarExit(StrategyOrderActionKind.ExitShort, trailStop, _trailingStopLabel, StrategyOrderExecutionStyle.Stop);
                 }
             }
         }
     }
 
-    private void EmitManagedExit(Action<StrategyBase> emit)
+    private void EmitManagedIntrabarExit(
+        StrategyOrderActionKind kind,
+        decimal triggerPrice,
+        string label,
+        StrategyOrderExecutionStyle style)
     {
         _pendingIntents.Clear();
-        emit(this);
+        var qty = Math.Abs(_currentContracts);
+        EnqueueIntent(kind, qty, label, style, triggerPrice, activatesNextBar: false);
     }
 
     public static ValidationResult ValidateMaxBarsBack(int maxBarsBack, int loadedBarCount)
@@ -673,7 +852,23 @@ public abstract class StrategyBase : IStrategy
         return true;
     }
 
-    private void EnqueueIntent(StrategyOrderActionKind kind, int quantity, string? label)
+    private void EnqueuePendingOrder(
+        StrategyOrderActionKind kind,
+        int quantity,
+        string? label,
+        StrategyOrderExecutionStyle style,
+        decimal triggerPrice)
+    {
+        EnqueueIntent(kind, quantity, label, style, triggerPrice, activatesNextBar: true);
+    }
+
+    private void EnqueueIntent(
+        StrategyOrderActionKind kind,
+        int quantity,
+        string? label,
+        StrategyOrderExecutionStyle style = StrategyOrderExecutionStyle.MarketAtBarClose,
+        decimal? triggerPrice = null,
+        bool activatesNextBar = false)
     {
         if (quantity <= 0)
         {
@@ -682,7 +877,14 @@ public abstract class StrategyBase : IStrategy
 
         var closeTime = Data1.Count > 0 ? Data1.Time(0) : DateTimeOffset.UtcNow;
         var ns = closeTime.ToUnixTimeMilliseconds() * 1_000_000L;
-        _pendingIntents.Add(new StrategyOrderIntent(kind, quantity, label, new UtcNanoseconds(ns)));
+        _pendingIntents.Add(new StrategyOrderIntent(
+            kind,
+            quantity,
+            label,
+            new UtcNanoseconds(ns),
+            style,
+            triggerPrice,
+            activatesNextBar));
     }
 
 }

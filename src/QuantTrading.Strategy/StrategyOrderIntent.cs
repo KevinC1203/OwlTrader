@@ -10,8 +10,23 @@ public enum StrategyOrderActionKind
     ExitShort,
 }
 
+public enum StrategyOrderExecutionStyle
+{
+    /// <summary>Fill at bar close (bar-mode backtest default).</summary>
+    MarketAtBarClose,
+
+    /// <summary>Stop order; fill when bar range touches trigger (intrabar).</summary>
+    Stop,
+
+    /// <summary>Limit order; fill when bar range touches trigger (intrabar).</summary>
+    Limit,
+}
+
 public sealed record StrategyOrderIntent(
     StrategyOrderActionKind Kind,
     int Quantity,
     string? Label,
-    UtcNanoseconds BarCloseTime);
+    UtcNanoseconds BarCloseTime,
+    StrategyOrderExecutionStyle ExecutionStyle = StrategyOrderExecutionStyle.MarketAtBarClose,
+    decimal? TriggerPrice = null,
+    bool ActivatesNextBar = false);

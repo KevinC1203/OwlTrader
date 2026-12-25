@@ -1,6 +1,6 @@
 namespace QuantTrading.Strategy;
 
-public static class StrategyIndicators
+public static partial class StrategyIndicators
 {
     public static double SMA(Func<int, decimal> series, int length)
     {

@@ -247,6 +247,23 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 | CrossUnder | `protected bool CrossUnder(double a, double b, double aPrevious, double bPrevious)` | `bool` | 前一根 `a≥b` 且當前 `a<b` |
 | CrossOver | `protected bool CrossOver(ISeries<double> a, ISeries<double> b)` | `bool` | 比較 `[0]` 與 `[1]` |
 | CrossUnder | `protected bool CrossUnder(ISeries<double> a, ISeries<double> b)` | `bool` | 同上 |
+| RSI | `protected double RSI(int period)` | `double` | Wilder 平滑；預設 `Close` |
+| RSI | `protected double RSI(PriceSeries series, int period)` | `double` | 自訂來源 |
+| RSI | `protected IndicatorSeries RSISeries(int period)` / `RSISeries(PriceSeries, int)` | `IndicatorSeries` | |
+| MACD | `protected MacdValue MACD(int fast=12, int slow=26, int signal=9)` | `MacdValue` | 含 `Macd`／`Signal`／`Histogram` |
+| MACD | `protected IndicatorSeries MacdLine(...)` / `MacdSignal(...)` / `MacdHist(...)` | `IndicatorSeries` | 便利序列 |
+| Bollinger | `protected BollingerValue BollingerBands(int period=20, decimal stdDevMultiplier=2m)` | `BollingerValue` | `Upper`／`Middle`／`Lower` |
+| Bollinger | `protected IndicatorSeries BollingerUpper/Middle/Lower(...)` | `IndicatorSeries` | |
+| Stochastic | `protected StochasticValue Stochastic(int k=9, int kSmooth=3, int d=3)` | `StochasticValue` | 台股 KD；`K`／`D` |
+| Stochastic | `protected IndicatorSeries StochasticK(...)` / `StochasticD(...)` | `IndicatorSeries` | |
+| ADX | `protected AdxValue ADX(int period=14)` | `AdxValue` | Wilder；含 `PlusDi`／`MinusDi` |
+| ADX | `protected IndicatorSeries AdxSeries/PlusDiSeries/MinusDiSeries` | `IndicatorSeries` | |
+| StdDev | `protected double StdDev(int period)` / `StdDev(PriceSeries, int)` | `double` | |
+| StdDev | `protected IndicatorSeries StdDevSeries(int period)` | `IndicatorSeries` | |
+| ROC | `protected double ROC(int period)` | `double` | 變化率 % |
+| ROC | `protected IndicatorSeries ROCSeries(int period)` | `IndicatorSeries` | |
+| VWAP | `protected double VWAP()` | `double` | 依台北日曆日 session 重置 |
+| VWAP | `protected IndicatorSeries VWAPSeries()` | `IndicatorSeries` | |
 
 `length <= 0` 時 `SMA`／`EMA` 會拋出 `ArgumentOutOfRangeException`。
 
@@ -256,6 +273,12 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 | --- | --- |
 | SMA / EMA / Highest / Lowest（長度 L） | `L`（序列版跨棒時建議 `L + barsAgo`） |
 | ATR（長度 L） | `L + 1`（需前一根收盤算 TR） |
+| RSI（L） | `L + 若干根`（Wilder 需向前遞推） |
+| MACD（f, s, sig） | `slow + sig + 安全邊際` |
+| Bollinger（L） | `L` |
+| Stochastic | `kPeriod + kSmooth + dPeriod` |
+| ADX（L） | `2L + 2` 以上 |
+| VWAP | 當日至少 1 根 |
 | `CrossOver(fast, slow)`（序列版） | 慢線週期 + 2 以上較穩妥 |
 
 ### 5.2 `StrategyIndicators`（靜態實作，一般不直接在腳本呼叫）
@@ -272,6 +295,13 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 | ATRAt | `public static double ATRAt(BarSeries data, int length, int barsAgo)` | 不足棒數 → `0` |
 | CrossOver | `public static bool CrossOver(double seriesA, double seriesAPrevious, double seriesB, double seriesBPrevious)` | |
 | CrossUnder | `public static bool CrossUnder(double seriesA, double seriesAPrevious, double seriesB, double seriesBPrevious)` | |
+| RSI / RSIAt | Wilder RSI | |
+| MACD / MACDAt | EMA 快慢線差 + signal EMA | |
+| BollingerBands(At) | SMA ± 標準差倍數 | |
+| Stochastic(At) | KD（%K 平滑後再算 %D） | |
+| ADX(At) | Wilder DI / ADX | |
+| StdDev(At) / ROC(At) | | |
+| VWAP(At) | 當台北交易日累積 TP×V / V | |
 
 ---
 
@@ -296,7 +326,33 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 | ExitShort | `protected void ExitShort(int? quantity = null, string? label = null)` | 僅在空單時有效 |
 | ExitAll | `protected void ExitAll(string? label = null)` | 依 `MarketPosition` 呼叫 `ExitLong` 或 `ExitShort` |
 
+### 6.2.1 下一根 Stop／Limit（MultiCharts 風格）
+
+於**當根 `OnBarUpdate` 送出**，僅在**下一根 K**有效；未觸發則**自動作廢**（不保留）。
+
+| 方法 | 說明 |
+| --- | --- |
+| `BuyNextBarAtStop(decimal stopPrice, int qty = 1, string? signalName = null)` | 多單停損買進（價格向上觸發） |
+| `BuyNextBarAtLimit(decimal limitPrice, ...)` | 多單限價買進 |
+| `SellShortNextBarAtStop` / `SellShortNextBarAtLimit` | 空單進場 |
+| `SellNextBarAtStop` / `SellNextBarAtLimit` | 多單出場（平倉） |
+| `BuyToCoverNextBarAtStop` / `BuyToCoverNextBarAtLimit` | 空單回補 |
+
 回測 bar 模式：同一根 K 上 `Buy`／`SellShort` 可與平倉組合，引擎以**淨額**處理反手（先平後開）。
+
+### 6.2.2 Bar 模式撮合與 intrabar 成交價
+
+| 類型 | 觸發條件（當根或次根 OHLC） | 成交價 |
+| --- | --- | --- |
+| **Market**（`Buy` 等） | 棒收盤後 | `Close ± slippage`（買加、賣減） |
+| **Stop** 買/回補 | `High >= stop` | 若 `Open > stop`（跳空）：`Open + slip`；否則 `stop + slip` |
+| **Limit** 買/回補 | `Low <= limit` | 跳空有利：`Open + slip`；否則 `limit + slip` |
+| **Stop** 賣/做空 | `Low <= stop` | 跳空：`Open - slip`；否則 `stop - slip` |
+| **Limit** 賣/做空 | `High >= limit` | 跳空：`Open - slip`；否則 `limit - slip` |
+
+滑價 `slippage` 價格點 = UI／請求之 `SlippagePerUnit / PointValueTwd`。
+
+**內建 `SetStopLoss`／`SetProfitTarget`／`SetTrailingStop`**：同 bar 以 **High/Low 觸價** 模擬 intrabar 成交（非收盤價）；停損視為 **Stop** 單、停利視為 **Limit** 單。同一根 K **停損優先於停利**（兩者皆在區間內時 conservatively 先出停損）。
 
 ### 6.3 內建停損／停利／移動停損（點數距離）
 
@@ -317,7 +373,7 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 5. 呼叫 **`EvaluateManagedExits()`**（內建，不可覆寫）：  
    - 若 `MarketPosition == 0` 或 **`BarsSinceEntry == 0`（進場當根）**，不評估內建停損／停利／移動停損。  
    - 否則依序：**停損 → 停利 → 移動停損**；最多觸發一筆出場；若觸發會**清除當棒既有下單意圖**並送出標籤對應之 `ExitLong`／`ExitShort`。  
-   - 多單：停損看 `Low[0]`／`Close[0]`；停利看 `High[0]`／`Close[0]`。空單對稱。
+   - 多單：停損看 `Low[0]` 觸價；停利看 `High[0]` 觸價。空單對稱。成交價見 §6.2.2。
 
 平倉後 `OnFlat()` 會清除內建停損／停利／移動停損設定。
 
@@ -360,11 +416,12 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 
 【允許的資料與指標 API】
 - 價格：Close、Open、High、Low、Volume（PriceSeries）；或 Data1/Data2/Data3 的 Close(i) 等。
-- 指標：SMA、EMA、ATR、ATRSeries、Highest、Lowest 及其列出的多載；CrossOver、CrossUnder（雙參數序列版或四參數純量版）。
-- 禁止發明 RSI、MACD、Bollinger、自訂陣列指標、LINQ 掃歷未文件化 API。
+- 指標：SMA、EMA、ATR、ATRSeries、Highest、Lowest、RSI、MACD、BollingerBands、Stochastic、ADX、StdDev、ROC、VWAP 及文件列出的序列版；CrossOver、CrossUnder。
+- 禁止自訂陣列指標、LINQ 掃歷未文件化 API。
 
 【交易與風控】
-- 下單僅用 Buy、SellShort、ExitLong、ExitShort、ExitAll。
+- 市價：Buy、SellShort、ExitLong、ExitShort、ExitAll。
+- 次根 Stop/Limit：BuyNextBarAtStop、BuyNextBarAtLimit、SellShortNextBarAtStop、SellShortNextBarAtLimit、SellNextBarAtStop、SellNextBarAtLimit、BuyToCoverNextBarAtStop、BuyToCoverNextBarAtLimit。
 - 停損停利用 SetStopLoss、SetProfitTarget、SetTrailingStop（點數）；可在 OnBarUpdate 開頭無條件設定（含 ATR 倍數），但必須處理 atr<=0。
 - 內建停損在進場當根（BarsSinceEntry==0）不會觸發；勿在 Buy 後同一根依賴內建停損。
 - 使用 BarsSinceEntry、MarketPosition、EntryPrice 前理解語意（見手冊 §6）。
@@ -400,4 +457,4 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 
 ---
 
-*文件版本：對應策略 DSL 與 PR #50；API 以 `src/QuantTrading.Strategy` 原始碼為準。若程式變更，請同步更新本手冊。*
+*文件版本：Wave 4（內建指標擴充、Stop/Limit、intrabar 成交）；API 以 `src/QuantTrading.Strategy` 原始碼為準。*
