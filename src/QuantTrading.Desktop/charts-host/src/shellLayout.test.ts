@@ -19,5 +19,7 @@ describe('shell layout', () => {
 
     expect(css).toMatch(/\.owl-nav__trailing\s*\{[^}]*margin-left:\s*auto/s);
     expect(css).not.toMatch(/\.owl-chart-toolbar\s*\{/);
+    expect(css).toMatch(/#terminal \.oac-sym__ex\s*\{[^}]*display:\s*none !important/s);
+    expect(css).toMatch(/\.owl-chart-topbar-meta\s*\{[^}]*max-width:\s*92px/s);
   });
 });

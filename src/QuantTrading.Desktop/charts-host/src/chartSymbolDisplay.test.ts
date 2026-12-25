@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   effectiveDisplayName,
   formatChartLegendLine,
-  formatToolbarMeta,
+  formatToolbarBadgeLabel,
+  formatToolbarBadgeTooltip,
   mergeDisplayNameHint,
 } from './chartSymbolDisplay';
 
@@ -49,10 +50,13 @@ describe('chartSymbolDisplay formatting', () => {
     ).toBe('TX · 1m · TAIFEX');
   });
 
-  it('formatToolbarMeta shows displayName · exchange with graceful fallbacks', () => {
-    expect(formatToolbarMeta('台指期貨', 'TAIFEX')).toBe('台指期貨 · TAIFEX');
-    expect(formatToolbarMeta('', 'TAIFEX')).toBe('TAIFEX');
-    expect(formatToolbarMeta('台積電', 'TWSE')).toBe('台積電 · TWSE');
+  it('formatToolbarBadgeLabel is compact; tooltip keeps displayName · exchange', () => {
+    expect(formatToolbarBadgeLabel('臺股期貨', 'TAIFEX')).toBe('臺股期貨');
+    expect(formatToolbarBadgeTooltip('臺股期貨', 'TAIFEX')).toBe('臺股期貨 · TAIFEX');
+    expect(formatToolbarBadgeLabel('', 'TAIFEX')).toBe('TAIFEX');
+    expect(formatToolbarBadgeTooltip('', 'TAIFEX')).toBe('TAIFEX');
+    expect(formatToolbarBadgeLabel('台積電', 'TWSE')).toBe('台積電');
+    expect(formatToolbarBadgeTooltip('台積電', 'TWSE')).toBe('台積電 · TWSE');
   });
 
   it('mergeDisplayNameHint prefers API name then local hint', () => {

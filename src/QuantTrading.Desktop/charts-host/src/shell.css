@@ -639,6 +639,10 @@ body,
   display: none;
 }
 
+#terminal .oac-sym__ex {
+  display: none !important;
+}
+
 #terminal .oac-chart {
   position: relative;
 }
@@ -666,7 +670,7 @@ body,
 .owl-chart-topbar-meta {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: min(22ch, 28vw);
+  max-width: 92px;
   margin-left: 4px;
   color: var(--oac-mut, #9aa3b2);
   font-size: 11px;

@@ -33,12 +33,27 @@ export function formatChartLegendLine(parts: {
   return segments.join(' · ');
 }
 
-export function formatToolbarMeta(displayName: string, exchange: string): string {
+/** Full tooltip beside the symbol search (displayName and exchange). */
+export function formatToolbarBadgeTooltip(displayName: string, exchange: string): string {
   const name = displayName.trim();
   const ex = exchange.trim();
   if (name && ex) return `${name} · ${ex}`;
   if (name) return name;
   return ex;
+}
+
+/** Compact topbar badge: displayName only, or exchange when name is missing. */
+export function formatToolbarBadgeLabel(displayName: string, exchange: string): string {
+  const name = displayName.trim();
+  if (name) return name;
+  return exchange.trim();
+}
+
+function suppressNativeExchangeLabel(widgetRoot: HTMLElement): void {
+  const nativeExchange = widgetRoot.querySelector('.oac-sym__ex');
+  if (!(nativeExchange instanceof HTMLElement)) return;
+  nativeExchange.hidden = true;
+  nativeExchange.setAttribute('aria-hidden', 'true');
 }
 
 export function mergeDisplayNameHint(resolved: string, hint?: string | null): string {
@@ -115,18 +130,19 @@ export function mountChartSymbolDisplay(
   legend.setAttribute('aria-live', 'polite');
   chartEl.append(legend);
 
-  const symWrap = widgetRoot.querySelector('.oac-sym');
-  const nativeExchange = symWrap?.querySelector('.oac-sym__ex');
-  if (nativeExchange instanceof HTMLElement) {
-    nativeExchange.hidden = true;
-  }
-
-  let topbarMeta = symWrap?.querySelector('.owl-chart-topbar-meta');
-  if (!(topbarMeta instanceof HTMLElement) && symWrap) {
-    topbarMeta = document.createElement('span');
-    topbarMeta.className = 'owl-chart-topbar-meta';
-    symWrap.insertBefore(topbarMeta, nativeExchange ?? null);
-  }
+  const ensureTopbarMeta = (): HTMLElement | null => {
+    const symWrap = widgetRoot.querySelector('.oac-sym');
+    if (!(symWrap instanceof HTMLElement)) return null;
+    suppressNativeExchangeLabel(widgetRoot);
+    let topbarMeta = symWrap.querySelector('.owl-chart-topbar-meta');
+    if (!(topbarMeta instanceof HTMLElement)) {
+      topbarMeta = document.createElement('span');
+      topbarMeta.className = 'owl-chart-topbar-meta';
+      const nativeExchange = symWrap.querySelector('.oac-sym__ex');
+      symWrap.insertBefore(topbarMeta, nativeExchange ?? null);
+    }
+    return topbarMeta;
+  };
 
   const update = (): void => {
     const { symbol, displayName, exchange, interval } = getState();
@@ -135,12 +151,14 @@ export function mountChartSymbolDisplay(
     legend.title = legendLine;
     legend.hidden = !legendLine;
 
-    if (topbarMeta instanceof HTMLElement) {
+    const topbarMeta = ensureTopbarMeta();
+    if (topbarMeta) {
       const shownName = effectiveDisplayName(symbol, displayName) || displayName.trim();
-      const metaLine = formatToolbarMeta(shownName, exchange);
-      topbarMeta.textContent = metaLine;
-      topbarMeta.title = metaLine;
-      topbarMeta.hidden = !metaLine;
+      const badgeLabel = formatToolbarBadgeLabel(shownName, exchange);
+      const badgeTooltip = formatToolbarBadgeTooltip(shownName, exchange);
+      topbarMeta.textContent = badgeLabel;
+      topbarMeta.title = badgeTooltip;
+      topbarMeta.hidden = !badgeLabel;
     }
   };
 
@@ -150,12 +168,8 @@ export function mountChartSymbolDisplay(
     update,
     destroy: () => {
       legend.remove();
-      if (topbarMeta instanceof HTMLElement) {
-        topbarMeta.remove();
-      }
-      if (nativeExchange instanceof HTMLElement) {
-        nativeExchange.hidden = false;
-      }
+      const symWrap = widgetRoot.querySelector('.oac-sym');
+      symWrap?.querySelector('.owl-chart-topbar-meta')?.remove();
     },
   };
 }
