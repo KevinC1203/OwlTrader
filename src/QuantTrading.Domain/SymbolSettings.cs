@@ -152,6 +152,9 @@ public sealed record ContinuousContractSegment
     public required UtcNanoseconds SegmentStartInclusive { get; init; }
 
     public required UtcNanoseconds SegmentEndExclusive { get; init; }
+
+    /// <summary>Exchange trading day when this contract month rolls off (used for daily bar stitching).</summary>
+    public required DateOnly RolloverTradingDay { get; init; }
 }
 
 public sealed record RolloverScheduleEntry

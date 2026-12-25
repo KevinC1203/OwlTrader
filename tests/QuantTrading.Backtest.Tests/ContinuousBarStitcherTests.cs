@@ -22,13 +22,18 @@ public sealed class ContinuousBarStitcherTests
         var rangeStart = TaipeiUtc(new DateOnly(2026, 12, 15), new TimeOnly(9, 0), tz);
         var rangeEnd = TaipeiUtc(new DateOnly(2026, 12, 17), new TimeOnly(9, 0), tz);
 
-        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd);
+        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd, "both");
         Assert.True(segments.Count >= 2);
         var dec = segments.First(s => s.ExpiryYyyyMm == "202612");
         var jan = segments.First(s => s.ExpiryYyyyMm == "202701");
         Assert.Equal("TXFL6", dec.BrokerSymbol);
         Assert.Equal("TXFA7", jan.BrokerSymbol);
         Assert.Equal(dec.SegmentEndExclusive, jan.SegmentStartInclusive);
+        var handoffLocal = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(jan.SegmentStartInclusive.Value / 1_000_000L),
+            tz);
+        Assert.Equal(new DateOnly(2026, 12, 16), DateOnly.FromDateTime(handoffLocal.DateTime));
+        Assert.Equal(new TimeOnly(15, 0), TimeOnly.FromDateTime(handoffLocal.DateTime));
         Assert.Equal(new DateOnly(2026, 12, 16), resolver.GetUpcomingRollovers(symbol, new DateOnly(2026, 12, 1), 4)
             .First(r => r.FromExpiryYyyyMm == "202612").RolloverTradingDay);
     }
@@ -42,20 +47,17 @@ public sealed class ContinuousBarStitcherTests
         var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
         var symbol = BuildTxContinuous();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var handoff = TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(15, 0), tz);
         var rangeStart = TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(13, 0), tz);
-        var rangeEnd = TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(14, 0), tz);
-        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd);
-        var decSeg = segments.First(s => s.ExpiryYyyyMm == "202612");
-        var janSeg = segments.First(s => s.ExpiryYyyyMm == "202701");
-        var rollover = janSeg.SegmentStartInclusive;
+        var rangeEnd = TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(15, 5), tz);
 
         var catalog = new MemoryBarCatalog();
-        catalog.Add(MakeBar("TXFL6", new UtcNanoseconds(rollover.Value - 120_000_000_000L), 100m));
-        catalog.Add(MakeBar("TXFA7", new UtcNanoseconds(rollover.Value + 60_000_000_000L), 110m));
+        catalog.Add(MakeBar("TXFL6", TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(13, 29), tz), 100m));
+        catalog.Add(MakeBar("TXFA7", TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(15, 1), tz), 110m));
 
         var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
         var bars = await loader.LoadAsync(
-            new BarDataSeriesConfig("TX_CONT", "1m", "all"),
+            new BarDataSeriesConfig("TX_CONT", "1m", "both"),
             rangeStart,
             rangeEnd,
             null,
@@ -63,10 +65,114 @@ public sealed class ContinuousBarStitcherTests
 
         Assert.Equal(2, bars.Count);
         Assert.NotEqual(bars[0].EndTimestamp.Value, bars[1].StartTimestamp.Value);
-        Assert.True(bars[0].EndTimestamp.Value <= rollover.Value);
-        Assert.True(bars[1].StartTimestamp.Value >= rollover.Value);
+        Assert.True(bars[0].EndTimestamp.Value <= handoff.Value);
+        Assert.True(bars[1].StartTimestamp.Value >= handoff.Value);
+        Assert.Contains("202612", bars[0].Source, StringComparison.Ordinal);
+        Assert.Contains("202701", bars[1].Source, StringComparison.Ordinal);
         Assert.Equal(2, bars.Select(b => b.StartTimestamp.Value).Distinct().Count());
         Assert.All(bars, b => Assert.Equal("TX_CONT", b.InstrumentId.Value));
+    }
+
+    [Fact]
+    public async Task REQ_RolloverHandoff_AC06_ExpiryDay_Regular_DoesNotSplice1330To1345_FromNextContract()
+    {
+        var holidays = LoadHolidays();
+        var instruments = GetInstrumentsPath();
+        var taifex = TaifexContractRollover.Load(instruments, holidays);
+        var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
+        var symbol = BuildTxContinuous() with
+        {
+            ContinuousConfig = BuildTxContinuous().ContinuousConfig! with
+            {
+                BackAdjustmentMode = ContinuousBackAdjustmentMode.None,
+            },
+        };
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var day = new DateOnly(2026, 12, 16);
+        var rangeStart = TaipeiUtc(day, new TimeOnly(13, 0), tz);
+        var rangeEnd = TaipeiUtc(day, new TimeOnly(13, 46), tz);
+        var catalog = new MemoryBarCatalog();
+        foreach (var minute in Enumerable.Range(0, 31))
+        {
+            catalog.Add(MakeBar("TXFL6", TaipeiUtc(day, new TimeOnly(13, minute), tz), 100m + minute));
+        }
+
+        foreach (var minute in Enumerable.Range(30, 16))
+        {
+            catalog.Add(MakeBar("TXFA7", TaipeiUtc(day, new TimeOnly(13, minute), tz), 200m + minute));
+        }
+
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX_CONT", "1m", "regular"),
+            rangeStart,
+            rangeEnd,
+            null,
+            CancellationToken.None);
+
+        Assert.DoesNotContain(bars, b => b.Source.Contains("202701", StringComparison.Ordinal));
+        Assert.All(bars, b => Assert.Contains("202612", b.Source, StringComparison.Ordinal));
+        if (bars.Count > 0)
+        {
+            var last = bars[^1];
+            var lastLocal = TimeZoneInfo.ConvertTime(
+                DateTimeOffset.FromUnixTimeMilliseconds(last.EndTimestamp.Value / 1_000_000L),
+                tz);
+            Assert.True(TimeOnly.FromDateTime(lastLocal.DateTime) <= new TimeOnly(13, 30));
+        }
+    }
+
+    [Theory]
+    [InlineData("1m")]
+    [InlineData("5m")]
+    [InlineData("15m")]
+    [InlineData("30m")]
+    [InlineData("60m")]
+    public async Task REQ_RolloverHandoff_AC07_BothSession_MultiTimeframe_ZeroDuplicateTimestampsAtHandoff(string interval)
+    {
+        var holidays = LoadHolidays();
+        var instruments = GetInstrumentsPath();
+        var taifex = TaifexContractRollover.Load(instruments, holidays);
+        var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
+        var symbol = BuildTxContinuous() with
+        {
+            ContinuousConfig = BuildTxContinuous().ContinuousConfig! with
+            {
+                BackAdjustmentMode = ContinuousBackAdjustmentMode.Difference,
+            },
+        };
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var day = new DateOnly(2026, 12, 16);
+        var catalog = new MemoryBarCatalog();
+        foreach (var minute in Enumerable.Range(0, 46))
+        {
+            var time = new TimeOnly(12, 0).Add(TimeSpan.FromMinutes(minute));
+            if (time >= new TimeOnly(13, 45))
+            {
+                break;
+            }
+
+            catalog.Add(MakeBar("TXFL6", TaipeiUtc(day, time, tz), 100m));
+        }
+
+        foreach (var minute in Enumerable.Range(0, 61))
+        {
+            var time = new TimeOnly(15, 0).Add(TimeSpan.FromMinutes(minute));
+            catalog.Add(MakeBar("TXFA7", TaipeiUtc(day, time, tz), 110m));
+        }
+
+        var rangeStart = TaipeiUtc(day, new TimeOnly(12, 0), tz);
+        var rangeEnd = TaipeiUtc(day, new TimeOnly(16, 1), tz);
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX_CONT", interval, "both"),
+            rangeStart,
+            rangeEnd,
+            null,
+            CancellationToken.None);
+
+        var starts = bars.Select(b => b.StartTimestamp.Value).ToList();
+        Assert.Equal(starts.Count, starts.Distinct().Count());
     }
 
     [Fact]
@@ -81,6 +187,7 @@ public sealed class ContinuousBarStitcherTests
                 BrokerSymbol = "TXFL6",
                 SegmentStartInclusive = new UtcNanoseconds(0),
                 SegmentEndExclusive = new UtcNanoseconds(200),
+                RolloverTradingDay = new DateOnly(2026, 1, 1),
             },
             new ContinuousContractSegment
             {
@@ -89,6 +196,7 @@ public sealed class ContinuousBarStitcherTests
                 BrokerSymbol = "TXFA7",
                 SegmentStartInclusive = new UtcNanoseconds(200),
                 SegmentEndExclusive = new UtcNanoseconds(400),
+                RolloverTradingDay = new DateOnly(2026, 2, 1),
             },
         };
 
@@ -185,18 +293,82 @@ public sealed class ContinuousBarStitcherTests
         Assert.NotEmpty(result.Fills);
     }
 
-    private sealed class HoldProbe : Strategy.StrategyBase
+    [Theory]
+    [InlineData("regular", 0)]
+    [InlineData("both", 0)]
+    [InlineData("afterhours", 0)]
+    [InlineData("regular", -1)]
+    [InlineData("both", -1)]
+    [InlineData("afterhours", -1)]
+    public async Task REQ_RolloverHandoff_AC08_Daily_TradingDateStitch_AndDifferenceShift(
+        string session,
+        int nthOffset)
     {
-        protected override void OnBarUpdate()
+        var holidays = LoadHolidays();
+        var instruments = GetInstrumentsPath();
+        var taifex = TaifexContractRollover.Load(instruments, holidays);
+        var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
+        var symbol = BuildTxContinuous(nthOffset) with
         {
-            if (Data1.CurrentBar == MaxBarsBack)
+            ContinuousConfig = BuildTxContinuous(nthOffset).ContinuousConfig! with
             {
-                Buy(1);
+                BackAdjustmentMode = ContinuousBackAdjustmentMode.Difference,
+            },
+        };
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var rolloverDay = nthOffset == 0 ? new DateOnly(2026, 12, 16) : new DateOnly(2026, 12, 15);
+        var firstNewDay = nthOffset == 0 ? new DateOnly(2026, 12, 17) : new DateOnly(2026, 12, 16);
+        const decimal shift = 266m;
+        var catalog = new MemoryBarCatalog();
+        for (var day = rolloverDay.AddDays(-1); day <= firstNewDay.AddDays(1); day = day.AddDays(1))
+        {
+            if (day <= rolloverDay)
+            {
+                catalog.Add(MakeDailyBar("TXFL6", day, 100m));
+            }
+            else
+            {
+                catalog.Add(MakeDailyBar("TXFA7", day, 366m));
             }
         }
+
+        var rangeStart = TaipeiUtc(rolloverDay.AddDays(-5), new TimeOnly(0, 0), tz);
+        var rangeEnd = TaipeiUtc(firstNewDay.AddDays(2), new TimeOnly(0, 0), tz);
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX_CONT", "1d", session),
+            rangeStart,
+            rangeEnd,
+            null,
+            CancellationToken.None);
+
+        var byDay = bars.ToDictionary(b => TradingDay(b, tz));
+        Assert.Contains(rolloverDay, byDay.Keys);
+        Assert.Contains(firstNewDay, byDay.Keys);
+        Assert.Contains("202612", byDay[rolloverDay].Source, StringComparison.Ordinal);
+        Assert.Contains("202701", byDay[firstNewDay].Source, StringComparison.Ordinal);
+        Assert.Equal(100m + shift, byDay[rolloverDay].Close.Value);
+        Assert.Equal(100m + shift, byDay[rolloverDay.AddDays(-1)].Close.Value);
+        Assert.Equal(366m, byDay[firstNewDay].Close.Value);
+        Assert.Equal(byDay.Count, byDay.Keys.Distinct().Count());
     }
 
-    private static SymbolDefinition BuildTxContinuous() =>
+    private static DateOnly TradingDay(Bar bar, TimeZoneInfo tz)
+    {
+        var local = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(bar.StartTimestamp.Value / 1_000_000L),
+            tz);
+        return DateOnly.FromDateTime(local.DateTime);
+    }
+
+    private static Bar MakeDailyBar(string instrumentId, DateOnly tradingDay, decimal close)
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var ts = TaipeiUtc(tradingDay, new TimeOnly(0, 0), tz);
+        return MakeBarRange(instrumentId, ts, ts, close, close) with { BarType = BarAggregation.OneDay };
+    }
+
+    private static SymbolDefinition BuildTxContinuous(int nthOffset = 0) =>
         new()
         {
             Symbol = "TX_CONT",
@@ -214,11 +386,22 @@ public sealed class ContinuousBarStitcherTests
                 ContractMonths = Enumerable.Range(1, 12).ToList(),
                 ContractCodePrefix = "TXF",
                 RolloverRuleType = CustomRolloverRuleKind.NthWeekdayOfMonth,
-                NthWeekday = new NthWeekdayRolloverRule { Nth = 3, Weekday = DayOfWeek.Wednesday, TradingDayOffset = 0 },
+                NthWeekday = new NthWeekdayRolloverRule { Nth = 3, Weekday = DayOfWeek.Wednesday, TradingDayOffset = nthOffset },
                 RolloverTime = new TimeOnly(13, 30),
                 BackAdjustmentMode = ContinuousBackAdjustmentMode.None,
             },
         };
+
+    private sealed class HoldProbe : Strategy.StrategyBase
+    {
+        protected override void OnBarUpdate()
+        {
+            if (Data1.CurrentBar == MaxBarsBack)
+            {
+                Buy(1);
+            }
+        }
+    }
 
     private static UtcNanoseconds TaipeiUtc(DateOnly day, TimeOnly time, TimeZoneInfo tz)
     {

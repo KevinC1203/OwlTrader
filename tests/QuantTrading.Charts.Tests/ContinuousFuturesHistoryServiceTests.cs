@@ -20,6 +20,7 @@ public sealed class ContinuousFuturesHistoryServiceTests
             BrokerSymbol = "TXFL6",
             SegmentStartInclusive = new UtcNanoseconds(0),
             SegmentEndExclusive = new UtcNanoseconds(1),
+            RolloverTradingDay = new DateOnly(2026, 12, 16),
         };
 
         var entry = ContinuousFuturesHistoryService.BuildFubonEntry(symbol, segment);

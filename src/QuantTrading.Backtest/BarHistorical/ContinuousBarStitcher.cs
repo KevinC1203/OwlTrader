@@ -19,6 +19,7 @@ public sealed class ContinuousBarStitcher
         _resolver = resolver;
     }
 
+
     public async Task<IReadOnlyList<Bar>> LoadAsync(
         SymbolDefinition symbolDef,
         BarDataSeriesConfig config,
@@ -34,11 +35,17 @@ public sealed class ContinuousBarStitcher
                 .ConfigureAwait(false);
         }
 
-        var segments = _resolver.GetSegmentsCoveringRange(symbolDef, startInclusive, endExclusive);
+        var segments = _resolver.GetSegmentsCoveringRange(
+            symbolDef,
+            startInclusive,
+            endExclusive,
+            config.Session);
         var root = symbolDef.ContinuousConfig.RootSymbol;
         var mode = symbolDef.ContinuousConfig.BackAdjustmentMode;
+        var useDailyTradingDaySlice = IsTaifexDailyStitch(symbolDef, config);
         var stitched = new List<Bar>();
         var usedMonthly = false;
+        DateOnly prevRolloverTradingDay = DateOnly.MinValue;
 
         foreach (var segment in segments)
         {
@@ -46,6 +53,8 @@ public sealed class ContinuousBarStitcher
                     segment,
                     root,
                     config,
+                    useDailyTradingDaySlice ? startInclusive : segment.SegmentStartInclusive,
+                    useDailyTradingDaySlice ? endExclusive : segment.SegmentEndExclusive,
                     loadOutright,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -54,7 +63,20 @@ public sealed class ContinuousBarStitcher
                 usedMonthly = true;
             }
 
-            stitched.AddRange(SliceToSegment(segmentBars, segment, symbolDef.Symbol));
+            if (useDailyTradingDaySlice)
+            {
+                stitched.AddRange(TaifexContinuousDailyBarStitch.SliceToSegment(
+                    segmentBars,
+                    segment,
+                    prevRolloverTradingDay,
+                    symbolDef.Symbol));
+            }
+            else
+            {
+                stitched.AddRange(SliceToSegment(segmentBars, segment, symbolDef.Symbol));
+            }
+
+            prevRolloverTradingDay = segment.RolloverTradingDay;
         }
 
         if (!usedMonthly)
@@ -69,7 +91,9 @@ public sealed class ContinuousBarStitcher
         }
         else
         {
-            stitched = ApplyBackAdjustment(stitched, segments, mode);
+            stitched = useDailyTradingDaySlice
+                ? TaifexContinuousDailyBarStitch.ApplyBackAdjustment(stitched, segments, mode)
+                : ApplyBackAdjustment(stitched, segments, mode);
             stitched = stitched
                 .Where(b => b.StartTimestamp.Value < endExclusive.Value && b.EndTimestamp.Value > startInclusive.Value)
                 .OrderBy(b => b.EndTimestamp.Value)
@@ -84,10 +108,16 @@ public sealed class ContinuousBarStitcher
         return stitched;
     }
 
+    private static bool IsTaifexDailyStitch(SymbolDefinition symbolDef, BarDataSeriesConfig config) =>
+        string.Equals(symbolDef.Exchange, "TAIFEX", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase);
+
     private static async Task<List<Bar>> LoadSegmentBarsAsync(
         ContinuousContractSegment segment,
         string rootSymbol,
         BarDataSeriesConfig config,
+        UtcNanoseconds loadStartInclusive,
+        UtcNanoseconds loadEndExclusive,
         Func<BarDataSeriesConfig, UtcNanoseconds, UtcNanoseconds, int?, CancellationToken, Task<IReadOnlyList<Bar>>> loadOutright,
         CancellationToken cancellationToken)
     {
@@ -96,8 +126,8 @@ public sealed class ContinuousBarStitcher
             var segmentConfig = config with { InstrumentId = candidate };
             var bars = (await loadOutright(
                     segmentConfig,
-                    segment.SegmentStartInclusive,
-                    segment.SegmentEndExclusive,
+                    loadStartInclusive,
+                    loadEndExclusive,
                     null,
                     cancellationToken).ConfigureAwait(false)).ToList();
             if (bars.Count > 0)
