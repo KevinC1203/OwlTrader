@@ -2,6 +2,7 @@ namespace QuantTrading.Charts.Settings;
 
 using QuantTrading.Application;
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Cache;
 using QuantTrading.Core.Kernel;
 using QuantTrading.Domain;
@@ -12,13 +13,18 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
 {
     private readonly TradingApplicationService _trading;
     private readonly DesktopSettingsService _settings;
+    private readonly IRuntimeLogSink? _logs;
     private AlertDispatcher? _dispatcher;
     private KillSwitchCoordinator? _killSwitch;
 
-    public DesktopRiskAlertService(TradingApplicationService trading, DesktopSettingsService settings)
+    public DesktopRiskAlertService(
+        TradingApplicationService trading,
+        DesktopSettingsService settings,
+        IRuntimeLogSink? logs = null)
     {
         _trading = trading;
         _settings = settings;
+        _logs = logs;
     }
 
     public string AlertsDocumentPath => Path.Combine(_settings.Layout.RootDirectory, "alerts.notifications.json");
@@ -83,7 +89,9 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
             throw new InvalidOperationException("Trading runtime is not active.");
         }
 
-        return _killSwitch.Trip(reason);
+        var result = _killSwitch.Trip(reason);
+        _logs.LogSystem(RuntimeLogLevel.Error, "KillSwitch", "Kill switch tripped.", new { reason });
+        return result;
     }
 
     public void ResetKillSwitch()

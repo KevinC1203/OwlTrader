@@ -10,8 +10,11 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using QuantTrading.Application;
 using QuantTrading.Domain;
+using QuantTrading.Abstractions.RuntimeLogging;
+using QuantTrading.Charts.Logging;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Risk.Alerts;
@@ -34,6 +37,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly DesktopHostServices? _desktop;
     private readonly SymbolSettingsStore? _symbolSettings;
     private readonly BrokerSymbolCatalogService? _brokerCatalog;
+    private readonly IRuntimeLogSink _runtimeLogs;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -46,7 +50,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         string defaultExchange,
         DesktopHostServices? desktop = null,
         SymbolSettingsStore? symbolSettings = null,
-        BrokerSymbolCatalogService? brokerCatalog = null)
+        BrokerSymbolCatalogService? brokerCatalog = null,
+        IRuntimeLogSink? runtimeLogs = null)
     {
         _read = read;
         _trade = trade;
@@ -57,7 +62,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _desktop = desktop;
         _symbolSettings = symbolSettings;
         _brokerCatalog = brokerCatalog;
+        _runtimeLogs = runtimeLogs ?? new RuntimeLogStore();
     }
+
+    public IRuntimeLogSink RuntimeLogs => _runtimeLogs;
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
 
@@ -70,6 +78,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
         var reservedPort = ReserveLoopbackPort();
         var builder = WebApplication.CreateBuilder();
+        builder.Logging.AddProvider(new RuntimeLoggingLoggerProvider(_runtimeLogs));
         builder.WebHost.UseUrls($"http://127.0.0.1:{reservedPort}");
         var app = builder.Build();
         _liveHub.Start();
@@ -96,10 +105,44 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         BaseUri = new Uri($"http://127.0.0.1:{reservedPort}");
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
         _runTask = ((IHost)app).WaitForShutdownAsync(cancellationToken);
+        _runtimeLogs.LogSystem(
+            RuntimeLogLevel.Info,
+            "ChartHost",
+            $"Chart loopback host listening on {BaseUri}.");
     }
 
     private void MapApi(WebApplication app)
     {
+        app.MapGet("/api/logs", (HttpContext http) =>
+        {
+            try
+            {
+                var options = RuntimeLogApiMapper.ParseQuery(http.Request.Query);
+                return WriteJson(RuntimeLogApiMapper.ToListResponse(_runtimeLogs, options));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(ex.Message);
+            }
+        });
+
+        app.MapPost("/api/logs/clear", (HttpContext http) =>
+        {
+            try
+            {
+                var categoryRaw = http.Request.Query["category"].ToString();
+                var category = string.IsNullOrWhiteSpace(categoryRaw)
+                    ? null
+                    : RuntimeLogApiMapper.ParseCategory(categoryRaw);
+                _runtimeLogs.Clear(category);
+                return Results.Ok();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(ex.Message);
+            }
+        });
+
         app.MapGet("/api/config", () => _read.GetConfig(_defaultSymbol, _defaultExchange));
 
         app.MapGet("/api/bars", async (HttpContext http, CancellationToken ct) =>
@@ -362,6 +405,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 store.SaveCustom(def);
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Info, "SymbolSettings", $"Created symbol {def.Symbol}.");
                 return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
@@ -387,6 +431,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 }
 
                 store.SaveCustom(def);
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Info, "SymbolSettings", $"Updated symbol {def.Symbol}.");
                 return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
             }
             catch (KeyNotFoundException ex)
@@ -404,6 +449,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 store.DeleteCustom(symbol);
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Info, "SymbolSettings", $"Deleted custom symbol {symbol}.");
                 return Results.NoContent();
             }
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
@@ -802,6 +848,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             try
             {
                 var status = await chartStrategyLive.StartAsync(entryId, ct).ConfigureAwait(false);
+                _runtimeLogs.LogStrategy(
+                    RuntimeLogLevel.Info,
+                    "StrategyLive",
+                    $"Live strategy started ({entryId}).",
+                    new { state = status.State.ToString(), status.Error });
                 return WriteJson(new
                 {
                     entryId,
@@ -812,6 +863,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                _runtimeLogs.LogStrategy(RuntimeLogLevel.Error, "StrategyLive", ex.Message, new { entryId });
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
@@ -824,6 +876,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
 
             await chartStrategyLive.StopAsync(entryId).ConfigureAwait(false);
+            _runtimeLogs.LogStrategy(RuntimeLogLevel.Info, "StrategyLive", $"Live strategy stopped ({entryId}).");
             return WriteJson(new { entryId, state = "stopped" });
         });
 
@@ -831,11 +884,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         {
             try
             {
+                _runtimeLogs.LogStrategy(RuntimeLogLevel.Info, "Backtest", $"Backtest started ({entryId}).");
                 var payload = await chartStrategies.RunBacktestForEntryAsync(entryId, ct).ConfigureAwait(false);
+                _runtimeLogs.LogStrategy(RuntimeLogLevel.Info, "Backtest", $"Backtest completed ({entryId}).");
                 return WriteJson(payload);
             }
             catch (Exception ex)
             {
+                _runtimeLogs.LogStrategy(RuntimeLogLevel.Error, "Backtest", ex.Message, new { entryId });
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
@@ -1164,6 +1220,12 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest();
                 }
 
+                _runtimeLogs.LogSystem(
+                    RuntimeLogLevel.Info,
+                    "Backfill",
+                    $"Backfill started for {request.InstrumentId}.",
+                    new { request.Kind, request.Session });
+
                 if (_symbolSettings?.TryGet(request.InstrumentId ?? string.Empty) is { IsContinuous: true } continuousDef)
                 {
                     var summary = await ContinuousFuturesHistoryService.BackfillContinuousAsync(
@@ -1172,20 +1234,35 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                         continuousDef,
                         request,
                         ct).ConfigureAwait(false);
+                    _runtimeLogs.LogSystem(
+                        RuntimeLogLevel.Info,
+                        "Backfill",
+                        $"Continuous backfill completed for {request.InstrumentId}.",
+                        summary);
                     return WriteJson(summary);
                 }
 
                 if (MarketDataBackfillSessions.IsAllSessions(request.Session))
                 {
                     var multi = await marketData.BackfillAllRequestedSessionsAsync(request, ct).ConfigureAwait(false);
+                    _runtimeLogs.LogSystem(
+                        RuntimeLogLevel.Info,
+                        "Backfill",
+                        $"Multi-session backfill completed for {request.InstrumentId}.");
                     return WriteJson(multi);
                 }
 
                 var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
+                _runtimeLogs.LogSystem(
+                    RuntimeLogLevel.Info,
+                    "Backfill",
+                    $"Backfill completed for {request.InstrumentId}.",
+                    status);
                 return WriteJson(status);
             }
             catch (Exception ex)
             {
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Error, "Backfill", ex.Message);
                 return QuoteFailure(ex);
             }
         });
