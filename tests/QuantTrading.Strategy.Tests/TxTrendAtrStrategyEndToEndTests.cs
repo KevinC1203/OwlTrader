@@ -43,6 +43,14 @@ public sealed class TxTrendAtrStrategyEndToEndTests
         Assert.Contains(entry.Parameters, p => p.Name == "TakeProfitAtr");
         Assert.Contains(entry.Parameters, p => p.Name == "MaxHoldBars");
         Assert.Contains(entry.Parameters, p => p.Name == "OrderQty");
+        Assert.All(
+            entry.Parameters,
+            p =>
+            {
+                Assert.Null(p.Min);
+                Assert.Null(p.Max);
+                Assert.Null(p.Step);
+            });
     }
 
     [Fact]

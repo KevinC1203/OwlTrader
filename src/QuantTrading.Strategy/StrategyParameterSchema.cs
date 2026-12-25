@@ -125,19 +125,54 @@ public static class StrategyParameterDiscovery
             return true;
         }
 
+        var paramAttr = prop.GetCustomAttribute<ParamAttribute>();
+        if (paramAttr is not null)
+        {
+            name = prop.Name;
+            displayName = string.IsNullOrWhiteSpace(paramAttr.DisplayName) ? name : paramAttr.DisplayName;
+            defaultDouble = ReadPropertyDefaultAsDouble(prop, prop.DeclaringType!);
+            return true;
+        }
+
         foreach (var data in prop.GetCustomAttributesData())
         {
-            if (!string.Equals(data.AttributeType.Name, nameof(ParameterAttribute), StringComparison.Ordinal))
+            var attrName = data.AttributeType.Name;
+            if (!string.Equals(attrName, nameof(ParameterAttribute), StringComparison.Ordinal)
+                && !string.Equals(attrName, nameof(ParamAttribute), StringComparison.Ordinal))
             {
                 continue;
             }
 
+            var isParam = string.Equals(attrName, nameof(ParamAttribute), StringComparison.Ordinal);
+
             var args = data.ConstructorArguments;
-            name = args.Count > 0 ? args[0].Value?.ToString() ?? prop.Name : prop.Name;
-            displayName = args.Count > 1 ? args[1].Value?.ToString() : null;
-            defaultDouble = args.Count > 2 && args[2].Value is double dv ? dv : 0;
+            if (isParam)
+            {
+                name = prop.Name;
+                if (args.Count > 0 && args[0].Value is string displayCtor)
+                {
+                    displayName = displayCtor;
+                }
+            }
+            else
+            {
+                name = args.Count > 0 ? args[0].Value?.ToString() ?? prop.Name : prop.Name;
+                displayName = args.Count > 1 ? args[1].Value?.ToString() : null;
+                defaultDouble = args.Count > 2 && args[2].Value is double dv ? dv : 0;
+            }
+
             foreach (var named in data.NamedArguments)
             {
+                if (isParam)
+                {
+                    if (named.MemberName == "DisplayName")
+                    {
+                        displayName = named.TypedValue.Value?.ToString();
+                    }
+
+                    continue;
+                }
+
                 switch (named.MemberName)
                 {
                     case "DisplayName":
@@ -174,10 +209,47 @@ public static class StrategyParameterDiscovery
                 }
             }
 
+            if (isParam)
+            {
+                displayName = string.IsNullOrWhiteSpace(displayName) ? prop.Name : displayName;
+                defaultDouble = ReadPropertyDefaultAsDouble(prop, prop.DeclaringType!);
+            }
+
             return true;
         }
 
         return false;
+    }
+
+    private static double ReadPropertyDefaultAsDouble(PropertyInfo prop, Type declaringType)
+    {
+        try
+        {
+            if (declaringType.IsAbstract)
+            {
+                return 0;
+            }
+
+            var instance = Activator.CreateInstance(declaringType);
+            if (instance is null)
+            {
+                return 0;
+            }
+
+            var value = prop.GetValue(instance);
+            return value switch
+            {
+                int i => i,
+                double d => d,
+                decimal m => (double)m,
+                bool b => b ? 1 : 0,
+                _ => 0,
+            };
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     private static StrategyParameterKind? Classify(Type type)

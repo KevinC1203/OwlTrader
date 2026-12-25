@@ -39,6 +39,12 @@ Backtest / Simulation / Live 共用 **Trading Core**（策略、委託、風控�
 行情與本機 catalog：可列出並儲存富邦期貨、選擇權、證券的 Tick／1 分 K／日 K（ADR-008、REQ-012）。看盤不需要啟動 Live。
 可交易商品由商品規格設定決定（REQ-000），程式不得寫死商品代號或規格值。
 
+## 策略腳本撰寫
+
+| 文件 | 用途 |
+| --- | --- |
+| [STRATEGY_AUTHORING_GUIDE.md](STRATEGY_AUTHORING_GUIDE.md) | Roslyn 熱載入策略 API、範例、最佳化參數 UI 規範、AI 生成 Prompt |
+
 ## 測試與決策文件
 
 | 類型 | 路徑 |

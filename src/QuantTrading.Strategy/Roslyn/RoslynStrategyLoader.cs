@@ -117,17 +117,23 @@ public sealed class RoslynStrategyLoader
             .Cast<MetadataReference>()
             .ToList();
 
-        var tree = CSharpSyntaxTree.ParseText(SourceText.From(source), path: absolutePath);
+        var trees = BuildSyntaxTrees(absolutePath, source);
         var compilation = CSharpCompilation.Create(
             $"OwlStrategy_{Guid.NewGuid():N}",
-            [tree],
+            trees,
             refs,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         using var ms = new MemoryStream();
         var emit = compilation.Emit(ms);
-        foreach (var diag in compilation.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+        var minSeverity = emit.Success ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error;
+        foreach (var diag in compilation.GetDiagnostics().Where(d => d.Severity >= minSeverity))
         {
+            if (IsImplicitGlobalUsingsDiagnostic(diag))
+            {
+                continue;
+            }
+
             var line = diag.Location.GetLineSpan();
             diagnostics.Add(new RoslynCompileDiagnostic(
                 Path.GetFileName(absolutePath),
@@ -136,6 +142,8 @@ public sealed class RoslynStrategyLoader
                 diag.GetMessage(),
                 diag.Severity.ToString()));
         }
+
+        diagnostics = DeduplicateDiagnostics(diagnostics);
 
         if (!emit.Success)
         {
@@ -234,8 +242,41 @@ public sealed class RoslynStrategyLoader
             return (id, display, desc);
         }
 
-        return (type.Name, type.Name, string.Empty);
+        return (StrategyBase.ResolveStrategyId(type), StrategyBase.ResolveStrategyDisplayName(type), string.Empty);
     }
+
+    private static SyntaxTree[] BuildSyntaxTrees(string absolutePath, string source)
+    {
+        var globalPath = absolutePath + ".__globals__.cs";
+        var globals = """
+            global using System;
+            global using QuantTrading.Strategy;
+            """;
+        return
+        [
+            CSharpSyntaxTree.ParseText(globals, path: globalPath),
+            CSharpSyntaxTree.ParseText(SourceText.From(source), path: absolutePath),
+        ];
+    }
+
+    private static List<RoslynCompileDiagnostic> DeduplicateDiagnostics(List<RoslynCompileDiagnostic> diagnostics)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var unique = new List<RoslynCompileDiagnostic>(diagnostics.Count);
+        foreach (var diag in diagnostics)
+        {
+            var key = $"{diag.Line}:{diag.Column}:{diag.Severity}:{diag.Message}";
+            if (seen.Add(key))
+            {
+                unique.Add(diag);
+            }
+        }
+
+        return unique;
+    }
+
+    private static bool IsImplicitGlobalUsingsDiagnostic(Diagnostic diagnostic) =>
+        diagnostic.Location.SourceTree?.FilePath.EndsWith(".__globals__.cs", StringComparison.Ordinal) == true;
 
     private static bool InheritsStrategyBase(Type type)
     {

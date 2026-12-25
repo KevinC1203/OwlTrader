@@ -77,6 +77,27 @@ public static class StrategyIndicators
         return sum / length;
     }
 
+    public static double ATRAt(BarSeries data, int length, int barsAgo)
+    {
+        if (length <= 0 || data.Count < length + 1 + barsAgo)
+        {
+            return 0;
+        }
+
+        double sum = 0;
+        for (var i = 0; i < length; i++)
+        {
+            var offset = barsAgo + i;
+            var high = (double)data.High(offset);
+            var low = (double)data.Low(offset);
+            var prevClose = (double)data.Close(offset + 1);
+            var tr = Math.Max(high - low, Math.Max(Math.Abs(high - prevClose), Math.Abs(low - prevClose)));
+            sum += tr;
+        }
+
+        return sum / length;
+    }
+
     public static bool CrossOver(double seriesA, double seriesAPrevious, double seriesB, double seriesBPrevious) =>
         seriesAPrevious <= seriesBPrevious && seriesA > seriesB;
 

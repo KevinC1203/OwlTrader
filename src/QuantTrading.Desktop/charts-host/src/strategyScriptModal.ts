@@ -1,22 +1,93 @@
 import { getJson, sendJson } from './settingsApi';
 
-export const STRATEGY_BASE_STARTER = `using QuantTrading.Strategy;
+export const TEMPLATE_PLACEHOLDER_ID = '';
 
-[Strategy("my-strategy", "My Strategy", "Describe your logic.")]
-public sealed class MyStrategy : StrategyBase
+export const TEMPLATE_EMA_CROSS_MINIMAL = `public sealed class EmaCrossMinimal : StrategyBase
 {
-    [Parameter("FastLength", "Fast length", Default = 10, Min = 2, Max = 200)]
-    public int FastLength { get; set; } = 10;
+    [Param] public int Fast { get; set; } = 9;
+    [Param] public int Slow { get; set; } = 26;
+    [Param] public int OrderQty { get; set; } = 1;
 
-    public override int MaxBarsBack => FastLength + 5;
+    public override int MaxBarsBack => Slow + 5;
 
     protected override void OnBarUpdate()
     {
-        if (Data1.CurrentBar < MaxBarsBack - 1) return;
-        // Your signals here
+        if (Data1.Count < Slow + 2) return;
+        var fast = EMA(Close, Fast);
+        var slow = EMA(Close, Slow);
+        if (CrossOver(fast, slow)) { Buy(OrderQty); ExitShort(); }
+        else if (CrossUnder(fast, slow)) { SellShort(OrderQty); ExitLong(); }
     }
 }
 `;
+
+export const TEMPLATE_TX_TREND_ATR = `[Strategy("tx-trend-atr", "台指期趨勢 ATR 停損停利")]
+public sealed class TxTrendAtrStrategy : StrategyBase
+{
+    [Param("快 EMA 週期")] public int FastEmaLength { get; set; } = 9;
+    [Param("慢 EMA 週期")] public int SlowEmaLength { get; set; } = 26;
+    [Param("ATR 週期")] public int AtrLength { get; set; } = 14;
+    [Param("停損 ATR 倍數")] public double StopLossAtr { get; set; } = 1.5;
+    [Param("停利 ATR 倍數")] public double TakeProfitAtr { get; set; } = 3.0;
+    [Param("最大持有 K 數")] public int MaxHoldBars { get; set; } = 48;
+    [Param] public int OrderQty { get; set; } = 1;
+
+    public override int MaxBarsBack => System.Math.Max(FastEmaLength, SlowEmaLength) + AtrLength + 5;
+
+    protected override void OnBarUpdate()
+    {
+        if (FastEmaLength >= SlowEmaLength || Data1.Count < System.Math.Max(SlowEmaLength, AtrLength) + 2) return;
+        var fast = EMA(Close, FastEmaLength);
+        var slow = EMA(Close, SlowEmaLength);
+        var atr = ATR(AtrLength);
+        if (atr > 0) { SetStopLoss(StopLossAtr * atr); SetProfitTarget(TakeProfitAtr * atr); }
+        if (MarketPosition != 0)
+        {
+            if (BarsSinceEntry >= MaxHoldBars) { ExitAll("time-exit"); return; }
+            if (MarketPosition > 0 && CrossUnder(fast, slow)) SellShort(OrderQty, "reversal");
+            else if (MarketPosition < 0 && CrossOver(fast, slow)) Buy(OrderQty, "reversal");
+            return;
+        }
+        if (atr <= 0) return;
+        if (CrossOver(fast, slow)) Buy(OrderQty);
+        else if (CrossUnder(fast, slow)) SellShort(OrderQty);
+    }
+}
+`;
+
+export const STRATEGY_SCRIPT_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  source: string;
+  suggestedFileName: string;
+}> = [
+  { id: 'ema-cross', label: '均線交叉（極簡版）', source: TEMPLATE_EMA_CROSS_MINIMAL, suggestedFileName: 'EmaCrossStrategy.cs' },
+  {
+    id: 'tx-trend-atr',
+    label: '台指期趨勢 ATR 停損停利（精簡版）',
+    source: TEMPLATE_TX_TREND_ATR,
+    suggestedFileName: 'TxTrendAtrSimple.cs',
+  },
+];
+
+export const STRATEGY_BASE_STARTER = '';
+
+export function suggestUniqueScriptFileName(baseName: string, existingScripts: readonly string[]): string {
+  const normalized = existingScripts.map((s) => s.toLowerCase());
+  if (!normalized.includes(baseName.toLowerCase())) {
+    return baseName;
+  }
+
+  const stem = baseName.replace(/\.cs$/i, '');
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${stem}${i}.cs`;
+    if (!normalized.includes(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+
+  return `${stem}-${Date.now()}.cs`;
+}
 
 export type StrategyScriptModalOptions = {
   onCatalogRefresh: () => Promise<void>;
@@ -34,7 +105,8 @@ export function mountStrategyScriptModal(
   let scripts: string[] = [];
   let selectedFile = '';
   let fileName = 'MyStrategy.cs';
-  let source = STRATEGY_BASE_STARTER;
+  let source = '';
+  let selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
   let diagnostics: Array<{ line: number; column: number; message: string; severity?: string }> = [];
   let compileOk = false;
   let hasCompiled = false;
@@ -65,6 +137,7 @@ export function mountStrategyScriptModal(
     compileOk = false;
     hasCompiled = false;
     discovered = [];
+    selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
   }
 
   function resetCompileState(): void {
@@ -89,6 +162,26 @@ export function mountStrategyScriptModal(
     return diagnostics
       .map((d) => `<div class="owl-script-diag owl-error">L${d.line}:${d.column} ${escapeHtml(d.message)}</div>`)
       .join('');
+  }
+
+  function renderTemplateOptions(): string {
+    const placeholder = `<option value="" ${selectedTemplateId === TEMPLATE_PLACEHOLDER_ID ? 'selected' : ''}>選擇範本（建立新檔案）…</option>`;
+    const items = STRATEGY_SCRIPT_TEMPLATES.map(
+      (t) =>
+        `<option value="${escapeHtml(t.id)}" ${t.id === selectedTemplateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`,
+    ).join('');
+    return placeholder + items;
+  }
+
+  function applyTemplate(id: string): void {
+    const tpl = STRATEGY_SCRIPT_TEMPLATES.find((t) => t.id === id);
+    if (!tpl) return;
+    selectedTemplateId = id;
+    selectedFile = '';
+    source = tpl.source;
+    fileName = suggestUniqueScriptFileName(tpl.suggestedFileName, scripts);
+    resetCompileState();
+    render();
   }
 
   function render(): void {
@@ -119,6 +212,10 @@ export function mountStrategyScriptModal(
             <div class="owl-script-list">${list || '<p class="owl-muted">尚無腳本</p>'}</div>
           </aside>
           <main class="owl-script-editor">
+            <label class="owl-field owl-script-template-field">
+              <span>範本</span>
+              <select class="owl-modal__input" data-template>${renderTemplateOptions()}</select>
+            </label>
             <label class="owl-field"><span>檔名</span><input class="owl-modal__input" data-filename value="${escapeHtml(fileName)}"/></label>
             <textarea class="owl-script-textarea" data-source spellcheck="false">${escapeHtml(source)}</textarea>
             <div class="owl-script-meta owl-muted">${lineCount()} 行</div>
@@ -182,9 +279,19 @@ export function mountStrategyScriptModal(
     overlay.querySelector('[data-new]')?.addEventListener('click', () => {
       fileName = 'MyStrategy.cs';
       selectedFile = '';
-      source = STRATEGY_BASE_STARTER;
+      selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
+      source = '';
       resetCompileState();
       render();
+    });
+    overlay.querySelector('[data-template]')?.addEventListener('change', (ev) => {
+      const id = (ev.target as HTMLSelectElement).value;
+      if (!id) {
+        selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
+        return;
+      }
+
+      applyTemplate(id);
     });
     overlay.querySelector('[data-delete]')?.addEventListener('click', () => {
       if (!selectedFile || !globalThis.confirm(`刪除 ${selectedFile}？`)) return;
@@ -193,8 +300,9 @@ export function mountStrategyScriptModal(
         selectedFile = scripts[0] ?? '';
         if (selectedFile) await loadScript(selectedFile);
         else {
-          source = STRATEGY_BASE_STARTER;
+          source = '';
           fileName = 'MyStrategy.cs';
+          selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
         }
         await options.onCatalogRefresh();
         render();
@@ -214,6 +322,7 @@ export function mountStrategyScriptModal(
       fileName = file.name.endsWith('.cs') ? file.name : `${file.name}.cs`;
       source = text;
       selectedFile = '';
+      selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
       resetCompileState();
       input.value = '';
       render();

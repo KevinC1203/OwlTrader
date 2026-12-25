@@ -3,6 +3,7 @@ import type { ChartStrategyDocument, ChartStrategyEntry, RegisteredStrategy } fr
 import { findParamValue } from './strategySettingsModal';
 import {
   countValuesForRange,
+  defaultOptimizationRange,
   formatSimulationCount,
   totalSimulationCount,
   type OptimizerParamRow,
@@ -95,20 +96,17 @@ export function mountStrategyOptimizerModal(
     const strat = options.registered.find((s) => s.id === activeEntry!.strategyId);
     paramRows = (strat?.parameters ?? [])
       .filter((p) => p.kind === 'Int32' || p.kind === 'Decimal' || p.kind === 'Double')
-      .map((p) => {
+      .map((p, idx) => {
         const current = findParamValue(activeEntry!.strategyParameters, p.name) ?? p.defaultValue ?? '0';
-        const num = Number(current);
-        const step = p.step != null && p.step > 0 ? p.step : 1;
-        const start = p.min != null ? p.min : Math.max(1, num - step * 2);
-        const end = p.max != null ? p.max : num + step * 4;
+        const range = defaultOptimizationRange(current, p.kind, p.min, p.max, p.step);
         return {
           name: p.name,
           displayName: p.displayName,
           current,
-          enabled: true,
-          start,
-          end,
-          step,
+          enabled: idx < 2,
+          start: range.start,
+          end: range.end,
+          step: range.step,
         };
       });
   }
