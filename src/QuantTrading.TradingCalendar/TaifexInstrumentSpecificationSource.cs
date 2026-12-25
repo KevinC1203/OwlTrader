@@ -130,6 +130,39 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         return rules.BrokerMarketDataSymbol ?? rules.BrokerOrderSymbol;
     }
 
+    public bool TryGetSupportsNightSession(string productCode, out bool supportsNight)
+    {
+        if (_products.TryGetValue(productCode, out var rules))
+        {
+            supportsNight = rules.SupportsNightSession;
+            return true;
+        }
+
+        supportsNight = false;
+        return false;
+    }
+
+    public InstrumentId? TryMapBrokerReportSymbol(string brokerSymbol, string expiryYyyyMm)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(brokerSymbol);
+        var normalizedExpiry = expiryYyyyMm.Replace("/", string.Empty, StringComparison.Ordinal).Trim();
+        foreach (var (productCode, rules) in _products)
+        {
+            if (rules.BrokerReportSymbol is { } report
+                && string.Equals(report, brokerSymbol, StringComparison.OrdinalIgnoreCase))
+            {
+                return new InstrumentId($"{productCode}-{normalizedExpiry}");
+            }
+
+            if (string.Equals(productCode, brokerSymbol, StringComparison.OrdinalIgnoreCase))
+            {
+                return new InstrumentId($"{productCode}-{normalizedExpiry}");
+            }
+        }
+
+        return null;
+    }
+
     private static bool TryResolveProductCode(InstrumentId instrumentId, out string productCode)
     {
         var value = instrumentId.Value;
@@ -152,6 +185,8 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
 
         public string? BrokerMarketDataSymbol { get; init; }
 
+        public string? BrokerReportSymbol { get; init; }
+
         public static ProductRules From(ProductEntry entry)
         {
             var night = entry.Sessions?.Night;
@@ -169,6 +204,7 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
                 MaxQty = MaxQtyRules.From(entry.MaxOrderQty),
                 BrokerOrderSymbol = entry.BrokerSymbols?.Order,
                 BrokerMarketDataSymbol = entry.BrokerSymbols?.MarketData,
+                BrokerReportSymbol = entry.BrokerSymbols?.Report ?? entry.BrokerSymbols?.Position,
             };
         }
 
@@ -290,5 +326,9 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         public string? Order { get; init; }
 
         public string? MarketData { get; init; }
+
+        public string? Report { get; init; }
+
+        public string? Position { get; init; }
     }
 }

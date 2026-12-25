@@ -16,7 +16,12 @@ public sealed record BrokerPositionLine(
     decimal? AveragePrice = null,
     decimal? UnrealizedProfit = null,
     decimal? MarketPrice = null,
-  IReadOnlyList<BrokerSpreadLeg>? SpreadLegs = null);
+    IReadOnlyList<BrokerSpreadLeg>? SpreadLegs = null,
+    decimal? OrigLots = null,
+    decimal? TradableLots = null,
+    string? Currency = null,
+    string? PositionKindDisplay = null,
+    string? OrderTypeDisplay = null);
 
 public sealed record BrokerSpreadLeg(InstrumentId InstrumentId, decimal SignedLots);
 

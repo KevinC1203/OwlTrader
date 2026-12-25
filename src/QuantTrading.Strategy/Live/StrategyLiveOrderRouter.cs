@@ -72,7 +72,7 @@ public sealed class StrategyLiveOrderRouter
                 TimeInForce = TimeInForce.ImmediateOrCancel,
                 StrategyId = _context.StrategyId,
                 AccountId = _context.AccountId,
-                ClientOrderId = new ClientOrderId($"live-{strategyEntryId}-{Guid.NewGuid():N}"),
+                ClientOrderId = CompactClientOrderIdGenerator.Next('L'),
                 Tags = intent.Label is null ? null : new Dictionary<string, string> { ["label"] = intent.Label },
             };
             OrderRequestValidation.ValidateShape(request);

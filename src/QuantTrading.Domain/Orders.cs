@@ -61,6 +61,8 @@ public sealed record Order
     public string? VenueOrderId { get; init; }
 
     public string? RejectReason { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Tags { get; init; }
 }
 
 public static class OrderRequestValidation

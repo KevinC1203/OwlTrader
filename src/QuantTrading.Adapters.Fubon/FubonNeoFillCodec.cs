@@ -1,11 +1,19 @@
 namespace QuantTrading.Adapters.Fubon;
 
 using FubonNeo.Sdk;
+using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
 public static class FubonNeoFillCodec
 {
-    public static Fill ToDomainFill(FutOptFilledData data, AccountId accountId, Func<UtcNanoseconds> clock)
+    private static readonly TimeZoneInfo Taipei =
+        TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+
+    public static Fill ToDomainFill(
+        FutOptFilledData data,
+        AccountId accountId,
+        Func<UtcNanoseconds> clock,
+        IInstrumentSpecificationSource? specifications = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (string.IsNullOrWhiteSpace(data.symbol) || string.IsNullOrWhiteSpace(data.expiryDate))
@@ -13,10 +21,10 @@ public static class FubonNeoFillCodec
             throw new InvalidOperationException("Fubon fill is missing symbol or expiryDate.");
         }
 
-        var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol, data.expiryDate);
+        var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol, data.expiryDate, specifications);
         var qty = new Quantity(data.filledLot);
         var price = new Price((decimal)data.filledPrice);
-        var now = clock();
+        var eventTime = TryParseFillTimestamp(data.date, data.filledTime, clock);
 
         _ = accountId;
         return new Fill
@@ -29,12 +37,91 @@ public static class FubonNeoFillCodec
             Price = price,
             Commission = Money.Zero,
             Currency = "TWD",
-            EventTimestamp = now,
-            ReceiveTimestamp = now,
+            EventTimestamp = eventTime,
+            ReceiveTimestamp = clock(),
+            VenueExecutionId = data.filledNo,
+        };
+    }
+
+    public static Fill ToDomainFill(
+        FilledData data,
+        AccountId accountId,
+        Func<UtcNanoseconds> clock)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (string.IsNullOrWhiteSpace(data.stockNo))
+        {
+            throw new InvalidOperationException("Fubon stock fill is missing stockNo.");
+        }
+
+        var qty = new Quantity(data.filledQty);
+        var price = new Price((decimal)data.filledPrice);
+        var eventTime = TryParseFillTimestamp(data.date, data.filledTime, clock);
+
+        _ = accountId;
+        return new Fill
+        {
+            FillId = new FillId(BuildStockDeduplicationKey(data)),
+            OrderId = new OrderId(data.userDef ?? string.Empty),
+            InstrumentId = new InstrumentId(data.stockNo),
+            Side = data.buySell == BsAction.Buy ? OrderSide.Buy : OrderSide.Sell,
+            Quantity = qty,
+            Price = price,
+            Commission = Money.Zero,
+            Currency = "TWD",
+            EventTimestamp = eventTime,
+            ReceiveTimestamp = clock(),
             VenueExecutionId = data.filledNo,
         };
     }
 
     public static string BuildDeduplicationKey(FutOptFilledData data) =>
         $"{data.date}|{data.branchNo}|{data.account}|{data.orderNo}|{data.filledNo}";
+
+    public static string BuildStockDeduplicationKey(FilledData data) =>
+        $"{data.date}|{data.branchNo}|{data.account}|{data.orderNo}|{data.filledNo}";
+
+    private static UtcNanoseconds TryParseFillTimestamp(string? date, string? filledTime, Func<UtcNanoseconds> clock)
+    {
+        if (string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(filledTime))
+        {
+            return clock();
+        }
+
+        var normalizedDate = date.Replace("/", string.Empty, StringComparison.Ordinal).Trim();
+        if (normalizedDate.Length == 8
+            && DateOnly.TryParseExact(normalizedDate, "yyyyMMdd", out var d8))
+        {
+            if (TryCombine(d8, filledTime, out var utc8))
+            {
+                return utc8;
+            }
+        }
+
+        if (DateOnly.TryParseExact(date.Trim(), "yyyy/MM/dd", out var dSlash)
+            && TryCombine(dSlash, filledTime, out var utcSlash))
+        {
+            return utcSlash;
+        }
+
+        return clock();
+    }
+
+    private static bool TryCombine(DateOnly date, string filledTime, out UtcNanoseconds utc)
+    {
+        utc = default;
+        var parts = filledTime.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length < 2
+            || !int.TryParse(parts[0], out var hour)
+            || !int.TryParse(parts[1], out var minute))
+        {
+            return false;
+        }
+
+        var second = parts.Length >= 3 && int.TryParse(parts[2], out var s) ? s : 0;
+        var local = new DateTime(date.Year, date.Month, date.Day, hour, minute, second, DateTimeKind.Unspecified);
+        var offset = new DateTimeOffset(local, Taipei.GetUtcOffset(local));
+        utc = new UtcNanoseconds(offset.ToUnixTimeMilliseconds() * 1_000_000L);
+        return true;
+    }
 }

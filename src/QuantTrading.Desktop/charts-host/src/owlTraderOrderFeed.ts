@@ -56,19 +56,30 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 
 export class OwlTraderOrderFeed implements OrderFeed {
   readonly capabilities = {
-    orderTypes: (): ReadonlySet<string> => new Set(['MARKET', 'LIMIT']),
+    orderTypes: (): ReadonlySet<string> => new Set(['MARKET', 'LIMIT', 'RANGE_MARKET']),
   } as const;
 
-  async place(req: PlaceRequest & { mode: TradeMode }): Promise<{ orderId: string }> {
-    if (req.type !== 'MARKET' && req.type !== 'LIMIT') {
-      const err = Object.assign(new Error('Only MARKET and LIMIT orders are supported.'), { rejected: true });
+  async place(
+    req: PlaceRequest & {
+      mode: TradeMode;
+      sessionOverride?: string;
+      futOptOrderType?: string;
+      stockLotKind?: string;
+    },
+  ): Promise<{ orderId: string }> {
+    const normalizedType =
+      req.type === 'RANGE_MARKET' || (req as { type: string }).type === 'RANGE' ? 'RANGE_MARKET' : req.type;
+    if (normalizedType !== 'MARKET' && normalizedType !== 'LIMIT' && normalizedType !== 'RANGE_MARKET') {
+      const err = Object.assign(new Error('Only MARKET, LIMIT, and RANGE_MARKET orders are supported.'), {
+        rejected: true,
+      });
       throw err;
     }
     const result = await postJson<TradingCommandResult>('/api/trading/place', {
       symbol: req.symbol,
       exchange: req.exchange,
       side: req.side,
-      type: req.type,
+      type: normalizedType,
       qty: req.qty,
       price: req.price,
       clientToken: req.clientToken,
@@ -76,6 +87,9 @@ export class OwlTraderOrderFeed implements OrderFeed {
       mode: req.mode,
       account: req.account ?? accountId(),
       timeInForce: mapDuration(req.duration),
+      sessionOverride: req.sessionOverride,
+      futOptOrderType: req.futOptOrderType,
+      stockLotKind: req.stockLotKind,
     });
     assertAccepted(result, '委託遭拒絕');
     if (!result.orderId) {

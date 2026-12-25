@@ -79,7 +79,7 @@ public sealed class KillSwitchFlattenService
                 TimeInForce = TimeInForce.ImmediateOrCancel,
                 AccountId = position.AccountId,
                 StrategyId = new StrategyId("kill-switch"),
-                ClientOrderId = new ClientOrderId($"kill-flatten-{Guid.NewGuid():N}"),
+                ClientOrderId = CompactClientOrderIdGenerator.Next('K'),
                 Tags = new Dictionary<string, string>
                 {
                     [FlattenOrderTag] = "true",

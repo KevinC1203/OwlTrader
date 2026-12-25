@@ -18,25 +18,38 @@ public static class ChartTradingBrokerMerge
 
         foreach (var row in broker)
         {
-            var id = row.ClientOrderId?.Value ?? row.BrokerOrderKey;
-            if (string.IsNullOrWhiteSpace(id) || merged.ContainsKey(id))
+            var mapped = ChartOrderMapper.ToChartOrderRow(row, exchange);
+            var id = mapped.Id;
+            if (string.IsNullOrWhiteSpace(id))
             {
                 continue;
             }
 
-            merged[id] = new ChartOrderRowDto(
-                Id: id,
-                ClientToken: row.ClientOrderId?.Value,
-                Symbol: row.InstrumentId.Value,
-                Exchange: exchange,
-                Side: row.Side == OrderSide.Buy ? "BUY" : "SELL",
-                Type: row.Type,
-                Status: row.Status,
-                Qty: row.LeavesQuantity,
-                Price: row.LimitPrice);
+            if (merged.TryGetValue(id, out var existing))
+            {
+                merged[id] = existing with
+                {
+                    OrderNo = mapped.OrderNo ?? existing.OrderNo,
+                    MarketTypeDisplay = mapped.MarketTypeDisplay ?? existing.MarketTypeDisplay,
+                    OrderTypeDisplay = mapped.OrderTypeDisplay ?? existing.OrderTypeDisplay,
+                    PriceConditionDisplay = mapped.PriceConditionDisplay ?? existing.PriceConditionDisplay,
+                    AfterLot = mapped.AfterLot ?? existing.AfterLot,
+                    FilledLot = mapped.FilledLot ?? existing.FilledLot,
+                    RemainingLot = mapped.RemainingLot ?? existing.RemainingLot,
+                    LastTime = mapped.LastTime ?? existing.LastTime,
+                    ErrorMessage = mapped.ErrorMessage ?? existing.ErrorMessage,
+                    Status = mapped.Status,
+                    Qty = mapped.Qty,
+                    Price = mapped.Price ?? existing.Price,
+                };
+            }
+            else
+            {
+                merged[id] = mapped;
+            }
         }
 
-        return merged.Values.OrderByDescending(o => o.Id, StringComparer.Ordinal).ToList();
+        return merged.Values.OrderByDescending(o => o.LastTime ?? o.Id, StringComparer.Ordinal).ToList();
     }
 
     public static IReadOnlyList<ChartFillRowDto> MergeFills(

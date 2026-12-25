@@ -62,15 +62,33 @@ public sealed class FubonNeoSession : IDisposable
     }
 
     public void WireTradingCallbacks(
-        Action<FutOptOrderResult> onOrder,
-        Action<FutOptOrderResult> onOrderChanged,
-        Action<FutOptFilledData> onFilled,
-        Action<string, string> onEvent)
+        Action<FutOptOrderResult> onFutOptOrder,
+        Action<FutOptOrderResult> onFutOptOrderChanged,
+        Action<FutOptFilledData> onFutOptFilled,
+        Action<string, string> onEvent,
+        Action<OrderResult>? onStockOrder = null,
+        Action<OrderResult>? onStockOrderChanged = null,
+        Action<FilledData>? onStockFilled = null)
     {
         var sdk = Sdk;
-        sdk.OnFutoptOrder += (_, result) => onOrder(result);
-        sdk.OnFutoptOrderChanged += (_, result) => onOrderChanged(result);
-        sdk.OnFutoptFilled += (_, fill) => onFilled(fill);
+        sdk.OnFutoptOrder += (_, result) => onFutOptOrder(result);
+        sdk.OnFutoptOrderChanged += (_, result) => onFutOptOrderChanged(result);
+        sdk.OnFutoptFilled += (_, fill) => onFutOptFilled(fill);
+        if (onStockOrder is not null)
+        {
+            sdk.OnOrder += (_, result) => onStockOrder(result);
+        }
+
+        if (onStockOrderChanged is not null)
+        {
+            sdk.OnOrderChanged += (_, result) => onStockOrderChanged(result);
+        }
+
+        if (onStockFilled is not null)
+        {
+            sdk.OnFilled += (_, fill) => onStockFilled(fill);
+        }
+
         sdk.OnEvent += onEvent;
     }
 

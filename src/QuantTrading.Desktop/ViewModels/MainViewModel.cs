@@ -388,7 +388,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 LimitPrice = new Price(20000),
                 StrategyId = new StrategyId("desktop-manual"),
                 AccountId = SelectedAccount.AccountId,
-                ClientOrderId = new ClientOrderId($"ui-{Guid.NewGuid():N}"),
+                ClientOrderId = CompactClientOrderIdGenerator.Next('U'),
             };
             _ = await _tradingService.SubmitManualOrderAsync(request, CancellationToken.None).ConfigureAwait(true);
             await Task.Delay(50, CancellationToken.None).ConfigureAwait(true);

@@ -9,4 +9,14 @@ public sealed record BrokerWorkingOrderSnapshot(
     decimal LeavesQuantity,
     decimal? LimitPrice,
     string Status,
-    int BrokerStatus);
+    int BrokerStatus,
+    string? OrderNo = null,
+    string? MarketTypeDisplay = null,
+    string? OrderTypeDisplay = null,
+    string? PriceConditionDisplay = null,
+    decimal? AfterLot = null,
+    decimal? FilledLot = null,
+    decimal? RemainingLot = null,
+    string? LastTime = null,
+    string? ErrorMessage = null,
+    decimal? DisplayPrice = null);
