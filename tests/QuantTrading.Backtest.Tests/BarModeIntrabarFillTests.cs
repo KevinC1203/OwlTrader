@@ -66,7 +66,7 @@ public sealed class BarModeIntrabarFillTests
             MakeBar(2, open: 100m, high: 100.5m, low: 97.5m, close: 98m),
         };
         var strategy = new ManagedStopProbeStrategy { StopPoints = 2 };
-        strategy.MaxBarsBack = 2;
+        strategy.MaxBarsBack = 1;
         var engine = new BarModeStrategyBacktestEngine(new BarHistoricalLoader(new StubCatalog()));
         var result = engine.RunWithLoadedSeries(Template(bars, strategy), [bars]);
         Assert.Equal(2, result.Fills.Count);
