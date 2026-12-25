@@ -106,6 +106,7 @@ public sealed class DesktopRuntimeService
             "Starting multi-account demo...",
             async () =>
             {
+                _trading.RuntimeLogs = _logs;
                 await _trading.StartMultiBrokerDemoAsync(cancellationToken).ConfigureAwait(false);
                 SelectFirstAccount();
                 SetStatus("Multi-account demo running");
@@ -121,6 +122,7 @@ public sealed class DesktopRuntimeService
             {
                 if (useSamplePaths)
                 {
+                    _trading.RuntimeLogs = _logs;
                     await _trading.StartFubonNeoLiveAsync(cancellationToken).ConfigureAwait(false);
                 }
                 else
@@ -140,6 +142,7 @@ public sealed class DesktopRuntimeService
                     }
 
                     var paths = BuildLocalLivePaths();
+                    _trading.RuntimeLogs = _logs;
                     await _trading.StartLocalLiveAsync(paths, _secrets.Get, cancellationToken).ConfigureAwait(false);
                 }
 

@@ -1,6 +1,7 @@
 namespace QuantTrading.Application;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.BrokerRouting;
 using QuantTrading.Core.Kernel;
@@ -26,6 +27,8 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private CompositeBrokerPositionQuery? _positionQuery;
     private bool _requireAccountIdOnOrders;
     private KernelIngressHolder? _ingressHolder;
+
+    public IRuntimeLogSink? RuntimeLogs { get; set; }
 
     public Task StartSimulationAsync(CancellationToken cancellationToken) =>
         StartSimulationAsync(SimulationMarketDataMode.FakeLiveWebSocket, null, SampleTrade(), cancellationToken);
@@ -112,7 +115,8 @@ public sealed class TradingApplicationService : ITradingApplicationService
             holder.PostExecution,
             holder.PostMarket,
             fubonConnections,
-            marginCheckEnabled: paths.MarginCheckEnabled);
+            marginCheckEnabled: paths.MarginCheckEnabled,
+            runtimeLogs: RuntimeLogs);
 
         holder.Kernel = components.Runtime.Kernel;
         _live = components.Runtime;

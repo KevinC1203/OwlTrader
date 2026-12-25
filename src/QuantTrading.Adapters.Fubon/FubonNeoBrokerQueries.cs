@@ -2,6 +2,7 @@ namespace QuantTrading.Adapters.Fubon;
 
 using FubonNeo.Sdk;
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
 using QuantTrading.Portfolio;
@@ -15,11 +16,16 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
     private readonly FubonNeoSession _session;
     private readonly FubonNeoTokenBucket _queryBucket;
     private readonly IInstrumentSpecificationSource? _specifications;
+    private readonly IRuntimeLogSink? _logs;
 
-    public FubonNeoBrokerQueries(FubonNeoSession session, IInstrumentSpecificationSource? specifications = null)
+    public FubonNeoBrokerQueries(
+        FubonNeoSession session,
+        IInstrumentSpecificationSource? specifications = null,
+        IRuntimeLogSink? logs = null)
     {
         _session = session;
         _specifications = specifications;
+        _logs = logs;
         _queryBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedAccountQueryRatePerSecond);
     }
 
@@ -148,27 +154,21 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
                 .ToList();
         }
 
-        var dedup = new Dictionary<string, Fill>(StringComparer.Ordinal);
-        foreach (var marketType in new[]
-                 {
-                     FutOptMarketType.Future, FutOptMarketType.FutureNight,
-                     FutOptMarketType.Option, FutOptMarketType.OptionNight,
-                 })
-        {
-            var response = _session.Sdk.FutOpt.FilledHistory(_session.Account, marketType, start, end);
-            if (!response.isSuccess || response.data is null)
+        return FubonNeoFutOptFilledHistoryAggregator.Query(
+            marketType =>
             {
-                continue;
-            }
-
-            foreach (var row in response.data)
-            {
-                var fill = FubonNeoFillCodec.ToDomainFill(row, accountId, clock, _specifications);
-                dedup[fill.FillId.Value] = fill;
-            }
-        }
-
-        return dedup.Values.ToList();
+                var response = _session.Sdk.FutOpt.FilledHistory(_session.Account, marketType, start, end);
+                return new FubonNeoFutOptFilledHistoryAggregator.FilledHistoryAttempt(
+                    response.isSuccess,
+                    response.message,
+                    response.data);
+            },
+            accountId,
+            start,
+            end,
+            _specifications,
+            _logs,
+            clock);
     }
 
     private BrokerWorkingOrderSnapshot MapFutOptWorking(FutOptOrderResult row)

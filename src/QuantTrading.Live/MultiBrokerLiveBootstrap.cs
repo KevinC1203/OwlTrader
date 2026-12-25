@@ -1,6 +1,7 @@
 namespace QuantTrading.Live;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Example;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.BrokerRouting;
@@ -36,7 +37,8 @@ public static class MultiBrokerLiveBootstrap
         Action<IExecutionIngressEvent> postExecutionIngress,
         Action<MarketDataEvent> postMarketDataIngress,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections = null,
-        bool marginCheckEnabled = false)
+        bool marginCheckEnabled = false,
+        IRuntimeLogSink? runtimeLogs = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(strategy);
@@ -81,7 +83,8 @@ public static class MultiBrokerLiveBootstrap
                 fubonConnections,
                 specifications,
                 statusBridge.TryGetStatus,
-                sessionKind);
+                sessionKind,
+                runtimeLogs);
         }
 
         var routingExecution = registry.CreateRoutingExecutionClient(catalog);
@@ -125,7 +128,8 @@ public static class MultiBrokerLiveBootstrap
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
         IInstrumentSpecificationSource specifications,
         Func<OrderId, OrderStatus?> tryGetCoreStatus,
-        Func<TradingSessionKind> sessionKind)
+        Func<TradingSessionKind> sessionKind,
+        IRuntimeLogSink? runtimeLogs)
     {
         var clientId = broker.ClientId;
         if (string.Equals(broker.Adapter, "example", StringComparison.OrdinalIgnoreCase))
@@ -163,7 +167,7 @@ public static class MultiBrokerLiveBootstrap
             specifications,
             sessionKind);
 
-        var fubonQueries = new FubonNeoBrokerQueries(session);
+        var fubonQueries = new FubonNeoBrokerQueries(session, specifications, runtimeLogs);
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
         registry.Register(clientId, fubonExecution, marketData, fubonQueries, fubonQueries, fubonQueries);
     }
