@@ -9,48 +9,27 @@
   <body>
     <div id="shell" class="oac-widget owl-shell">
       <nav class="owl-nav" id="nav">
-        <div class="owl-brand">OwlTrader</div>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="chart" aria-pressed="true">圖表</button>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="login">登入</button>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="backtest">回測</button>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="instruments">商品</button>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="symbols">商品設定</button>
-        <button type="button" class="oac-btn owl-nav-btn" data-page="system">系統</button>
-        <button type="button" class="oac-btn owl-kill-switch" id="btn-kill-switch" title="緊急停止交易並全平">緊急全平</button>
-        <span id="kill-switch-state" class="owl-kill-switch-state" aria-live="polite"></span>
-        <div class="owl-status" id="shell-status">就緒</div>
+        <div class="owl-nav__primary">
+          <div class="owl-brand">OwlTrader</div>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="chart" aria-pressed="true">圖表</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="login">登入</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="backtest">回測</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="instruments">商品</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="symbols">商品設定</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="system">系統</button>
+          <button type="button" class="oac-btn owl-kill-switch" id="btn-kill-switch" title="緊急停止交易並全平">緊急全平</button>
+          <span id="kill-switch-state" class="owl-kill-switch-state" aria-live="polite"></span>
+        </div>
+        <div class="owl-nav__trailing">
+          <div class="owl-status" id="shell-status">就緒</div>
+          <label class="owl-check owl-nav__arm"><input type="checkbox" id="chart-armed" /> Arm chart orders</label>
+          <label class="owl-nav__account">帳號
+            <select id="chart-account"></select>
+          </label>
+        </div>
       </nav>
       <main class="owl-main">
         <section class="owl-page" data-page="chart" id="page-chart">
-          <div class="owl-chart-toolbar">
-            <label>商品
-              <input id="chart-symbol" type="text" value="TX" />
-            </label>
-            <label>週期
-              <select id="chart-interval">
-                <option value="1m">1分K (1m)</option>
-                <option value="3m">3分K (3m)</option>
-                <option value="5m">5分K (5m)</option>
-                <option value="15m">15分K (15m)</option>
-                <option value="30m">30分K (30m)</option>
-                <option value="1h">1小時K (1h)</option>
-                <option value="1d">日K (1d)</option>
-                <option value="1w">週K (1w)</option>
-              </select>
-            </label>
-            <label>盤別
-              <select id="chart-session">
-                <option value="regular">日盤</option>
-                <option value="afterhours">夜盤</option>
-                <option value="both">全盤</option>
-              </select>
-            </label>
-            <button type="button" class="oac-btn" id="btn-chart-apply">套用</button>
-            <label>帳號
-              <select id="chart-account"></select>
-            </label>
-            <label class="owl-check"><input type="checkbox" id="chart-armed" /> Arm chart orders</label>
-          </div>
           <div class="owl-chart-workspace" id="chart-workspace">
             <div id="terminal"></div>
           </div>

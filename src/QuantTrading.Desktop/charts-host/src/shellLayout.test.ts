@@ -1,0 +1,23 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+describe('shell layout', () => {
+  it('uses a single top nav with account on the trailing edge and no duplicate chart toolbar row', () => {
+    const html = readFileSync(resolve(__dirname, '../index.html'), 'utf8');
+    const css = readFileSync(resolve(__dirname, 'shell.css'), 'utf8');
+
+    expect(html).not.toContain('owl-chart-toolbar');
+    expect(html).not.toContain('id="chart-symbol"');
+    expect(html).not.toContain('id="btn-chart-apply"');
+    expect(html).toMatch(/class="owl-nav__trailing"[^>]*>[\s\S]*id="chart-account"/);
+    expect(html).toMatch(/class="owl-nav__trailing"[^>]*>[\s\S]*id="chart-armed"/);
+
+    expect(css).toMatch(/\.owl-nav__trailing\s*\{[^}]*margin-left:\s*auto/s);
+    expect(css).not.toMatch(/\.owl-chart-toolbar\s*\{/);
+  });
+});
