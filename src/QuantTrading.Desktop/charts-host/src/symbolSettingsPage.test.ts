@@ -60,6 +60,28 @@ describe('symbolSettingsPage', () => {
     expect(formatBrokerSpecProvenance('FubonNeo', 'TXFA7')).toContain('TXFA7');
   });
 
+  it('REQ_SymbolBrokerSpec_AC20_ContinuousSymbol_PreservesDisplayNameOnBrokerFill', () => {
+    const merged = mergeBrokerSpecIntoDraft(
+      {
+        symbol: 'TX_CONT',
+        displayName: '台指連續月',
+        isContinuous: true,
+        bigPointValue: 200,
+        priceScaleDenominator: 1,
+        minMovement: 1,
+      },
+      {
+        displayName: '臺股期貨017',
+        bigPointValue: 200,
+        minMovement: 1,
+        priceScaleDenominator: 1,
+      },
+      { preserveDisplayName: true },
+    );
+    expect(merged.displayName).toBe('台指連續月');
+    expect(merged.bigPointValue).toBe(200);
+  });
+
   it('REQ_SymbolSettings_AC25_ContinuousDownload_SummaryDistinguishesContractsAndSegments', () => {
     const message = formatContinuousBackfillSummaryMessage({
       segmentsSucceeded: 4,

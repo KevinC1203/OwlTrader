@@ -11,17 +11,20 @@ public sealed class BrokerSymbolCatalogService
     private readonly SymbolSettingsStore? _symbolSettings;
     private readonly ChartInstrumentRegistry? _registry;
     private readonly MarketDataCatalogApplicationService? _marketData;
+    private readonly TaifexMarketDataSpecLookup? _taifexLookup;
 
     public BrokerSymbolCatalogService(
         IBrokerSymbolSpecProvider? broker,
         SymbolSettingsStore? symbolSettings = null,
         ChartInstrumentRegistry? registry = null,
-        MarketDataCatalogApplicationService? marketData = null)
+        MarketDataCatalogApplicationService? marketData = null,
+        TaifexMarketDataSpecLookup? taifexLookup = null)
     {
         _broker = broker;
         _symbolSettings = symbolSettings;
         _registry = registry;
         _marketData = marketData;
+        _taifexLookup = taifexLookup;
     }
 
     public async Task<object> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -89,9 +92,28 @@ public sealed class BrokerSymbolCatalogService
             };
         }
 
-        var (brokerSymbol, resolvedHint) = ResolveLookupSymbol(symbol);
+        var requestedSymbol = symbol.Trim();
+        var stored = _symbolSettings?.TryGet(requestedSymbol);
+        var (brokerSymbol, resolvedHint) = ResolveLookupSymbol(requestedSymbol);
         var result = await _broker.GetSpecAsync(brokerSymbol, exchange, cancellationToken).ConfigureAwait(false);
         var effectiveResolved = result.ResolvedSymbol ?? resolvedHint;
+        var spec = result.Spec;
+        if (spec is not null)
+        {
+            var omitDisplayName = stored?.IsContinuous == true;
+            if (_taifexLookup is not null)
+            {
+                var prefix = TaifexMarketDataSpecLookup.ExtractFubonProductPrefix(
+                    effectiveResolved ?? brokerSymbol);
+                var taifex = _taifexLookup.TryGetForFubonProductPrefix(prefix);
+                spec = BrokerSymbolSpecTaifexSupplement.Apply(spec, taifex, omitDisplayName);
+            }
+            else if (omitDisplayName)
+            {
+                spec = BrokerSymbolSpecTaifexSupplement.WithoutDisplayName(spec);
+            }
+        }
+
         return new
         {
             supported = result.Supported,
@@ -99,7 +121,8 @@ public sealed class BrokerSymbolCatalogService
             source = result.Source,
             requestedSymbol = result.RequestedSymbol,
             resolvedSymbol = effectiveResolved,
-            spec = result.Spec is null ? null : ToSpecDto(result.Spec),
+            omitDisplayName = stored?.IsContinuous == true,
+            spec = spec is null ? null : ToSpecDto(spec),
         };
     }
 
@@ -130,8 +153,7 @@ public sealed class BrokerSymbolCatalogService
             foreach (var row in _marketData.LocalCatalog.List())
             {
                 if (!string.IsNullOrWhiteSpace(query)
-                    && !row.InstrumentId.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    && !row.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    && !SymbolSearchMatcher.Matches(query, row.InstrumentId, row.Name))
                 {
                     continue;
                 }
@@ -156,8 +178,7 @@ public sealed class BrokerSymbolCatalogService
         foreach (var sym in _symbolSettings.List())
         {
             if (!string.IsNullOrWhiteSpace(query)
-                && !sym.Symbol.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && (sym.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) != true))
+                && !SymbolSearchMatcher.Matches(query, sym.Symbol, sym.DisplayName))
             {
                 continue;
             }

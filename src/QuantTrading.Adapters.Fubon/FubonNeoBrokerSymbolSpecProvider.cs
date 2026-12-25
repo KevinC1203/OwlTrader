@@ -48,7 +48,7 @@ public sealed class FubonNeoBrokerSymbolSpecProvider : IBrokerSymbolSpecProvider
         var hits = new List<BrokerSymbolSearchHit>();
         foreach (var entry in EnumerateCatalogEntries())
         {
-            if (!MatchesQuery(entry.Symbol, entry.DisplayName, entry.ProductCode, q))
+            if (!SymbolSearchMatcher.Matches(q, entry.Symbol, entry.DisplayName, entry.ProductCode))
             {
                 continue;
             }
@@ -181,30 +181,4 @@ public sealed class FubonNeoBrokerSymbolSpecProvider : IBrokerSymbolSpecProvider
         }
     }
 
-    private static bool MatchesQuery(string symbol, string? name, string? product, string query)
-    {
-        if (ContainsNormalized(symbol, query))
-        {
-            return true;
-        }
-
-        if (name is not null && ContainsNormalized(name, query))
-        {
-            return true;
-        }
-
-        return product is not null && ContainsNormalized(product, query);
-    }
-
-    private static bool ContainsNormalized(string haystack, string needle)
-    {
-        if (haystack.Contains(needle, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var h = haystack.Replace("台", "臺");
-        var n = needle.Replace("台", "臺");
-        return h.Contains(n, StringComparison.OrdinalIgnoreCase);
-    }
 }

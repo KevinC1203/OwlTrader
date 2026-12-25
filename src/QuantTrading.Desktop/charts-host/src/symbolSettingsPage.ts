@@ -133,6 +133,7 @@ export type BrokerSpecResponse = {
   source?: string | null;
   resolvedSymbol?: string | null;
   requestedSymbol?: string | null;
+  omitDisplayName?: boolean;
   spec?: BrokerSpecPatch | null;
 };
 
@@ -158,12 +159,13 @@ export function formatBrokerSpecProvenance(source: string | null | undefined, re
 export function mergeBrokerSpecIntoDraft(
   draft: SymbolDto,
   spec: BrokerSpecPatch | null | undefined,
-  options: { preserveExisting?: boolean } = {},
+  options: { preserveExisting?: boolean; preserveDisplayName?: boolean } = {},
 ): SymbolDto {
   if (!spec) {
     return { ...draft };
   }
   const preserve = options.preserveExisting ?? false;
+  const preserveDisplayName = options.preserveDisplayName ?? false;
   const pickStr = (current: string | null | undefined, incoming: string | null | undefined) => {
     if (preserve && (current?.trim()?.length ?? 0) > 0) {
       return current;
@@ -178,7 +180,9 @@ export function mergeBrokerSpecIntoDraft(
   };
   return {
     ...draft,
-    displayName: pickStr(draft.displayName, spec.displayName),
+    displayName: preserveDisplayName
+      ? draft.displayName
+      : pickStr(draft.displayName, spec.displayName ?? undefined),
     description: pickStr(draft.description, spec.description),
     assetClass: pickStr(draft.assetClass, spec.assetClass),
     exchange: pickStr(draft.exchange, spec.exchange),
@@ -369,7 +373,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         }
         return;
       }
-      draft = mergeBrokerSpecIntoDraft(draft, result.spec, { preserveExisting: opts.preserveExisting });
+      const preserveDisplayName = result.omitDisplayName === true || draft.isContinuous === true;
+      draft = mergeBrokerSpecIntoDraft(draft, result.spec, {
+        preserveExisting: opts.preserveExisting,
+        preserveDisplayName,
+      });
       brokerSpecNote = formatBrokerSpecProvenance(result.source, result.resolvedSymbol);
       if (opts.announce) {
         setMessage(msg, `已從 ${brokerSpecNote} 帶入規格`, true);

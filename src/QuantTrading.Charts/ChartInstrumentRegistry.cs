@@ -1,6 +1,7 @@
 namespace QuantTrading.Charts;
 
 using System.Text.Json;
+using QuantTrading.Abstractions;
 
 public sealed class ChartInstrumentRegistry
 {
@@ -75,9 +76,7 @@ public sealed class ChartInstrumentRegistry
         }
 
         return _entries
-            .Where(e =>
-                e.Symbol.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (e.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Where(e => SymbolSearchMatcher.Matches(query, e.Symbol, e.Name))
             .Take(maxResults)
             .ToList();
     }

@@ -16,7 +16,7 @@ public static class FubonSymbolSpecJsonParser
         var list = new List<FubonProductSpecEntry>();
         foreach (var row in data.EnumerateArray())
         {
-            var product = ReadString(row, "product");
+            var product = ReadString(row, "symbol") ?? ReadString(row, "product");
             if (string.IsNullOrWhiteSpace(product))
             {
                 continue;
@@ -27,9 +27,9 @@ public static class FubonSymbolSpecJsonParser
                 Product = product.Trim().ToUpperInvariant(),
                 Name = ReadString(row, "name") ?? product,
                 Exchange = ReadString(row, "exchange") ?? "TAIFEX",
-                ContractSize = ReadDecimal(row, "contractSize"),
-                TickNum = ReadDecimal(row, "tickNum"),
-                Currency = ReadString(row, "currency") ?? "TWD",
+                ContractSize = ReadDecimalAny(row, "contractSize", "multiplier", "contractMultiplier"),
+                TickNum = ReadDecimalAny(row, "tickNum", "tick", "minTick", "tickSize", "priceTick"),
+                Currency = ReadString(row, "tradingCurrency") ?? ReadString(row, "currency") ?? "TWD",
                 UnderlyingSymbol = ReadString(row, "underlyingSymbol"),
                 AssetClass = assetClass,
             });
@@ -50,7 +50,7 @@ public static class FubonSymbolSpecJsonParser
         }
 
         var symbol = ReadString(row, "symbol") ?? requestedSymbol;
-        var rawProduct = ReadString(row, "product");
+        var rawProduct = ReadString(row, "product") ?? ReadString(row, "symbol");
         var rawContractMonth = ReadString(row, "contractMonth") ?? ReadString(row, "endDate");
         var (product, contractMonth) = FubonFutOptSymbolCodec.NormalizeHistoricalMetadata(
             symbol,
@@ -66,9 +66,9 @@ public static class FubonSymbolSpecJsonParser
             ContractMonth = contractMonth,
             Exchange = ReadString(row, "exchange") ?? "TAIFEX",
             EndDate = ReadString(row, "endDate"),
-            TickNum = ReadDecimal(row, "tickNum"),
-            ContractSize = ReadDecimal(row, "contractSize"),
-            Currency = ReadString(row, "currency"),
+            TickNum = ReadDecimalAny(row, "tickNum", "tick", "minTick", "tickSize", "priceTick"),
+            ContractSize = ReadDecimalAny(row, "contractSize", "multiplier", "contractMultiplier"),
+            Currency = ReadString(row, "tradingCurrency") ?? ReadString(row, "currency"),
             AssetClass = symbol.Contains('!', StringComparison.Ordinal) || product?.Length == 3
                 ? FubonQuoteAssetClass.Future
                 : FubonQuoteAssetClass.Future,
@@ -119,6 +119,20 @@ public static class FubonSymbolSpecJsonParser
 
     private static string? ReadString(JsonElement row, string name) =>
         row.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    private static decimal? ReadDecimalAny(JsonElement row, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var value = ReadDecimal(row, name);
+            if (value is not null)
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 
     private static decimal? ReadDecimal(JsonElement row, string name)
     {

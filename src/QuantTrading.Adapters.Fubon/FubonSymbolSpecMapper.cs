@@ -2,6 +2,7 @@ namespace QuantTrading.Adapters.Fubon;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public static class FubonSymbolSpecMapper
 {
@@ -91,40 +92,6 @@ public static class FubonSymbolSpecMapper
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
-    public static (int Denominator, int MinMovement) MapTick(decimal? tick)
-    {
-        if (tick is null or <= 0)
-        {
-            return (1, 1);
-        }
-
-        var value = tick.Value;
-        var bestDenominator = 1;
-        var bestMinMovement = (int)Math.Max(1, Math.Round(value, MidpointRounding.AwayFromZero));
-        for (var denominator = 1; denominator <= 10_000; denominator++)
-        {
-            var scaled = value * denominator;
-            var rounded = Math.Round(scaled, MidpointRounding.AwayFromZero);
-            if (Math.Abs(scaled - rounded) >= 0.0000001m)
-            {
-                continue;
-            }
-
-            var minMovement = (int)rounded;
-            if (minMovement <= 0)
-            {
-                continue;
-            }
-
-            if (denominator < bestDenominator || bestDenominator == 1 && minMovement > 0)
-            {
-                bestDenominator = denominator;
-                bestMinMovement = minMovement;
-            }
-
-            break;
-        }
-
-        return (bestDenominator, bestMinMovement);
-    }
+    public static (int Denominator, int MinMovement) MapTick(decimal? tick) =>
+        tick is null or <= 0 ? (1, 1) : TaifexTickEncoding.FromDecimalTick(tick.Value);
 }

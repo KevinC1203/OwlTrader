@@ -5,30 +5,38 @@ namespace QuantTrading.Adapters.Fubon.Tests;
 public sealed class FubonSymbolSpecJsonParserTests
 {
     [Fact]
-    public void REQ_SymbolBrokerSpec_AC01_ParseFutOptProducts_MapsContractSizeAndTick()
+    public void REQ_SymbolBrokerSpec_AC01_ParseFutOptProducts_MapsLiveFubonFieldNames()
     {
         const string json =
             """
             {
               "data": [
                 {
-                  "product": "TXF",
+                  "symbol": "TXF",
                   "name": "臺股期貨",
                   "contractSize": 200,
                   "tickNum": 1,
-                  "currency": "TWD",
+                  "tradingCurrency": "TWD",
                   "exchange": "TAIFEX"
+                },
+                {
+                  "product": "MXF",
+                  "name": "小型臺指",
+                  "contractSize": 50,
+                  "currency": "TWD"
                 }
               ]
             }
             """;
 
         var rows = FubonSymbolSpecJsonParser.ParseFutOptProducts(json, FubonQuoteAssetClass.Future);
-        Assert.Single(rows);
+        Assert.Equal(2, rows.Count);
         Assert.Equal("TXF", rows[0].Product);
         Assert.Equal(200m, rows[0].ContractSize);
         Assert.Equal(1m, rows[0].TickNum);
         Assert.Equal("TWD", rows[0].Currency);
+        Assert.Equal("MXF", rows[1].Product);
+        Assert.Equal(50m, rows[1].ContractSize);
     }
 
     [Fact]

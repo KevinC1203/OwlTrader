@@ -105,11 +105,13 @@ public static class ChartHostFactory
         var taifexRollover = TaifexContractRollover.Load(instrumentsPath, holidays);
         var symbolSettings = new SymbolSettingsStore(repoRoot, instrumentsPath, holidays, taifexRollover);
         var marketData = desktop?.MarketData;
+        var taifexSpecLookup = TaifexMarketDataSpecLookup.Load(instrumentsPath);
         var brokerCatalog = new BrokerSymbolCatalogService(
             desktop?.BrokerSymbolSpec,
             symbolSettings,
             registry,
-            marketData);
+            marketData,
+            taifexSpecLookup);
         var read = new ChartReadService(
             catalog,
             registry,
