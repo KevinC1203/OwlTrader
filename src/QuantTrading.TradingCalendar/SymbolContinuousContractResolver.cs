@@ -32,13 +32,59 @@ public sealed class SymbolContinuousContractResolver
                 : symbol.SessionTimeZone);
         var asOfLocal = TimeZoneInfo.ConvertTime(asOfUtc, tz);
         var tradingDay = CustomSessionFilter.GetTradingDate(asOfUtc, symbol.Sessions, symbol.SessionTimeZone, _holidays);
-        var contracts = BuildContractSchedule(config);
+        var contracts = BuildContractSchedule(
+            config,
+            asOfLocal.Year - 1,
+            asOfLocal.Year + 1);
         if (contracts.Count == 0)
         {
             throw new InvalidOperationException($"No contract months configured for {symbol.Symbol}.");
         }
 
         return PickActiveContract(symbol.Symbol, contracts, config, asOfLocal);
+    }
+
+    public IReadOnlyList<ContinuousContractSegment> GetSegmentsCoveringRange(
+        SymbolDefinition symbol,
+        UtcNanoseconds rangeStartInclusive,
+        UtcNanoseconds rangeEndExclusive)
+    {
+        if (!symbol.IsContinuous || symbol.ContinuousConfig is null)
+        {
+            throw new InvalidOperationException($"Symbol {symbol.Symbol} is not a continuous futures definition.");
+        }
+
+        var config = symbol.ContinuousConfig;
+        var tz = ResolveTimeZone(symbol.SessionTimeZone);
+        var fromYear = YearFromUtcNanoseconds(rangeStartInclusive, tz) - 1;
+        var toYear = YearFromUtcNanoseconds(rangeEndExclusive, tz) + 1;
+        var contracts = BuildContractSchedule(config, fromYear, toYear);
+        var segments = new List<ContinuousContractSegment>();
+        for (var i = 0; i < contracts.Count; i++)
+        {
+            var row = contracts[i];
+            var prevRollover = i == 0
+                ? new UtcNanoseconds(0)
+                : RolloverToUtcNanoseconds(contracts[i - 1], config, tz);
+            var thisRollover = RolloverToUtcNanoseconds(row, config, tz);
+            var segmentStart = MaxUtc(prevRollover, rangeStartInclusive);
+            var segmentEnd = MinUtc(thisRollover, rangeEndExclusive);
+            if (segmentStart.Value >= segmentEnd.Value)
+            {
+                continue;
+            }
+
+            segments.Add(new ContinuousContractSegment
+            {
+                ExpiryYyyyMm = row.ExpiryYyyyMm,
+                CanonicalSymbol = FormatCanonical(config.RootSymbol, row.ExpiryYyyyMm),
+                BrokerSymbol = TryFormatBroker(config, row.ExpiryYyyyMm),
+                SegmentStartInclusive = segmentStart,
+                SegmentEndExclusive = segmentEnd,
+            });
+        }
+
+        return segments;
     }
 
     public IReadOnlyList<RolloverScheduleEntry> GetUpcomingRollovers(
@@ -52,7 +98,7 @@ public sealed class SymbolContinuousContractResolver
         }
 
         var config = symbol.ContinuousConfig;
-        var contracts = BuildContractSchedule(config);
+        var contracts = BuildContractSchedule(config, fromTradingDay.Year - 1, fromTradingDay.Year + 2);
         var entries = new List<RolloverScheduleEntry>();
         foreach (var pair in contracts.Zip(contracts.Skip(1)))
         {
@@ -128,10 +174,10 @@ public sealed class SymbolContinuousContractResolver
         };
     }
 
-    private List<ContractScheduleRow> BuildContractSchedule(ContinuousFuturesConfig config)
+    private List<ContractScheduleRow> BuildContractSchedule(ContinuousFuturesConfig config, int minYear, int maxYear)
     {
         var months = config.ContractMonths.OrderBy(m => m).ToList();
-        var years = Enumerable.Range(DateTime.UtcNow.Year - 1, 6).ToList();
+        var years = Enumerable.Range(minYear, Math.Max(1, maxYear - minYear + 1)).ToList();
         var rows = new List<ContractScheduleRow>();
         foreach (var year in years)
         {
@@ -259,6 +305,37 @@ public sealed class SymbolContinuousContractResolver
     }
 
     private static string FormatCanonical(string rootSymbol, string expiryYyyyMm) => $"{rootSymbol}{expiryYyyyMm}";
+
+    private static TimeZoneInfo ResolveTimeZone(string? sessionTimeZoneId)
+    {
+        var id = string.IsNullOrWhiteSpace(sessionTimeZoneId) || sessionTimeZoneId == "Exchange"
+            ? "Asia/Taipei"
+            : sessionTimeZoneId;
+        return TimeZoneInfo.FindSystemTimeZoneById(id);
+    }
+
+    private static int YearFromUtcNanoseconds(UtcNanoseconds utc, TimeZoneInfo tz)
+    {
+        var dto = DateTimeOffset.FromUnixTimeMilliseconds(utc.Value / 1_000_000L);
+        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(dto, tz).DateTime).Year;
+    }
+
+    private static UtcNanoseconds RolloverToUtcNanoseconds(
+        ContractScheduleRow contract,
+        ContinuousFuturesConfig config,
+        TimeZoneInfo tz)
+    {
+        var local = contract.RolloverTradingDay.ToDateTime(config.RolloverTime);
+        var offset = tz.GetUtcOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified));
+        var utc = new DateTimeOffset(local, offset).ToUniversalTime();
+        return new UtcNanoseconds(utc.ToUnixTimeMilliseconds() * 1_000_000L);
+    }
+
+    private static UtcNanoseconds MaxUtc(UtcNanoseconds a, UtcNanoseconds b) =>
+        a.Value >= b.Value ? a : b;
+
+    private static UtcNanoseconds MinUtc(UtcNanoseconds a, UtcNanoseconds b) =>
+        a.Value <= b.Value ? a : b;
 
     private sealed record ContractScheduleRow(string ExpiryYyyyMm, DateOnly LastTradingDay, DateOnly RolloverTradingDay);
 }

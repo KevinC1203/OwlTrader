@@ -141,6 +141,19 @@ public sealed record ActiveContractResolution
     public string OutrightInstrumentId => $"{RootSymbol}-{ExpiryYyyyMm}";
 }
 
+public sealed record ContinuousContractSegment
+{
+    public required string ExpiryYyyyMm { get; init; }
+
+    public required string CanonicalSymbol { get; init; }
+
+    public string? BrokerSymbol { get; init; }
+
+    public required UtcNanoseconds SegmentStartInclusive { get; init; }
+
+    public required UtcNanoseconds SegmentEndExclusive { get; init; }
+}
+
 public sealed record RolloverScheduleEntry
 {
     public required DateOnly RolloverTradingDay { get; init; }

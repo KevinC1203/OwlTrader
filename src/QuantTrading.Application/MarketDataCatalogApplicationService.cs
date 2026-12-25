@@ -138,6 +138,37 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             throw new InvalidOperationException("Continuous symbols cannot be written to the authoritative backtest catalog.");
         }
 
+        return await RunBackfillAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BackfillStatus> BackfillOutrightInstrumentAsync(
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateBackfillRequest(request);
+        EnsureQuoteSession();
+        var instrument = ResolveInstrument(request.InstrumentId!);
+        return await RunBackfillAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BackfillStatus> BackfillOutrightInstrumentAsync(
+        FubonDirectoryEntry instrument,
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(instrument);
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateBackfillRequest(request);
+        EnsureQuoteSession();
+        return await RunBackfillAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<BackfillStatus> RunBackfillAsync(
+        FubonDirectoryEntry instrument,
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
         SetBackfill(new BackfillStatus("running", 0, 0, 0, null));
         try
         {

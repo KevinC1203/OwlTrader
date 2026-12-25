@@ -38,7 +38,8 @@ public sealed class ChartPortfolioBacktestService
         var loader = new BarHistoricalLoader(
             _dataCatalog,
             holidays,
-            _symbolSettings is null ? null : _symbolSettings.TryGet);
+            _symbolSettings is null ? null : _symbolSettings.TryGet,
+            _symbolSettings?.CreateContinuousResolver());
         var service = new PortfolioBacktestService(
             loader,
             (id, parameters) => _catalog.Create(id, new Dictionary<string, string>(parameters, StringComparer.Ordinal)));

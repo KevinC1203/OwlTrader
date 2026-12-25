@@ -15,15 +15,20 @@ public sealed class BarHistoricalLoader
     private readonly IDataCatalog _catalog;
     private readonly TaifexHolidayCalendar? _holidays;
     private readonly Func<string, SymbolDefinition?>? _symbolLookup;
+    private readonly ContinuousBarStitcher? _continuousStitcher;
 
     public BarHistoricalLoader(
         IDataCatalog catalog,
         TradingCalendar.TaifexHolidayCalendar? holidays = null,
-        Func<string, SymbolDefinition?>? symbolLookup = null)
+        Func<string, SymbolDefinition?>? symbolLookup = null,
+        SymbolContinuousContractResolver? continuousResolver = null)
     {
         _catalog = catalog;
         _holidays = holidays;
         _symbolLookup = symbolLookup;
+        _continuousStitcher = continuousResolver is null
+            ? null
+            : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
     }
 
     public async Task<IReadOnlyList<Bar>> LoadAsync(
@@ -33,12 +38,51 @@ public sealed class BarHistoricalLoader
         int? maxBars,
         CancellationToken cancellationToken)
     {
-        if (!ChartBarInterval.TryParse(config.Interval, out _, out var minutes))
+        if (!ChartBarInterval.TryParse(config.Interval, out _, out var intervalMinutes))
         {
             throw new NotSupportedException($"Interval '{config.Interval}' is not supported.");
         }
 
         var symbolDef = _symbolLookup?.Invoke(config.InstrumentId);
+        if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
+        {
+            var stitched = (await _continuousStitcher.LoadAsync(
+                symbolDef,
+                config,
+                startInclusive,
+                endExclusive,
+                maxBars,
+                (cfg, start, end, max, ct) => LoadOutrightAsync(
+                    cfg,
+                    null,
+                    start,
+                    end,
+                    max,
+                    intervalMinutes,
+                    ct),
+                cancellationToken).ConfigureAwait(false)).ToList();
+            if (!ChartBarInterval.IsWeekly(config.Interval)
+                && !string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
+            {
+                stitched = ApplySessionFilter(stitched, config, symbolDef);
+            }
+
+            return stitched;
+        }
+
+        return await LoadOutrightAsync(config, symbolDef, startInclusive, endExclusive, maxBars, intervalMinutes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<Bar>> LoadOutrightAsync(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
         config = ResolveContinuousDataInstrument(config, symbolDef);
         List<Bar> raw;
         if (ChartBarInterval.IsWeekly(config.Interval))
@@ -70,7 +114,7 @@ public sealed class BarHistoricalLoader
 
             if (ChartBarInterval.RequiresResample(config.Interval))
             {
-                raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
+                raw = BarResampler.Resample(raw, intervalMinutes, config.Session, _holidays).ToList();
                 raw = ApplySessionFilter(raw, config, symbolDef);
             }
             else

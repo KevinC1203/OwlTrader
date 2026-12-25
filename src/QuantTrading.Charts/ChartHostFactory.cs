@@ -108,7 +108,15 @@ public static class ChartHostFactory
             marketData is null
                 ? null
                 : (symbol, interval, from, to, session, ct) =>
-                    marketData.EnsureHistoryAsync(symbol, interval, from, to, session, ct),
+                    EnsureHistoryIncludingContinuous(
+                        marketData,
+                        symbolSettings,
+                        symbol,
+                        interval,
+                        from,
+                        to,
+                        session,
+                        ct),
             marketData is null
                 ? null
                 : query => SearchLocalCatalog(marketData, query),
@@ -163,6 +171,39 @@ public static class ChartHostFactory
         }
 
         return null;
+    }
+
+    private static async Task EnsureHistoryIncludingContinuous(
+        MarketDataCatalogApplicationService marketData,
+        SymbolSettingsStore symbolSettings,
+        string symbol,
+        string interval,
+        long fromUtcSeconds,
+        long toUtcSeconds,
+        string? session,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(session))
+        {
+            return;
+        }
+
+        if (symbolSettings.TryGet(symbol) is { IsContinuous: true } continuousDef)
+        {
+            await ContinuousFuturesHistoryService.EnsureContinuousHistoryAsync(
+                marketData,
+                symbolSettings.CreateContinuousResolver(),
+                continuousDef,
+                interval,
+                fromUtcSeconds,
+                toUtcSeconds,
+                session,
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await marketData.EnsureHistoryAsync(symbol, interval, fromUtcSeconds, toUtcSeconds, session, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static IReadOnlyList<ChartSymbolEntry> SearchLocalCatalog(

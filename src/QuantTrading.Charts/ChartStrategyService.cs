@@ -45,7 +45,8 @@ public sealed class ChartStrategyService
         return new BarHistoricalLoader(
             _dataCatalog,
             holidays,
-            _symbolSettings is null ? null : _symbolSettings.TryGet);
+            _symbolSettings is null ? null : _symbolSettings.TryGet,
+            _symbolSettings?.CreateContinuousResolver());
     }
 
     public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>

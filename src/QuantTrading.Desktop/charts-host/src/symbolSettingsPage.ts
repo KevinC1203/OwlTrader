@@ -371,6 +371,23 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                   </label>
                   <button type="button" class="oac-btn" id="sym-cont-preset-apply" ${readOnly ? 'disabled' : ''}>套用</button>
                   <button type="button" class="oac-btn" id="sym-btn-preview" ${readOnly ? 'disabled' : ''}>預覽換倉</button>
+                  <button type="button" class="oac-btn" id="sym-btn-download-cont" ${readOnly || !draft.isContinuous ? 'disabled' : ''}>下載各月合約並合成連續月</button>
+                </div>
+                <div id="sym-download-cont-fields" class="owl-grid${draft.isContinuous ? '' : ' owl-hidden'}">
+                  <label class="owl-field"><span>回補起日 (台北)</span><input id="sym-dl-from" type="date" ${readOnly ? 'readonly' : ''} /></label>
+                  <label class="owl-field"><span>回補迄日 (台北)</span><input id="sym-dl-to" type="date" ${readOnly ? 'readonly' : ''} /></label>
+                  <label class="owl-field"><span>盤別</span>
+                    <select id="sym-dl-session" ${readOnly ? 'disabled' : ''}>
+                      <option value="regular">日盤</option>
+                      <option value="afterhours">夜盤</option>
+                    </select>
+                  </label>
+                  <label class="owl-field"><span>K 線</span>
+                    <select id="sym-dl-kind" ${readOnly ? 'disabled' : ''}>
+                      <option value="1m">1 分</option>
+                      <option value="1d">日線</option>
+                    </select>
+                  </label>
                 </div>
                 <div class="owl-grid">
                   <label class="owl-field"><span>根商品</span><input id="sym-cont-root" type="text" value="${escapeAttr(cont.rootSymbol ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
@@ -516,10 +533,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     });
 
     document.getElementById('sym-is-continuous')?.addEventListener('change', () => {
-      document.getElementById('sym-continuous-fields')?.classList.toggle(
-        'owl-hidden',
-        !(document.getElementById('sym-is-continuous') as HTMLInputElement).checked,
-      );
+      const checked = (document.getElementById('sym-is-continuous') as HTMLInputElement).checked;
+      document.getElementById('sym-continuous-fields')?.classList.toggle('owl-hidden', !checked);
+      document.getElementById('sym-download-cont-fields')?.classList.toggle('owl-hidden', !checked);
     });
 
     document.getElementById('sym-roll-type')?.addEventListener('change', (ev) => {
@@ -571,6 +587,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     });
 
     document.getElementById('sym-btn-preview')?.addEventListener('click', () => void runPreview());
+    document.getElementById('sym-btn-download-cont')?.addEventListener('click', () => void runDownloadContinuous(msg));
     document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
     document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
   }
@@ -608,6 +625,43 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     } catch (err) {
       host.className = 'owl-error';
       host.textContent = String(err);
+    }
+  }
+
+  async function runDownloadContinuous(msg: HTMLElement | null): Promise<void> {
+    const sym = (draft.symbol ?? selectedKey)?.trim();
+    if (!sym) {
+      setMessage(msg, '請先輸入並儲存商品代碼', false);
+      return;
+    }
+    const fromTaipei = (document.getElementById('sym-dl-from') as HTMLInputElement | null)?.value;
+    const toTaipei = (document.getElementById('sym-dl-to') as HTMLInputElement | null)?.value;
+    const session = (document.getElementById('sym-dl-session') as HTMLSelectElement | null)?.value ?? 'regular';
+    const kind = (document.getElementById('sym-dl-kind') as HTMLSelectElement | null)?.value ?? '1m';
+    if (!fromTaipei || !toTaipei) {
+      setMessage(msg, '請選擇回補起迄日', false);
+      return;
+    }
+    setMessage(msg, '下載各月合約中…', true);
+    try {
+      const summary = await sendJson<{
+        segmentsSucceeded?: number;
+        segmentsRequested?: number;
+        stitchedBarCount?: number | null;
+        totalRowsWritten?: number;
+      }>('/api/marketdata/backfill', 'POST', {
+        instrumentId: sym,
+        kind,
+        fromTaipei,
+        toTaipei,
+        session,
+      });
+      const ok = summary.segmentsSucceeded ?? 0;
+      const total = summary.segmentsRequested ?? 0;
+      const stitched = summary.stitchedBarCount ?? summary.totalRowsWritten ?? 0;
+      setMessage(msg, `完成：${ok}/${total} 月份合約已回補，合成約 ${stitched} 根 K 線`, true);
+    } catch (err) {
+      setMessage(msg, String(err), false);
     }
   }
 

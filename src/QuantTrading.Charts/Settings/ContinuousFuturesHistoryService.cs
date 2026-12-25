@@ -1,0 +1,219 @@
+namespace QuantTrading.Charts.Settings;
+
+using QuantTrading.Abstractions;
+using QuantTrading.Adapters.Fubon;
+using QuantTrading.Application;
+using QuantTrading.Backtest.BarHistorical;
+using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
+
+public sealed record ContinuousBackfillSegmentResult(
+    string ExpiryYyyyMm,
+    string InstrumentId,
+    bool Succeeded,
+    string? Error,
+    int RowsWritten);
+
+public sealed record ContinuousBackfillSummary(
+    string ContinuousSymbol,
+    int SegmentsRequested,
+    int SegmentsSucceeded,
+    int TotalRowsWritten,
+    int? StitchedBarCount,
+    IReadOnlyList<ContinuousBackfillSegmentResult> Segments,
+    string? Error)
+{
+    public static ContinuousBackfillSummary Failed(string symbol, string error) =>
+        new(symbol, 0, 0, 0, null, [], error);
+}
+
+public static class ContinuousFuturesHistoryService
+{
+    private static readonly TimeZoneInfo Taipei = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+
+    public static async Task EnsureContinuousHistoryAsync(
+        MarketDataCatalogApplicationService marketData,
+        SymbolContinuousContractResolver resolver,
+        SymbolDefinition symbol,
+        string interval,
+        long fromUtcSeconds,
+        long toUtcSeconds,
+        string session,
+        CancellationToken cancellationToken)
+    {
+        if (!symbol.IsContinuous || symbol.ContinuousConfig is null)
+        {
+            return;
+        }
+
+        if (!marketData.IsQuoteSessionActive || string.IsNullOrWhiteSpace(session))
+        {
+            return;
+        }
+
+        var from = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(fromUtcSeconds), Taipei).DateTime);
+        var to = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(toUtcSeconds), Taipei).DateTime);
+        if (to < from)
+        {
+            return;
+        }
+
+        var kind = interval.Trim().ToLowerInvariant() is "1d" or "1w" ? "1d" : "1m";
+        var request = new BackfillRequest
+        {
+            InstrumentId = symbol.Symbol,
+            Kind = kind,
+            FromTaipei = from.ToString("yyyy-MM-dd"),
+            ToTaipei = to.ToString("yyyy-MM-dd"),
+            Session = session,
+        };
+        _ = await BackfillContinuousAsync(marketData, resolver, symbol, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<ContinuousBackfillSummary> BackfillContinuousAsync(
+        MarketDataCatalogApplicationService marketData,
+        SymbolContinuousContractResolver resolver,
+        SymbolDefinition symbol,
+        BackfillRequest request,
+        CancellationToken cancellationToken,
+        IDataCatalog? stitchedBarCatalog = null,
+        TaifexHolidayCalendar? holidays = null)
+    {
+        ArgumentNullException.ThrowIfNull(marketData);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(symbol);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!symbol.IsContinuous || symbol.ContinuousConfig is null)
+        {
+            return ContinuousBackfillSummary.Failed(symbol.Symbol, "Symbol is not a continuous futures definition.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.FromTaipei)
+            || string.IsNullOrWhiteSpace(request.ToTaipei)
+            || string.IsNullOrWhiteSpace(request.Kind)
+            || string.IsNullOrWhiteSpace(request.Session))
+        {
+            return ContinuousBackfillSummary.Failed(symbol.Symbol, "from, to, kind, and session are required.");
+        }
+
+        var rangeStart = TaipeiMidnightNs(DateOnly.Parse(request.FromTaipei));
+        var rangeEnd = TaipeiMidnightNs(DateOnly.Parse(request.ToTaipei).AddDays(1));
+        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd);
+        var results = new List<ContinuousBackfillSegmentResult>();
+        var totalRows = 0;
+        var succeeded = 0;
+
+        foreach (var segment in segments)
+        {
+            var instrument = BuildFubonEntry(symbol, segment);
+            var segmentRequest = new BackfillRequest
+            {
+                InstrumentId = instrument.InstrumentId,
+                Kind = request.Kind,
+                FromTaipei = ToTaipeiDate(segment.SegmentStartInclusive).ToString("yyyy-MM-dd"),
+                ToTaipei = ToTaipeiDateInclusive(segment.SegmentEndExclusive).ToString("yyyy-MM-dd"),
+                Session = request.Session,
+            };
+
+            try
+            {
+                var status = await marketData.BackfillOutrightInstrumentAsync(instrument, segmentRequest, cancellationToken)
+                    .ConfigureAwait(false);
+                succeeded++;
+                totalRows += status.RowsWritten;
+                results.Add(new ContinuousBackfillSegmentResult(
+                    segment.ExpiryYyyyMm,
+                    instrument.InstrumentId,
+                    true,
+                    null,
+                    status.RowsWritten));
+            }
+            catch (Exception ex)
+            {
+                results.Add(new ContinuousBackfillSegmentResult(
+                    segment.ExpiryYyyyMm,
+                    instrument.InstrumentId,
+                    false,
+                    ex.Message,
+                    0));
+            }
+        }
+
+        int? stitchedCount = null;
+        if (stitchedBarCatalog is not null && succeeded > 0)
+        {
+            var loader = new BarHistoricalLoader(stitchedBarCatalog, holidays, _ => symbol, resolver);
+            var bars = await loader.LoadAsync(
+                new BarDataSeriesConfig(symbol.Symbol, request.Kind == "1d" ? "1d" : "1m", request.Session!),
+                rangeStart,
+                rangeEnd,
+                null,
+                cancellationToken).ConfigureAwait(false);
+            stitchedCount = bars.Count;
+        }
+
+        return new ContinuousBackfillSummary(
+            symbol.Symbol,
+            segments.Count,
+            succeeded,
+            totalRows,
+            stitchedCount,
+            results,
+            succeeded == 0 && segments.Count > 0 ? "No monthly contracts were downloaded." : null);
+    }
+
+    internal static FubonDirectoryEntry BuildFubonEntry(SymbolDefinition symbol, ContinuousContractSegment segment)
+    {
+        var config = symbol.ContinuousConfig!;
+        var broker = segment.BrokerSymbol ?? segment.CanonicalSymbol;
+        var product = config.ContractCodePrefix;
+        if (string.IsNullOrWhiteSpace(product))
+        {
+            product = config.RootSymbol.Length >= 3 ? config.RootSymbol[..3] : config.RootSymbol;
+        }
+
+        return new FubonDirectoryEntry
+        {
+            InstrumentId = broker,
+            AssetClass = FubonQuoteAssetClass.Future,
+            BrokerSymbol = broker,
+            Name = $"{config.RootSymbol} {segment.ExpiryYyyyMm}",
+            Product = product,
+            ContractMonth = segment.ExpiryYyyyMm,
+            Exchange = symbol.Exchange,
+            Continuous = false,
+        };
+    }
+
+    private static UtcNanoseconds TaipeiMidnightNs(DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue);
+        var utc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), Taipei);
+        return new UtcNanoseconds(new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L);
+    }
+
+    private static DateOnly ToTaipeiDate(UtcNanoseconds timestamp)
+    {
+        var local = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(timestamp.Value / 1_000_000L),
+            Taipei);
+        return DateOnly.FromDateTime(local.DateTime);
+    }
+
+    private static DateOnly ToTaipeiDateInclusive(UtcNanoseconds endExclusive)
+    {
+        if (endExclusive.Value <= 0)
+        {
+            return DateOnly.MinValue;
+        }
+
+        var lastNs = endExclusive.Value - 1;
+        var local = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastNs / 1_000_000L),
+            Taipei);
+        return DateOnly.FromDateTime(local.DateTime);
+    }
+}

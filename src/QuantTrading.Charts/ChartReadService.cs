@@ -27,7 +27,8 @@ public sealed class ChartReadService
         _barLoader = new BarHistoricalLoader(
             catalog,
             holidays,
-            symbolSettings is null ? null : symbolSettings.TryGet);
+            symbolSettings is null ? null : symbolSettings.TryGet,
+            symbolSettings?.CreateContinuousResolver());
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }

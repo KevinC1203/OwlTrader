@@ -1136,6 +1136,17 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest();
                 }
 
+                if (_symbolSettings?.TryGet(request.InstrumentId ?? string.Empty) is { IsContinuous: true } continuousDef)
+                {
+                    var summary = await ContinuousFuturesHistoryService.BackfillContinuousAsync(
+                        marketData,
+                        _symbolSettings.CreateContinuousResolver(),
+                        continuousDef,
+                        request,
+                        ct).ConfigureAwait(false);
+                    return WriteJson(summary);
+                }
+
                 var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
                 return WriteJson(status);
             }
