@@ -12,6 +12,8 @@ public sealed class TaifexHolidayDirectoryTests
         Assert.True(calendar.IsHoliday(new DateOnly(2026, 2, 16)));
         Assert.True(calendar.IsHoliday(new DateOnly(2027, 6, 9)));
         Assert.False(calendar.IsHoliday(new DateOnly(2026, 3, 2)));
+        Assert.False(calendar.IsHoliday(new DateOnly(2026, 1, 2)));
+        Assert.Equal(18, calendar.EnumerateHolidays().Count(d => d.Year == 2026));
     }
 
   private static string RepoPath(params string[] segments) =>

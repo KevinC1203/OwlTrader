@@ -24,6 +24,25 @@ public sealed class FubonSdkRecoveryTests
     }
 
     [Fact]
+    public async Task REQ002_AC14_SdkEvent301_TriggersReconnectRecovery()
+    {
+        var attempts = 0;
+        var backoff = new BoundedExponentialBackoff(3, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(100));
+        var recovery = new FubonSdkTransientErrorRecovery(
+            _ =>
+            {
+                attempts++;
+                return Task.FromResult(true);
+            },
+            _ => { },
+            backoff);
+        recovery.ScheduleRecovery("301", "pong missed");
+        await Task.Delay(200);
+        Assert.Equal(1, attempts);
+        Assert.False(recovery.IsCircuitOpen);
+    }
+
+    [Fact]
     public async Task REQ_Wave2_AC08_SdkRecovery_CircuitOpensAfterMaxAttempts()
     {
         string? reason = null;

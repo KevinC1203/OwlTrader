@@ -210,7 +210,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
     private void OnSdkEvent(string code, string message)
     {
-        if (code is not ("300" or "302" or "303" or "304"))
+        if (code is not ("300" or "301" or "302" or "303" or "304"))
         {
             return;
         }

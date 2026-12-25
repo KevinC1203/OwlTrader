@@ -37,7 +37,9 @@ body,
   border-color: var(--oac-bd, #343b48);
 }
 
-.owl-kill-switch {
+.oac-btn.owl-kill-switch,
+.oac-widget .oac-btn.owl-kill-switch,
+#shell.oac-widget .oac-btn.owl-kill-switch {
   margin-left: 8px;
   background: #8b1e1e;
   border-color: #c62828;
@@ -45,11 +47,20 @@ body,
   font-weight: 700;
 }
 
-.owl-kill-switch:hover {
+.oac-btn.owl-kill-switch:hover,
+.oac-widget .oac-btn.owl-kill-switch:hover,
+#shell.oac-widget .oac-btn.owl-kill-switch:hover {
   background: #a82222;
+  border-color: #e53935;
+  color: #fff;
 }
 
-.owl-kill-switch.owl-armed {
+.oac-btn.owl-kill-switch.owl-armed,
+.oac-widget .oac-btn.owl-kill-switch.owl-armed,
+#shell.oac-widget .oac-btn.owl-kill-switch.owl-armed {
+  background: #b71c1c;
+  border-color: #ff5252;
+  color: #fff;
   box-shadow: 0 0 0 2px #ff5252;
 }
 
