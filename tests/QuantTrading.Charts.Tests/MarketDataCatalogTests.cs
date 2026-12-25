@@ -31,6 +31,29 @@ public sealed class MarketDataCatalogTests
     }
 
     [Fact]
+    public async Task REQ_SymbolSettings_AC19_BackfillBothSessions_RunsRegularAndAfterhours()
+    {
+        await using var harness = await Harness.CreateAsync();
+        harness.Catalog.Adopt(Future());
+        var result = await harness.Service.BackfillAllRequestedSessionsAsync(
+            new BackfillRequest
+            {
+                InstrumentId = "TXFA6",
+                Kind = "1m",
+                FromTaipei = harness.TradingDay,
+                ToTaipei = harness.TradingDay,
+                Session = "both",
+            },
+            CancellationToken.None);
+
+        Assert.Equal(2, result.Sessions.Count);
+        Assert.Equal("completed", result.State);
+        Assert.True(result.TotalRowsWritten >= 2);
+        Assert.Contains(result.Sessions, s => s.Session == "regular");
+        Assert.Contains(result.Sessions, s => s.Session == "afterhours");
+    }
+
+    [Fact]
     public async Task REQ012_AC04_CompleteCoverage_DoesNotCallHistoryApiAgain()
     {
         await using var harness = await Harness.CreateAsync();
@@ -282,6 +305,18 @@ public sealed class MarketDataCatalogTests
                             Low = 20999m,
                             Close = 21000.5m,
                             Volume = 3m,
+                        },
+                    ],
+                    [FixtureFubonQuoteGateway.BarKey("TXFA6", "1m", "afterhours")] =
+                    [
+                        new FubonHistoryBar
+                        {
+                            StartTaipei = new DateTimeOffset(day.ToDateTime(new TimeOnly(21, 0)), TimeSpan.FromHours(8)),
+                            Open = 20990m,
+                            High = 20995m,
+                            Low = 20980m,
+                            Close = 20992m,
+                            Volume = 2m,
                         },
                     ],
                     [FixtureFubonQuoteGateway.BarKey("TXFA6", "1d", "regular")] =

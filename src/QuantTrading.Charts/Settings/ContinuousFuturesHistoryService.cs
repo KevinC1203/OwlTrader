@@ -12,7 +12,8 @@ public sealed record ContinuousBackfillSegmentResult(
     string InstrumentId,
     bool Succeeded,
     string? Error,
-    int RowsWritten);
+    int RowsWritten,
+    string? Session = null);
 
 public sealed record ContinuousBackfillSummary(
     string ContinuousSymbol,
@@ -99,6 +100,18 @@ public static class ContinuousFuturesHistoryService
             return ContinuousBackfillSummary.Failed(symbol.Symbol, "from, to, kind, and session are required.");
         }
 
+        if (MarketDataBackfillSessions.IsAllSessions(request.Session))
+        {
+            return await BackfillContinuousAllSessionsAsync(
+                marketData,
+                resolver,
+                symbol,
+                request,
+                cancellationToken,
+                stitchedBarCatalog,
+                holidays).ConfigureAwait(false);
+        }
+
         var rangeStart = TaipeiMidnightNs(DateOnly.Parse(request.FromTaipei));
         var rangeEnd = TaipeiMidnightNs(DateOnly.Parse(request.ToTaipei).AddDays(1));
         var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd);
@@ -129,7 +142,12 @@ public static class ContinuousFuturesHistoryService
                     instrument.InstrumentId,
                     true,
                     null,
-                    status.RowsWritten));
+                    status.RowsWritten,
+                    request.Session));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -138,7 +156,8 @@ public static class ContinuousFuturesHistoryService
                     instrument.InstrumentId,
                     false,
                     ex.Message,
-                    0));
+                    0,
+                    request.Session));
             }
         }
 
@@ -163,6 +182,67 @@ public static class ContinuousFuturesHistoryService
             stitchedCount,
             results,
             succeeded == 0 && segments.Count > 0 ? "No monthly contracts were downloaded." : null);
+    }
+
+    private static async Task<ContinuousBackfillSummary> BackfillContinuousAllSessionsAsync(
+        MarketDataCatalogApplicationService marketData,
+        SymbolContinuousContractResolver resolver,
+        SymbolDefinition symbol,
+        BackfillRequest request,
+        CancellationToken cancellationToken,
+        IDataCatalog? stitchedBarCatalog,
+        TaifexHolidayCalendar? holidays)
+    {
+        var sessionRuns = new List<ContinuousBackfillSummary>();
+        foreach (var session in MarketDataBackfillSessions.ResolveFubonStorageSessions(request.Session))
+        {
+            var perSession = await BackfillContinuousAsync(
+                marketData,
+                resolver,
+                symbol,
+                MarketDataBackfillSessions.WithSession(request, session),
+                cancellationToken,
+                stitchedBarCatalog: null,
+                holidays: holidays).ConfigureAwait(false);
+            sessionRuns.Add(perSession);
+        }
+
+        return CombineContinuousSummaries(symbol.Symbol, sessionRuns);
+    }
+
+    internal static ContinuousBackfillSummary CombineContinuousSummaries(
+        string symbol,
+        IReadOnlyList<ContinuousBackfillSummary> sessionRuns)
+    {
+        if (sessionRuns.Count == 0)
+        {
+            return ContinuousBackfillSummary.Failed(symbol, "No session backfills were run.");
+        }
+
+        var segments = sessionRuns.SelectMany(r => r.Segments).ToList();
+        var totalRows = sessionRuns.Sum(r => r.TotalRowsWritten);
+        var succeeded = segments.Count(s => s.Succeeded);
+        var requested = segments.Count;
+        var stitched = sessionRuns
+            .Where(r => r.StitchedBarCount is not null)
+            .Select(r => r.StitchedBarCount!.Value)
+            .DefaultIfEmpty()
+            .Sum();
+
+        int? stitchedCount = sessionRuns.Any(r => r.StitchedBarCount is not null) ? stitched : null;
+        var errors = sessionRuns
+            .Where(r => !string.IsNullOrWhiteSpace(r.Error))
+            .Select(r => r.Error)
+            .ToList();
+
+        return new ContinuousBackfillSummary(
+            symbol,
+            requested,
+            succeeded,
+            totalRows,
+            stitchedCount,
+            segments,
+            errors.Count > 0 ? string.Join("; ", errors) : succeeded == 0 ? "No monthly contracts were downloaded." : null);
     }
 
     internal static FubonDirectoryEntry BuildFubonEntry(SymbolDefinition symbol, ContinuousContractSegment segment)

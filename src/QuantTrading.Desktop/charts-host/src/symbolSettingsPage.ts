@@ -1,5 +1,40 @@
 import { getJson, sendJson } from './settingsApi';
 
+export function formatContinuousBackfillSummaryMessage(summary: {
+  segmentsSucceeded?: number;
+  segmentsRequested?: number;
+  stitchedBarCount?: number | null;
+  totalRowsWritten?: number;
+  segments?: Array<{ instrumentId?: string | null; session?: string | null; succeeded?: boolean }>;
+}): string {
+  const ok = summary.segmentsSucceeded ?? 0;
+  const total = summary.segmentsRequested ?? 0;
+  const stitched = summary.stitchedBarCount ?? summary.totalRowsWritten ?? 0;
+  const segs = summary.segments ?? [];
+  const contractIds = new Set(
+    segs.filter((s) => s.succeeded && s.instrumentId).map((s) => s.instrumentId as string),
+  );
+  const contracts = contractIds.size;
+  const bySession = segs.reduce<Record<string, number>>((acc, row) => {
+    const key = row.session ?? 'regular';
+    if (row.succeeded) {
+      acc[key] = (acc[key] ?? 0) + 1;
+    }
+    return acc;
+  }, {});
+  const sessionNote =
+    Object.keys(bySession).length > 1
+      ? `（日盤 ${bySession.regular ?? 0}、夜盤 ${bySession.afterhours ?? 0} 盤別區段成功）`
+      : '';
+  return `完成：${contracts} 個月份合約（${ok}/${total} 盤別區段）已回補，合成約 ${stitched} 根 K 線${sessionNote}`;
+}
+
+export const CONTINUOUS_BACKFILL_SESSION_OPTIONS = [
+  { value: 'both', label: '全盤' },
+  { value: 'regular', label: '日盤' },
+  { value: 'afterhours', label: '夜盤' },
+] as const;
+
 export type SessionDto = {
   openDay: string;
   openTime: string;
@@ -378,8 +413,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                   <label class="owl-field"><span>回補迄日 (台北)</span><input id="sym-dl-to" type="date" ${readOnly ? 'readonly' : ''} /></label>
                   <label class="owl-field"><span>盤別</span>
                     <select id="sym-dl-session" ${readOnly ? 'disabled' : ''}>
-                      <option value="regular">日盤</option>
-                      <option value="afterhours">夜盤</option>
+                      ${CONTINUOUS_BACKFILL_SESSION_OPTIONS.map(
+                        (o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`,
+                      ).join('')}
                     </select>
                   </label>
                   <label class="owl-field"><span>K 線</span>
@@ -636,7 +672,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     }
     const fromTaipei = (document.getElementById('sym-dl-from') as HTMLInputElement | null)?.value;
     const toTaipei = (document.getElementById('sym-dl-to') as HTMLInputElement | null)?.value;
-    const session = (document.getElementById('sym-dl-session') as HTMLSelectElement | null)?.value ?? 'regular';
+    const session = (document.getElementById('sym-dl-session') as HTMLSelectElement | null)?.value ?? 'both';
     const kind = (document.getElementById('sym-dl-kind') as HTMLSelectElement | null)?.value ?? '1m';
     if (!fromTaipei || !toTaipei) {
       setMessage(msg, '請選擇回補起迄日', false);
@@ -649,6 +685,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         segmentsRequested?: number;
         stitchedBarCount?: number | null;
         totalRowsWritten?: number;
+        segments?: Array<{
+          instrumentId?: string | null;
+          session?: string | null;
+          succeeded?: boolean;
+          rowsWritten?: number;
+        }>;
       }>('/api/marketdata/backfill', 'POST', {
         instrumentId: sym,
         kind,
@@ -656,10 +698,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         toTaipei,
         session,
       });
-      const ok = summary.segmentsSucceeded ?? 0;
-      const total = summary.segmentsRequested ?? 0;
-      const stitched = summary.stitchedBarCount ?? summary.totalRowsWritten ?? 0;
-      setMessage(msg, `完成：${ok}/${total} 月份合約已回補，合成約 ${stitched} 根 K 線`, true);
+      setMessage(msg, formatContinuousBackfillSummaryMessage(summary), true);
     } catch (err) {
       setMessage(msg, String(err), false);
     }

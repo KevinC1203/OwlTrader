@@ -73,7 +73,7 @@ public sealed class TaifexTradingCalendar : ITradingCalendar
     }
 
     private static bool IsInDaySession(TimeOnly time, ProductSessionSchedule schedule) =>
-        time >= schedule.DaySessionOpen && time < schedule.DaySessionClose;
+        time >= schedule.DaySessionOpen && time <= schedule.DaySessionClose;
 
     private static bool IsInNightSession(TimeOnly time, ProductSessionSchedule schedule)
     {
@@ -86,10 +86,10 @@ public sealed class TaifexTradingCalendar : ITradingCalendar
         var close = schedule.NightSessionClose.Value;
         if (open < close)
         {
-            return time >= open && time < close;
+            return time >= open && time <= close;
         }
 
-        return time >= open || time < close;
+        return time >= open || time <= close;
     }
 
     private static ProductSessionSchedule DefaultSchedule =>

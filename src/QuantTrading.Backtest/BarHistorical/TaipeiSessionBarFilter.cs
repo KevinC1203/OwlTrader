@@ -30,8 +30,8 @@ public static class TaipeiSessionBarFilter
             DateTimeOffset.FromUnixTimeSeconds(bar.StartTimestamp.Value / 1_000_000_000L).UtcDateTime,
             Taipei);
         var minutes = local.Hour * 60 + local.Minute;
-        var isDay = minutes is >= 8 * 60 + 45 and < 13 * 60 + 45;
-        var isNight = minutes is >= 15 * 60 or < 5 * 60;
+        var isDay = minutes is >= 8 * 60 + 45 and <= 13 * 60 + 45;
+        var isNight = minutes is >= 15 * 60 or <= 5 * 60;
         return mode switch
         {
             "regular" => isDay,

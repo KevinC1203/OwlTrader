@@ -1147,6 +1147,12 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return WriteJson(summary);
                 }
 
+                if (MarketDataBackfillSessions.IsAllSessions(request.Session))
+                {
+                    var multi = await marketData.BackfillAllRequestedSessionsAsync(request, ct).ConfigureAwait(false);
+                    return WriteJson(multi);
+                }
+
                 var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
                 return WriteJson(status);
             }

@@ -46,12 +46,18 @@ public static class TaipeiBarBucketMath
             return true;
         }
 
-        if (!TryGetSessionAnchor(minutesOfDay, sessionMode, out var anchorMinutes, out _))
+        if (!TryGetSessionAnchor(minutesOfDay, sessionMode, out var anchorMinutes, out var sessionEndMinutes))
         {
             return false;
         }
 
-        var offsetFromAnchor = minutesOfDay - anchorMinutes;
+        var bucketingMinutes = minutesOfDay;
+        if (minutesOfDay == sessionEndMinutes)
+        {
+            bucketingMinutes = sessionEndMinutes - 1;
+        }
+
+        var offsetFromAnchor = bucketingMinutes - anchorMinutes;
         if (offsetFromAnchor < 0)
         {
             return false;
@@ -71,8 +77,8 @@ public static class TaipeiBarBucketMath
     public static bool MatchesSession(int minutesOfDay, string sessionMode)
     {
         var mode = sessionMode.Trim().ToLowerInvariant();
-        var isDay = minutesOfDay is >= 8 * 60 + 45 and < 13 * 60 + 45;
-        var isNight = minutesOfDay is >= 15 * 60 or < 5 * 60;
+        var isDay = minutesOfDay is >= 8 * 60 + 45 and <= 13 * 60 + 45;
+        var isNight = minutesOfDay is >= 15 * 60 or <= 5 * 60;
         return mode switch
         {
             "all" or "both" => isDay || isNight,
@@ -87,8 +93,8 @@ public static class TaipeiBarBucketMath
         anchorMinutes = 0;
         sessionEndMinutes = 0;
         var mode = sessionMode.Trim().ToLowerInvariant();
-        var isDay = minutesOfDay is >= 8 * 60 + 45 and < 13 * 60 + 45;
-        var isNight = minutesOfDay is >= 15 * 60 or < 5 * 60;
+        var isDay = minutesOfDay is >= 8 * 60 + 45 and <= 13 * 60 + 45;
+        var isNight = minutesOfDay is >= 15 * 60 or <= 5 * 60;
         if (mode is "regular" or "day" && isDay)
         {
             anchorMinutes = 8 * 60 + 45;

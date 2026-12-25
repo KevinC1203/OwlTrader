@@ -30,6 +30,36 @@ public sealed class ContinuousFuturesHistoryServiceTests
     }
 
     [Fact]
+    public async Task REQ_SymbolSettings_AC16_ContinuousBackfill_BothSession_SplitsRegularAndAfterhours()
+    {
+        await using var harness = await SegmentHarness.CreateAsync();
+        var symbol = BuildTxContinuous();
+        var resolver = new SymbolContinuousContractResolver(
+            harness.Holidays,
+            harness.TaifexRollover,
+            new Dictionary<string, string> { ["TX"] = "TXF" });
+
+        var summary = await ContinuousFuturesHistoryService.BackfillContinuousAsync(
+            harness.Service,
+            resolver,
+            symbol,
+            new BackfillRequest
+            {
+                InstrumentId = "TX_CONT",
+                Kind = "1m",
+                FromTaipei = "2026-12-15",
+                ToTaipei = "2026-12-17",
+                Session = "both",
+            },
+            CancellationToken.None);
+
+        Assert.Contains(summary.Segments, s => s is { Session: "regular", Succeeded: true });
+        Assert.Contains(summary.Segments, s => s is { Session: "afterhours", Succeeded: true });
+        Assert.Equal(summary.Segments.Count(s => s.Session == "regular"), summary.Segments.Count(s => s.Session == "afterhours"));
+        Assert.True(summary.TotalRowsWritten >= 2);
+    }
+
+    [Fact]
     public async Task REQ_SymbolSettings_AC15_ContinuousBackfill_RequestsEachMonthlyContract_ToleratesPartialFailure()
     {
         await using var harness = await SegmentHarness.CreateAsync();
