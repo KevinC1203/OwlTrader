@@ -122,6 +122,14 @@ public static class CustomSessionFilter
             return DateOnly.FromDateTime(local.DateTime);
         }
 
+        var time = TimeOnly.FromDateTime(local.DateTime);
+        if (rule.CloseTime <= rule.OpenTime || rule.CloseDay != rule.OpenDay)
+        {
+            return time <= rule.CloseTime
+                ? DateOnly.FromDateTime(local.DateTime).AddDays(-1)
+                : DateOnly.FromDateTime(local.DateTime);
+        }
+
         var openAt = ComposeLocal(rule.OpenDay, rule.OpenTime, local);
         if (local < openAt)
         {
