@@ -8,9 +8,9 @@ public sealed class StrategyOptimizerPresetServiceTests
     [Fact]
     public void REQ_OptimizerPresets_AC01_SaveLoadOverwriteDelete()
     {
+        var repoRoot = FindRepoRoot();
         var root = Path.Combine(Path.GetTempPath(), "owl-preset-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var layout = new DesktopConfigLayout(root, repoRoot: root);
+        var layout = new DesktopConfigLayout(root, repoRoot);
         var settings = new DesktopSettingsService(layout);
         var svc = new StrategyOptimizerPresetService(settings);
 
@@ -45,5 +45,21 @@ public sealed class StrategyOptimizerPresetServiceTests
         svc.Delete("ema-test");
         loaded = svc.Load();
         Assert.Empty(loaded.Presets);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "QuantTrading.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate repository root.");
     }
 }
