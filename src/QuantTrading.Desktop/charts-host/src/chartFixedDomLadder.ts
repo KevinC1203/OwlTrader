@@ -3,9 +3,24 @@ import type { MarketDepth } from 'openalgo-charts/trade';
 const MAX_LEVELS = 5;
 const ROW_PX = 22;
 
+/** Widget top toolbar height inside `#terminal` (px). */
+export const OWL_CHART_WIDGET_TOPBAR_PX = 48;
+/** Approximate `BuySellButtons` panel height at default scale (px). */
+export const OWL_BUY_SELL_PANEL_HEIGHT_PX = 48;
+
+export function computeFixedDomLadderTopPx(
+  buySellVisible: boolean,
+  buySellMarginY: number,
+): number {
+  const gap = 8;
+  if (!buySellVisible) return OWL_CHART_WIDGET_TOPBAR_PX + gap;
+  return OWL_CHART_WIDGET_TOPBAR_PX + buySellMarginY + OWL_BUY_SELL_PANEL_HEIGHT_PX + gap;
+}
+
 export type ChartFixedDomLadderHandle = {
   element: HTMLElement;
   setVisible: (visible: boolean) => void;
+  setTopPx: (top: number) => void;
   setDepth: (depth: MarketDepth | null) => void;
   destroy: () => void;
 };
@@ -92,6 +107,9 @@ export function createChartFixedDomLadder(opts: {
     element: panel,
     setVisible(visible: boolean) {
       panel.hidden = !visible;
+    },
+    setTopPx(top: number) {
+      panel.style.top = `${top}px`;
     },
     setDepth(depth: MarketDepth | null) {
       lastDepth = depth;

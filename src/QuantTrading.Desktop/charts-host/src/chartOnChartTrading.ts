@@ -7,7 +7,10 @@ import {
   type MarketDepth,
   type OrderConstraints,
 } from 'openalgo-charts/trade';
-import { createChartFixedDomLadder } from './chartFixedDomLadder';
+import {
+  computeFixedDomLadderTopPx,
+  createChartFixedDomLadder,
+} from './chartFixedDomLadder';
 import { mountChartTradeControls } from './chartTradeControlsMount';
 import type { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { TradingSnapshot } from './tradingSnapshot';
@@ -152,18 +155,25 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
     });
   }
 
+  function syncDomLadderTop(): void {
+    fixedDomLadder.setTopPx(computeFixedDomLadderTopPx(buySellVisible, legend.top));
+  }
+
   function attachBuySell(): void {
     if (buySellVisible) chart.addPrimitive(buySell);
     else chart.removePrimitive(buySell);
+    syncDomLadderTop();
   }
 
   function attachDom(): void {
     fixedDomLadder.setVisible(domVisible);
+    syncDomLadderTop();
     if (domVisible && lastDepth) fixedDomLadder.setDepth(lastDepth);
   }
 
   attachBuySell();
   attachDom();
+  syncDomLadderTop();
   syncToggleUi();
   buySell.setQty(opts.getQty());
 

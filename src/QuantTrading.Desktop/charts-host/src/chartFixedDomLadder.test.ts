@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import {
+  computeFixedDomLadderTopPx,
   createChartFixedDomLadder,
   FIXED_DOM_LADDER_ROW_HEIGHT_PX,
   formatPrice,
+  OWL_BUY_SELL_PANEL_HEIGHT_PX,
+  OWL_CHART_WIDGET_TOPBAR_PX,
 } from './chartFixedDomLadder';
 
 describe('chartFixedDomLadder', () => {
@@ -36,5 +39,13 @@ describe('chartFixedDomLadder', () => {
 
   it('formatPrice keeps integers plain', () => {
     expect(formatPrice(41159)).toBe('41159');
+  });
+
+  it('computeFixedDomLadderTopPx clears buy/sell panel when toggled off', () => {
+    const withBuySell = computeFixedDomLadderTopPx(true, 30);
+    const withoutBuySell = computeFixedDomLadderTopPx(false, 30);
+    expect(withBuySell).toBe(OWL_CHART_WIDGET_TOPBAR_PX + 30 + OWL_BUY_SELL_PANEL_HEIGHT_PX + 8);
+    expect(withoutBuySell).toBe(OWL_CHART_WIDGET_TOPBAR_PX + 8);
+    expect(withBuySell).toBeGreaterThan(withoutBuySell);
   });
 });
