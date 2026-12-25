@@ -1,5 +1,34 @@
 import { getJson, sendJson } from './settingsApi';
 
+export function formatContinuousBackfillSummaryMessage(summary: {
+  segmentsSucceeded?: number;
+  segmentsRequested?: number;
+  stitchedBarCount?: number | null;
+  totalRowsWritten?: number;
+  segments?: Array<{ instrumentId?: string | null; session?: string | null; succeeded?: boolean }>;
+}): string {
+  const ok = summary.segmentsSucceeded ?? 0;
+  const total = summary.segmentsRequested ?? 0;
+  const stitched = summary.stitchedBarCount ?? summary.totalRowsWritten ?? 0;
+  const segs = summary.segments ?? [];
+  const contractIds = new Set(
+    segs.filter((s) => s.succeeded && s.instrumentId).map((s) => s.instrumentId as string),
+  );
+  const contracts = contractIds.size;
+  const bySession = segs.reduce<Record<string, number>>((acc, row) => {
+    const key = row.session ?? 'regular';
+    if (row.succeeded) {
+      acc[key] = (acc[key] ?? 0) + 1;
+    }
+    return acc;
+  }, {});
+  const sessionNote =
+    Object.keys(bySession).length > 1
+      ? `（日盤 ${bySession.regular ?? 0}、夜盤 ${bySession.afterhours ?? 0} 盤別區段成功）`
+      : '';
+  return `完成：${contracts} 個合約（${ok}/${total} 盤別區段）已回補，合成約 ${stitched} 根 K 線${sessionNote}`;
+}
+
 export const CONTINUOUS_BACKFILL_SESSION_OPTIONS = [
   { value: 'both', label: '全盤' },
   { value: 'regular', label: '日盤' },
@@ -656,7 +685,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         segmentsRequested?: number;
         stitchedBarCount?: number | null;
         totalRowsWritten?: number;
-        segments?: Array<{ session?: string | null; succeeded?: boolean; rowsWritten?: number }>;
+        segments?: Array<{
+          instrumentId?: string | null;
+          session?: string | null;
+          succeeded?: boolean;
+          rowsWritten?: number;
+        }>;
       }>('/api/marketdata/backfill', 'POST', {
         instrumentId: sym,
         kind,
@@ -664,21 +698,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         toTaipei,
         session,
       });
-      const ok = summary.segmentsSucceeded ?? 0;
-      const total = summary.segmentsRequested ?? 0;
-      const stitched = summary.stitchedBarCount ?? summary.totalRowsWritten ?? 0;
-      const bySession = (summary.segments ?? []).reduce<Record<string, number>>((acc, row) => {
-        const key = row.session ?? 'regular';
-        if (row.succeeded) {
-          acc[key] = (acc[key] ?? 0) + 1;
-        }
-        return acc;
-      }, {});
-      const sessionNote =
-        Object.keys(bySession).length > 1
-          ? `（日盤 ${bySession.regular ?? 0}、夜盤 ${bySession.afterhours ?? 0} 月份成功）`
-          : '';
-      setMessage(msg, `完成：${ok}/${total} 月份合約已回補，合成約 ${stitched} 根 K 線${sessionNote}`, true);
+      setMessage(msg, formatContinuousBackfillSummaryMessage(summary), true);
     } catch (err) {
       setMessage(msg, String(err), false);
     }

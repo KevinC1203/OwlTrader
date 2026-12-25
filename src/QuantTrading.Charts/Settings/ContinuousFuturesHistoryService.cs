@@ -145,6 +145,10 @@ public static class ContinuousFuturesHistoryService
                     status.RowsWritten,
                     request.Session));
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 results.Add(new ContinuousBackfillSegmentResult(

@@ -51,13 +51,17 @@ public static class CustomSessionFilter
                 continue;
             }
 
-            var sessionStartDate = ResolveSessionOpenDate(local, rule);
+            var date = DateOnly.FromDateTime(local.DateTime);
+            var time = TimeOnly.FromDateTime(local.DateTime);
             if (rule.SessionEnd)
             {
-                return sessionStartDate;
+                return date;
             }
 
-            return sessionStartDate;
+            var sessionStartDate = time >= rule.OpenTime ? date : date.AddDays(-1);
+            return holidays is not null
+                ? holidays.GetNextTradingDay(sessionStartDate)
+                : sessionStartDate;
         }
 
         var fallback = DateOnly.FromDateTime(local.DateTime);
@@ -113,30 +117,6 @@ public static class CustomSessionFilter
         var prevOpen = openAt.AddDays(-7);
         var prevClose = closeAt.AddDays(-7);
         return local >= prevOpen && local <= prevClose;
-    }
-
-    private static DateOnly ResolveSessionOpenDate(DateTimeOffset local, TradingSessionRule rule)
-    {
-        if (rule.OpenDay == rule.CloseDay && rule.CloseTime > rule.OpenTime)
-        {
-            return DateOnly.FromDateTime(local.DateTime);
-        }
-
-        var time = TimeOnly.FromDateTime(local.DateTime);
-        if (rule.CloseTime <= rule.OpenTime || rule.CloseDay != rule.OpenDay)
-        {
-            return time <= rule.CloseTime
-                ? DateOnly.FromDateTime(local.DateTime).AddDays(-1)
-                : DateOnly.FromDateTime(local.DateTime);
-        }
-
-        var openAt = ComposeLocal(rule.OpenDay, rule.OpenTime, local);
-        if (local < openAt)
-        {
-            openAt = openAt.AddDays(-7);
-        }
-
-        return DateOnly.FromDateTime(openAt.DateTime);
     }
 
     private static DateTimeOffset ComposeLocal(DayOfWeek day, TimeOnly time, DateTimeOffset referenceLocal)

@@ -67,6 +67,33 @@ public sealed class CustomSessionFilterTests
     }
 
     [Fact]
+    public void REQ_SymbolSettings_AC24_TuesdayNightClose_UsesNextTradingDayWithHolidayCalendar()
+    {
+        var sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var holidays = TaifexHolidayCalendar.LoadFromFile(RepoPath("docs", "config", "taifex-holidays-2026.json"));
+        var local = new DateTimeOffset(2026, 6, 2, 5, 0, 0, tz.GetUtcOffset(new DateTime(2026, 6, 2, 5, 0, 0)));
+        var tradingDate = CustomSessionFilter.GetTradingDate(local.ToUniversalTime(), sessions, tz.Id, holidays);
+        Assert.Equal(new DateOnly(2026, 6, 2), tradingDate);
+    }
+
+    private static string RepoPath(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "global.json")))
+            {
+                return Path.Combine([dir.FullName, .. parts]);
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Repository root not found.");
+    }
+
+    [Fact]
     public void REQ_SymbolSettings_AC02_SessionEnd_DaySessionAnchorsTradingDate()
     {
         var sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight);

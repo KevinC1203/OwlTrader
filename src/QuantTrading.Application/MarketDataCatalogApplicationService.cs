@@ -163,6 +163,10 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                     cancellationToken).ConfigureAwait(false);
                 outcomes.Add(new SessionBackfillOutcome(session, status));
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 outcomes.Add(new SessionBackfillOutcome(
