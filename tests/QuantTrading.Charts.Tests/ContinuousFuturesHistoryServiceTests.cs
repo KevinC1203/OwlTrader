@@ -195,6 +195,16 @@ public sealed class ContinuousFuturesHistoryServiceTests
             CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<FubonDirectoryEntry>>([]);
 
+        public Task<IReadOnlyList<FubonProductSpecEntry>> ListFutOptProductsAsync(
+            FubonQuoteAssetClass assetClass,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<FubonProductSpecEntry>>([]);
+
+        public Task<FubonSymbolTickerSnapshot?> TryGetTickerSnapshotAsync(
+            string brokerSymbol,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<FubonSymbolTickerSnapshot?>(null);
+
         public Task<FubonHistoryResult<FubonHistoryBar>> GetHistoricalBarsAsync(
             FubonHistoryQuery query,
             CancellationToken cancellationToken)

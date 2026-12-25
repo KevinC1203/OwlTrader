@@ -292,8 +292,8 @@ public sealed class MarketDataCatalogTests
 
             var start = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)), TimeSpan.FromHours(8));
             var gateway = new FixtureFubonQuoteGateway(
-                [Future(), Continuous()],
-                new Dictionary<string, List<FubonHistoryBar>>(StringComparer.Ordinal)
+                directory: [Future(), Continuous()],
+                bars: new Dictionary<string, List<FubonHistoryBar>>(StringComparer.Ordinal)
                 {
                     [FixtureFubonQuoteGateway.BarKey("TXFA6", "1m", "regular")] =
                     [

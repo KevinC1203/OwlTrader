@@ -98,6 +98,14 @@ public interface IFubonQuoteGateway : IAsyncDisposable
         FubonQuoteAssetClass assetClass,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<FubonProductSpecEntry>> ListFutOptProductsAsync(
+        FubonQuoteAssetClass assetClass,
+        CancellationToken cancellationToken);
+
+    Task<FubonSymbolTickerSnapshot?> TryGetTickerSnapshotAsync(
+        string brokerSymbol,
+        CancellationToken cancellationToken);
+
     Task<FubonHistoryResult<FubonHistoryBar>> GetHistoricalBarsAsync(
         FubonHistoryQuery query,
         CancellationToken cancellationToken);

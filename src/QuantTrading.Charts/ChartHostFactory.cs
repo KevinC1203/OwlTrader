@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts;
 
+using QuantTrading.Abstractions;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
@@ -62,6 +63,7 @@ public static class ChartHostFactory
             Path.Combine(repoRoot, "docs", "config"),
             gateway,
             () => trading.IsRuntimeActive);
+        var brokerSymbolSpec = new FubonNeoBrokerSymbolSpecProvider(gateway);
         var desktop = new DesktopHostServices
         {
             Settings = settings,
@@ -70,6 +72,7 @@ public static class ChartHostFactory
             FileDialog = fileDialog,
             MarketData = marketData,
             RiskAlerts = riskAlerts,
+            BrokerSymbolSpec = brokerSymbolSpec,
         };
         return CreateCore(
             trading,
@@ -102,6 +105,13 @@ public static class ChartHostFactory
         var taifexRollover = TaifexContractRollover.Load(instrumentsPath, holidays);
         var symbolSettings = new SymbolSettingsStore(repoRoot, instrumentsPath, holidays, taifexRollover);
         var marketData = desktop?.MarketData;
+        var taifexSpecLookup = TaifexMarketDataSpecLookup.Load(instrumentsPath);
+        var brokerCatalog = new BrokerSymbolCatalogService(
+            desktop?.BrokerSymbolSpec,
+            symbolSettings,
+            registry,
+            marketData,
+            taifexSpecLookup);
         var read = new ChartReadService(
             catalog,
             registry,
@@ -143,7 +153,8 @@ public static class ChartHostFactory
             defaultSymbol,
             defaultExchange,
             desktop,
-            symbolSettings);
+            symbolSettings,
+            brokerCatalog);
     }
 
     private static string? ResolveExecutionSymbol(

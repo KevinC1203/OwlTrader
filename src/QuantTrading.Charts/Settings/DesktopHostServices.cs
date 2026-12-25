@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts.Settings;
 
+using QuantTrading.Abstractions;
 using QuantTrading.Application;
 
 public sealed class DesktopHostServices
@@ -15,4 +16,6 @@ public sealed class DesktopHostServices
     public MarketDataCatalogApplicationService? MarketData { get; init; }
 
     public DesktopRiskAlertService? RiskAlerts { get; init; }
+
+    public IBrokerSymbolSpecProvider? BrokerSymbolSpec { get; init; }
 }

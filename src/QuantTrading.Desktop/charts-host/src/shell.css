@@ -124,6 +124,36 @@ body,
   background: var(--oac-panel, #171b23);
 }
 
+.owl-symbol-settings__api-search {
+  padding: 10px 10px 0;
+  margin: 0;
+}
+
+.owl-symbol-settings__search-results {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px 8px;
+  max-height: 160px;
+  overflow: auto;
+  border-bottom: 1px solid var(--oac-bd-soft, #2a3140);
+}
+
+.owl-symbol-settings__search-hit {
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--oac-radius, 5px);
+  background: transparent;
+  color: var(--oac-tx, #d9dfe8);
+  font: inherit;
+  cursor: pointer;
+}
+
+.owl-symbol-settings__search-hit:hover {
+  background: var(--oac-elev, #222833);
+}
+
 .owl-symbol-settings__sidebar-head {
   display: flex;
   flex-direction: column;
