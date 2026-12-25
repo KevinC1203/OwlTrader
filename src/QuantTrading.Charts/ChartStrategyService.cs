@@ -61,8 +61,14 @@ public sealed class ChartStrategyService
     public ChartStrategyListDocument SaveDocument(ChartStrategyListDocument document)
     {
         var normalized = NormalizeDocument(document);
-        _settings.WriteDocument(DocumentName, ChartStrategyDocumentSerializer.Serialize(normalized));
+        WriteDocumentAtomic(ChartStrategyDocumentSerializer.Serialize(normalized));
         return normalized;
+    }
+
+    public void WriteDocumentAtomic(string json)
+    {
+        var path = _settings.Layout.ResolveDocumentPath(DocumentName);
+        AtomicFileWriter.WriteAllText(path, json);
     }
 
     public async Task<object> RunBacktestForEntryAsync(string entryId, CancellationToken cancellationToken)

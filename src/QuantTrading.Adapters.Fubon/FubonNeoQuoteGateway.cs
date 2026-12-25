@@ -19,13 +19,27 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
     private readonly FubonMinuteRateLimiter _historyLimiter = new(60);
     private readonly FubonMinuteRateLimiter _intradayLimiter = new(300);
     private readonly Dictionary<string, FubonDirectoryEntry> _known = new(StringComparer.Ordinal);
+    private readonly List<(FubonDirectoryEntry Instrument, string Session)> _tradeSubscriptions = [];
     private readonly object _gate = new();
+    private readonly FubonQuoteStreamWatchdog _watchdog = new();
+    private readonly Action<IReadOnlyList<string>>? _onMarketDataReconnect;
+    private readonly Action<string>? _onReconnectCircuitTripped;
     private FubonNeoSession? _session;
     private FugleWebsocketFutOptClient? _futWs;
     private FugleWebsocketStockClient? _stockWs;
     private readonly FubonTradeSubscriberHub _tradeSubscribers = new();
+    private FubonNeoConnectionOptions? _connectionOptions;
+    private Timer? _heartbeatTimer;
     private int _historyApiCalls;
     private int _subscriptions;
+
+    public FubonNeoQuoteGateway(
+        Action<IReadOnlyList<string>>? onMarketDataReconnect = null,
+        Action<string>? onReconnectCircuitTripped = null)
+    {
+        _onMarketDataReconnect = onMarketDataReconnect;
+        _onReconnectCircuitTripped = onReconnectCircuitTripped;
+    }
 
     public bool IsConnected => _session is not null;
 
@@ -50,6 +64,10 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         _session = session;
         _futWs = fut;
         _stockWs = stock;
+        _connectionOptions = options;
+        _watchdog.ResetBackoff();
+        _watchdog.OnMessageReceived();
+        EnsureHeartbeatTimer();
     }
 
     public async Task DisconnectAsync(CancellationToken cancellationToken)
@@ -69,8 +87,11 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
         _session?.Dispose();
         _session = null;
+        _connectionOptions = null;
         _subscriptions = 0;
         _tradeSubscribers.Clear();
+        _heartbeatTimer?.Dispose();
+        _heartbeatTimer = null;
     }
 
     public async Task<IReadOnlyList<FubonDirectoryEntry>> ListDirectoryAsync(
@@ -312,6 +333,11 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
                 }).ConfigureAwait(false);
         }
 
+        lock (_gate)
+        {
+            _tradeSubscriptions.Add((instrument, session));
+        }
+
         _subscriptions++;
     }
 
@@ -323,6 +349,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
     private void HandleTradeMessage(string message)
     {
+        _watchdog.OnMessageReceived();
         if (_tradeSubscribers.HandlerCount == 0)
         {
             return;
@@ -332,6 +359,66 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         foreach (var evt in FubonNeoTradeMessageParser.ParseTradesMessage(message, specifications: null, () => receive))
         {
             _tradeSubscribers.Publish(evt.Trade);
+        }
+    }
+
+    private void EnsureHeartbeatTimer()
+    {
+        _heartbeatTimer ??= new Timer(
+            _ => _ = MaybeReconnectForStaleStreamAsync(),
+            null,
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromSeconds(10));
+    }
+
+    private Task MaybeReconnectForStaleStreamAsync()
+    {
+        if (_connectionOptions is null || !_watchdog.IsStale() || _watchdog.CircuitOpen)
+        {
+            return Task.CompletedTask;
+        }
+
+        _watchdog.ScheduleReconnect(
+            "Quote stream heartbeat stale.",
+            ReconnectAndResubscribeAsync,
+            reason =>
+            {
+                _onReconnectCircuitTripped?.Invoke(reason);
+            });
+        return Task.CompletedTask;
+    }
+
+    private async Task<bool> ReconnectAndResubscribeAsync(CancellationToken cancellationToken)
+    {
+        if (_connectionOptions is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await DisconnectAsync(cancellationToken).ConfigureAwait(false);
+            await ConnectAsync(_connectionOptions, cancellationToken).ConfigureAwait(false);
+            List<(FubonDirectoryEntry Instrument, string Session)> subs;
+            lock (_gate)
+            {
+                subs = _tradeSubscriptions.ToList();
+                _tradeSubscriptions.Clear();
+            }
+
+            _subscriptions = 0;
+            foreach (var (instrument, session) in subs)
+            {
+                await SubscribeTradesAsync(instrument, session, static _ => { }, cancellationToken).ConfigureAwait(false);
+            }
+
+            var symbols = subs.Select(s => s.Instrument.InstrumentId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            _onMarketDataReconnect?.Invoke(symbols);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

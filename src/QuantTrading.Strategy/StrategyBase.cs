@@ -339,22 +339,61 @@ public abstract class StrategyBase : IStrategy
 
     internal void RestoreSignalPosition(int netQuantity, decimal avgEntryPrice)
     {
-        _currentContracts = netQuantity;
-        _marketPosition = netQuantity switch
+        RestorePositionSnapshot(new StrategyPositionSnapshot(
+            netQuantity,
+            avgEntryPrice,
+            EntryTimestampNs: null,
+            EntryBarIndex: -1,
+            StopLossPoints: 0,
+            ProfitTargetPoints: 0,
+            TrailingStopPoints: 0,
+            PeakFavorablePrice: 0,
+            TroughFavorablePrice: 0,
+            RestoredPositionPending: netQuantity != 0));
+    }
+
+    internal StrategyPositionSnapshot ExportPositionSnapshot()
+    {
+        return new StrategyPositionSnapshot(
+            _currentContracts,
+            _entryPrice,
+            _entryBarIndex >= 0 && _dataSeries.Length > 0 && Data1.Count > 0
+                ? Data1.BarAtIndex(_entryBarIndex).EndTimestamp.Value
+                : null,
+            _entryBarIndex,
+            _stopLossPoints,
+            _profitTargetPoints,
+            _trailingStopPoints,
+            _peakFavorablePrice,
+            _troughFavorablePrice,
+            _restoredPositionPending);
+    }
+
+    internal void RestorePositionSnapshot(StrategyPositionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        _currentContracts = snapshot.NetQuantity;
+        _marketPosition = snapshot.NetQuantity switch
         {
             > 0 => 1,
             < 0 => -1,
             _ => 0,
         };
-        if (netQuantity == 0)
+        if (snapshot.NetQuantity == 0)
         {
             _entryPrice = 0m;
             OnFlat();
             return;
         }
 
-        _entryPrice = avgEntryPrice;
-        _restoredPositionPending = true;
+        _entryPrice = snapshot.AvgEntryPrice;
+        _entryBarIndex = snapshot.EntryBarIndex;
+        _stopLossPoints = snapshot.StopLossPoints;
+        _profitTargetPoints = snapshot.ProfitTargetPoints;
+        _trailingStopPoints = snapshot.TrailingStopPoints;
+        _peakFavorablePrice = snapshot.PeakFavorablePrice;
+        _troughFavorablePrice = snapshot.TroughFavorablePrice;
+        _restoredPositionPending = snapshot.RestoredPositionPending;
         TryApplyRestoredEntryTracking();
     }
 

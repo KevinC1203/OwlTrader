@@ -23,6 +23,7 @@
     <ProjectReference Include="..\QuantTrading.Domain\QuantTrading.Domain.csproj" />
     <ProjectReference Include="..\QuantTrading.Execution\QuantTrading.Execution.csproj" />
     <ProjectReference Include="..\QuantTrading.Portfolio\QuantTrading.Portfolio.csproj" />
+    <ProjectReference Include="..\QuantTrading.Risk\QuantTrading.Risk.csproj" />
     <ProjectReference Include="..\QuantTrading.Strategy\QuantTrading.Strategy.csproj" />
     <ProjectReference Include="..\QuantTrading.TradingCalendar\QuantTrading.TradingCalendar.csproj" />
   </ItemGroup>

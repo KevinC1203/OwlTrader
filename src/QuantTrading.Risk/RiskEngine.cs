@@ -15,6 +15,7 @@ public sealed class RiskEngine : IRiskEngine
     private readonly Queue<long> _orderRateTimestampsNs = new();
     private bool _tradingEnabled = true;
     private string? _disabledReason;
+    private readonly KillSwitchState _killSwitch = new();
 
     public RiskEngine(
         TradingCache cache,
@@ -49,18 +50,29 @@ public sealed class RiskEngine : IRiskEngine
         _marginProvider = marginProvider;
     }
 
+    public KillSwitchState KillSwitch => _killSwitch;
+
+    public bool TradingEnabled => _tradingEnabled;
+
+    public string? DisabledReason => _disabledReason;
+
     public RiskCheckResult ValidateOrder(OrderRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         var now = _clock();
-        if (!_tradingEnabled)
-        {
-            return RiskCheckResult.Reject("KILL_SWITCH", _disabledReason ?? "Trading disabled.", now);
-        }
-
         var accountId = request.AccountId ?? new AccountId("default");
         var limits = _limitsProvider.GetLimits(accountId);
+        if (!_tradingEnabled)
+        {
+            if (IsKillSwitchFlattenOrder(request)
+                && IsReduceOnlyOrder(GetSignedPosition(accountId, request.InstrumentId), request.Side, request.Quantity.Value))
+            {
+                return RiskCheckResult.Accept(now);
+            }
+
+            return RiskCheckResult.Reject("KILL_SWITCH", _disabledReason ?? "Trading disabled.", now);
+        }
         var signedPosition = GetSignedPosition(accountId, request.InstrumentId);
         if (IsDailyLossBreached(accountId, limits, _cache) && !IsReduceOnlyOrder(signedPosition, request.Side, request.Quantity.Value))
         {
@@ -125,13 +137,34 @@ public sealed class RiskEngine : IRiskEngine
     {
         _tradingEnabled = true;
         _disabledReason = null;
+        _killSwitch.Reset();
     }
 
     public void DisableTrading(string reason)
     {
+        TripKillSwitch(reason);
+    }
+
+    public void TripKillSwitch(string reason, bool recordKillSwitchState = true)
+    {
         _disabledReason = reason;
         _tradingEnabled = false;
+        if (recordKillSwitchState)
+        {
+            _killSwitch.Trip(reason);
+        }
     }
+
+    public bool IsEntryOrder(OrderRequest request) =>
+        !IsReduceOnlyOrder(
+            GetSignedPosition(request.AccountId ?? new AccountId("default"), request.InstrumentId),
+            request.Side,
+            request.Quantity.Value);
+
+    private static bool IsKillSwitchFlattenOrder(OrderRequest request) =>
+        request.Tags is not null
+        && request.Tags.TryGetValue(KillSwitchFlattenService.FlattenOrderTag, out var v)
+        && string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
 
     public RiskCheckResult ValidateCancelOrder(OrderId orderId)
     {

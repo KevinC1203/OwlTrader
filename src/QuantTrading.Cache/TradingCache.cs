@@ -52,6 +52,8 @@ public sealed class TradingCache
     public IReadOnlyList<Position> GetPositions(AccountId accountId) =>
         _positions.Values.Where(p => p.AccountId == accountId).ToList();
 
+    public IReadOnlyList<Position> GetAllPositions() => [.. _positions.Values];
+
     public void SetAccount(AccountSnapshot account)
     {
         ArgumentNullException.ThrowIfNull(account);

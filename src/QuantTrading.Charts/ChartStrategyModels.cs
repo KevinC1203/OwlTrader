@@ -27,6 +27,22 @@ public sealed class ChartVirtualPositionDto
     public int NetQuantity { get; set; }
 
     public decimal AvgEntryPrice { get; set; }
+
+    public long? EntryTimestampNs { get; set; }
+
+    public int EntryBarIndex { get; set; } = -1;
+
+    public double StopLossPoints { get; set; }
+
+    public double ProfitTargetPoints { get; set; }
+
+    public double TrailingStopPoints { get; set; }
+
+    public double PeakFavorablePrice { get; set; }
+
+    public double TroughFavorablePrice { get; set; }
+
+    public bool RestoredPositionPending { get; set; }
 }
 
 public sealed class ChartStrategyEntry

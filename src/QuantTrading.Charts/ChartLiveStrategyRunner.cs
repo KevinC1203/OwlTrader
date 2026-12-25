@@ -43,6 +43,7 @@ public sealed class ChartLiveStrategyRunner : IDisposable
     private readonly object _gate = new();
     private readonly Task _orderPump;
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly Action<string>? _onPositionPersist;
     private ChartLiveStrategyState _state = ChartLiveStrategyState.Stopped;
     private string? _error;
     private string? _warning;
@@ -54,7 +55,8 @@ public sealed class ChartLiveStrategyRunner : IDisposable
         ChartStrategyEntry entry,
         StrategyLiveOrderRouter orderRouter,
         IStrategyContext context,
-        TaifexHolidayCalendar holidays)
+        TaifexHolidayCalendar holidays,
+        Action<string>? onPositionPersist = null)
     {
         _entryId = entryId;
         _strategy = strategy;
@@ -62,6 +64,7 @@ public sealed class ChartLiveStrategyRunner : IDisposable
         _orderRouter = orderRouter;
         _context = context;
         _holidays = holidays;
+        _onPositionPersist = onPositionPersist;
         var refs = entry.ReferenceSeries ?? [];
         var count = 1 + refs.Count;
         _seriesStores = new LiveBarSeriesStore[count];
@@ -104,6 +107,14 @@ public sealed class ChartLiveStrategyRunner : IDisposable
                 vp.AvgEntryPrice,
                 _strategy.CurrentContracts,
                 _strategy.EntryPrice);
+        }
+    }
+
+    public StrategyPositionSnapshot ExportPositionSnapshot()
+    {
+        lock (_gate)
+        {
+            return _strategy.ExportPositionSnapshot();
         }
     }
 
@@ -336,6 +347,8 @@ public sealed class ChartLiveStrategyRunner : IDisposable
                             _warning = string.Join(" ", errors);
                         }
                     }
+
+                    _onPositionPersist?.Invoke(_entryId);
                 }
                 catch (Exception ex)
                 {

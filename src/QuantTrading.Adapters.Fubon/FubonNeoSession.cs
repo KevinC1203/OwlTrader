@@ -91,6 +91,25 @@ public sealed class FubonNeoSession : IDisposable
         }
     }
 
+    public Task<bool> TryReconnectAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            Disconnect();
+            try
+            {
+                Connect();
+                EnsureRealtime();
+                return Task.FromResult(true);
+            }
+            catch
+            {
+                return Task.FromResult(false);
+            }
+        }
+    }
+
     public void Dispose() => Disconnect();
 
     public static string? NormalizeRealtimeWebSocketBaseUrl(string? configured) =>

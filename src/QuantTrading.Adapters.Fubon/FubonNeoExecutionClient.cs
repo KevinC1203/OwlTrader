@@ -16,6 +16,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private readonly IInstrumentSpecificationSource? _specifications;
     private readonly Func<TradingSessionKind> _sessionKind;
     private readonly Action<IExecutionIngressEvent> _postIngress;
+    private readonly FubonSdkTransientErrorRecovery _recovery;
 
     public FubonNeoExecutionClient(
         FubonNeoSession session,
@@ -24,7 +25,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         FubonNeoIngressRouter router,
         Action<IExecutionIngressEvent> postIngress,
         IInstrumentSpecificationSource? specifications = null,
-        Func<TradingSessionKind>? sessionKind = null)
+        Func<TradingSessionKind>? sessionKind = null,
+        Action<string>? onRecoveryCircuitTripped = null)
     {
         _session = session;
         _book = book;
@@ -35,6 +37,22 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         _sessionKind = sessionKind ?? (() => TradingSessionKind.Day);
         _orderBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedOrderRatePerSecond);
         _queryBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedAccountQueryRatePerSecond);
+        _recovery = new FubonSdkTransientErrorRecovery(
+            async ct =>
+            {
+                if (!await _session.TryReconnectAsync(ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                await ConnectAsync(ct).ConfigureAwait(false);
+                return true;
+            },
+            reason =>
+            {
+                _postIngress(new BrokerConnectionLostIngress(reason));
+                onRecoveryCircuitTripped?.Invoke(reason);
+            });
     }
 
     public Task ConnectAsync(CancellationToken cancellationToken)
@@ -192,9 +210,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
     private void OnSdkEvent(string code, string message)
     {
-        if (code is "300" or "302" or "303" or "304")
+        if (code is not ("300" or "301" or "302" or "303" or "304"))
+        {
+            return;
+        }
+
+        if (_recovery.IsCircuitOpen)
         {
             _postIngress(new BrokerConnectionLostIngress($"{code}:{message}"));
+            return;
         }
+
+        _recovery.ScheduleRecovery(code, message);
     }
 }

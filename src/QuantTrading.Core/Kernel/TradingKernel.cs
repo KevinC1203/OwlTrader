@@ -30,6 +30,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     private readonly List<IDisposable> _registrations = [];
     private bool _started;
     private bool _stopped;
+    private Action<string>? _brokerConnectionLost;
 
     private TradingKernel(
         TradingCoreEventLoop loop,
@@ -207,6 +208,9 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
 
     public void DetachStrategy() => _strategyHost.Detach();
 
+    public void SetBrokerConnectionLostHandler(Action<string> handler) =>
+        _brokerConnectionLost = handler ?? throw new ArgumentNullException(nameof(handler));
+
     public void Post<T>(T message)
         where T : notnull => _loop.Post(message);
 
@@ -314,7 +318,14 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
         _registrations.Add(_loop.Subscribe<BrokerConnectionLostIngress>(e =>
         {
             Execution.MarkAllWorkingOrdersUnknown();
-            RiskEngine.DisableTrading(e.Reason ?? "Broker connection lost (event 300).");
+            var reason = e.Reason ?? "Broker connection lost (event 300).";
+            if (_brokerConnectionLost is not null)
+            {
+                _brokerConnectionLost(reason);
+                return;
+            }
+
+            RiskEngine.DisableTrading(reason);
         }));
         _registrations.Add(_loop.Subscribe<OrderReconciliationEscalatedIngress>(e =>
             RiskEngine.DisableTrading(e.Reason)));

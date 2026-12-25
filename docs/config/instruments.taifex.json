@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-10.1",
+  "version": "2026-12-25.1",
   "exchange": "TAIFEX",
   "timezone": "Asia/Taipei",
   "contractCalendar": [
@@ -7,56 +7,56 @@
       "expiry": "202612",
       "lastTradingDay": "2026-12-16",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202701",
       "lastTradingDay": "2027-01-20",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202702",
       "lastTradingDay": "2027-02-17",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202703",
       "lastTradingDay": "2027-03-17",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202704",
       "lastTradingDay": "2027-04-21",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202706",
       "lastTradingDay": "2027-06-16",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202709",
-      "lastTradingDay": "2027-09-15",
+      "lastTradingDay": "2027-09-16",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     },
     {
       "expiry": "202712",
       "lastTradingDay": "2027-12-15",
       "lastDayClose": "13:30",
-      "verified": false
+      "verified": true
     }
   ],
   "products": [
     {
       "productCode": "TX",
       "name": "臺股期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 200,
       "currency": "TWD",
@@ -112,7 +112,7 @@
     {
       "productCode": "MTX",
       "name": "小型臺指期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 50,
       "currency": "TWD",
@@ -168,7 +168,7 @@
     {
       "productCode": "TMF",
       "name": "微型臺指期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 10,
       "currency": "TWD",
@@ -224,7 +224,7 @@
     {
       "productCode": "TE",
       "name": "電子期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 4000,
       "currency": "TWD",
@@ -280,7 +280,7 @@
     {
       "productCode": "ZEF",
       "name": "小型電子期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 500,
       "currency": "TWD",
@@ -336,7 +336,7 @@
     {
       "productCode": "TF",
       "name": "金融期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 1000,
       "currency": "TWD",
@@ -392,7 +392,7 @@
     {
       "productCode": "ZFF",
       "name": "小型金融期貨",
-      "verified": false,
+      "verified": true,
       "effectiveDate": "2026-12-10",
       "multiplier": 250,
       "currency": "TWD",

@@ -13,6 +13,7 @@ using Microsoft.Extensions.Hosting;
 using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.Risk.Alerts;
 using QuantTrading.Strategy;
 using QuantTrading.Strategy.Roslyn;
 using System.Text.Json.Serialization;
@@ -325,6 +326,79 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         app.MapGet("/api/runtime/status", () => WriteJson(runtime.GetStatus()));
         app.MapGet("/api/runtime/accounts", () => WriteJson(new { accounts = runtime.ListAccounts() }));
 
+        var riskAlerts = _desktop.RiskAlerts;
+        if (riskAlerts is not null)
+        {
+            app.MapGet("/api/risk/status", () => WriteJson(riskAlerts.GetRiskStatus()));
+
+            app.MapPost("/api/risk/kill-switch", async (HttpContext http, CancellationToken ct) =>
+            {
+                _ = ct;
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var action = doc.RootElement.TryGetProperty("action", out var act)
+                        ? act.GetString()
+                        : null;
+                    var reason = doc.RootElement.TryGetProperty("reason", out var r)
+                        ? r.GetString()
+                        : "Manual kill switch";
+                    if (string.Equals(action, "reset", StringComparison.OrdinalIgnoreCase))
+                    {
+                        riskAlerts.ResetKillSwitch();
+                        return WriteJson(riskAlerts.GetRiskStatus());
+                    }
+
+                    var flatten = riskAlerts.TripKillSwitch(reason ?? "Manual kill switch");
+                    return WriteJson(new
+                    {
+                        risk = riskAlerts.GetRiskStatus(),
+                        flatten = new
+                        {
+                            canceledOpenOrders = flatten.CanceledOpenOrders,
+                            flattenOrders = flatten.FlattenOrders.Count,
+                        },
+                    });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapGet("/api/alerts/settings", () => WriteJson(riskAlerts.LoadAlertsDocument()));
+
+            app.MapPut("/api/alerts/settings", async (HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    var body = await JsonSerializer.DeserializeAsync<AlertNotificationDocument>(
+                        http.Request.Body,
+                        JsonOptions,
+                        ct).ConfigureAwait(false) ?? new AlertNotificationDocument();
+                    riskAlerts.SaveAlertsDocument(body);
+                    return WriteJson(body);
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPost("/api/alerts/test", () =>
+            {
+                try
+                {
+                    riskAlerts.PublishTestAlert();
+                    return Results.Ok();
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+        }
+
         app.MapPut("/api/runtime/selected-account", async (HttpContext http, CancellationToken ct) =>
         {
             var body = await JsonSerializer.DeserializeAsync<SelectedAccountRequest>(http.Request.Body, JsonOptions, ct)
@@ -459,7 +533,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 parquetCatalog,
                 chartStrategies,
                 settings.ResolveInstrumentsPath(),
-                settings.Layout.HolidayCalendarPath);
+                Path.Combine(settings.Layout.RepoRoot, "docs", "config"));
         }
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));

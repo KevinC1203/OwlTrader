@@ -13,4 +13,6 @@ public sealed class DesktopHostServices
     public required INativeFileDialog FileDialog { get; init; }
 
     public MarketDataCatalogApplicationService? MarketData { get; init; }
+
+    public DesktopRiskAlertService? RiskAlerts { get; init; }
 }
