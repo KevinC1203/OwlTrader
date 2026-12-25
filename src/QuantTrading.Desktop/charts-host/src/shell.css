@@ -19,11 +19,59 @@ body,
 .owl-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--oac-bd, #343b48);
   background: var(--oac-panel, #171b23);
   flex: none;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.owl-nav__primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.owl-nav__trailing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.owl-nav__account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  color: var(--oac-mut, #9aa3b2);
+  white-space: nowrap;
+}
+
+.owl-nav__account select {
+  height: var(--oac-ctl-h, 28px);
+  min-width: 100px;
+  max-width: min(200px, 28vw);
+  padding: 0 8px;
+  border: 1px solid var(--oac-bd, #343b48);
+  border-radius: var(--oac-radius, 5px);
+  background: var(--oac-elev, #222833);
+  color: var(--oac-tx, #d9dfe8);
+  font: inherit;
+}
+
+.owl-nav__arm {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
 }
 
 .owl-brand {
@@ -74,12 +122,14 @@ body,
 }
 
 .owl-status {
-  margin-left: auto;
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--oac-mut, #9aa3b2);
-  max-width: 42%;
+  max-width: min(42%, 360px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: right;
 }
 
 .owl-main {
@@ -328,16 +378,6 @@ body,
 
 .owl-backtest-hub .owl-legacy-backtest {
   margin-top: 1rem;
-}
-
-.owl-chart-toolbar {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--oac-bd-soft, #2a3140);
-  background: var(--oac-panel, #171b23);
-  flex: none;
 }
 
 .owl-chart-workspace {
@@ -1550,19 +1590,7 @@ body,
 
 .owl-field input,
 .owl-field select,
-.owl-field textarea,
-.owl-chart-toolbar select,
-.owl-chart-toolbar input {
-  height: var(--oac-ctl-h, 28px);
-  padding: 0 8px;
-  border: 1px solid var(--oac-bd, #343b48);
-  border-radius: var(--oac-radius, 5px);
-  background: var(--oac-elev, #222833);
-  color: var(--oac-tx, #d9dfe8);
-  font: inherit;
-}
-
-.owl-chart-toolbar select {
+.owl-field textarea {
   height: var(--oac-ctl-h, 28px);
   padding: 0 8px;
   border: 1px solid var(--oac-bd, #343b48);

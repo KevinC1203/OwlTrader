@@ -84,7 +84,7 @@ Live start from the local directory refuses to run when required runtime/risk/br
 1. Launch OwlTrader Desktop. The chart host starts automatically.
 2. Fill login, instruments, and system settings in the shell. Save before starting Live.
 3. Use **啟動 Live** only after overlay products are verified and required files pass validation.
-4. Select the chart account in the chart toolbar.
+4. Select the chart account from the top navigation bar (far right).
 
 ## Known limits
 

@@ -711,7 +711,7 @@ function openSelectedChart(row?: LocalRow): void {
   chartExchange = row.exchange || (assetClassLabel(row.assetClass) === 'stock' ? 'TWSE' : 'TAIFEX');
   chartInterval = '1m';
   chartSession = 'regular';
-  applyChartToolbar();
+  applyChartSessionGlobal();
   if (chartDestroy) chartDestroy();
   showPage('chart');
 }
@@ -722,17 +722,7 @@ function chartOrderQty(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
 }
 
-function applyChartToolbar(): void {
-  const symbol = document.getElementById('chart-symbol') as HTMLInputElement | null;
-  const interval = document.getElementById('chart-interval') as HTMLSelectElement | null;
-  const session = document.getElementById('chart-session') as HTMLSelectElement | null;
-  if (symbol) symbol.value = chartSymbol;
-  if (interval) {
-    if ([...interval.options].some((o) => o.value === chartInterval)) {
-      interval.value = chartInterval;
-    }
-  }
-  if (session) session.value = chartSession;
+function applyChartSessionGlobal(): void {
   (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ = chartSession;
 }
 
@@ -982,7 +972,7 @@ async function saveSystem(): Promise<void> {
     riskDoc.maxOrderLots = numberOrNull(inputValue('sys-max-order')) ?? riskDoc.maxOrderLots;
     riskDoc.maxNetPositionLots = numberOrNull(inputValue('sys-max-net')) ?? riskDoc.maxNetPositionLots;
     chartSession = inputValue('sys-default-session') || chartSession;
-    applyChartToolbar();
+    applyChartSessionGlobal();
     await putText('/api/settings/runtime', JSON.stringify(runtimeDoc, null, 2));
     await putText('/api/settings/catalog', JSON.stringify(catalogDoc, null, 2));
     await putText('/api/settings/risk', JSON.stringify(riskDoc, null, 2));
@@ -1091,7 +1081,7 @@ function syncChartFromStrategy(entry: ChartStrategyEntry | null): void {
   chartSymbol = entry.instrumentId || chartSymbol;
   chartInterval = entry.barType || chartInterval;
   chartSession = entry.session === 'afterhours' ? 'afterhours' : entry.session === 'both' ? 'regular' : entry.session || chartSession;
-  applyChartToolbar();
+  applyChartSessionGlobal();
   if (!chartShellMounted || !chartWidgetReady) {
     return;
   }
@@ -1158,6 +1148,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   });
 
   let detachIntervalSync: (() => void) | undefined;
+  let detachSymbolSync: (() => void) | undefined;
+  applyChartSessionGlobal();
   const widget = createWidget(container, {
     feed,
     symbol: chartSymbol,
@@ -1194,8 +1186,12 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   detachIntervalSync = widget.on('interval', ({ interval }) => {
     if ((CHART_INTERVALS as readonly string[]).includes(interval)) {
       chartInterval = interval;
-      applyChartToolbar();
     }
+  });
+  detachSymbolSync = widget.on('symbol', ({ symbol, exchange }) => {
+    chartSymbol = symbol;
+    if (exchange) chartExchange = exchange;
+    void chartTradingUi?.refreshSnapshot();
   });
   const chart = widget.chart;
   chart.setTimezone('Asia/Taipei');
@@ -1214,6 +1210,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   chartWidgetTeardown = () => {
     detachIntervalSync?.();
     detachIntervalSync = undefined;
+    detachSymbolSync?.();
+    detachSymbolSync = undefined;
     syncTradingSnapshot = undefined;
     chartStrategyMarkers = undefined;
     chartWidgetReady = false;
@@ -1231,7 +1229,7 @@ async function mountChart(): Promise<void> {
   chartTickSize = cfg.tickSize;
   if (!chartSymbol) chartSymbol = cfg.symbol;
   if (!chartExchange) chartExchange = cfg.exchange;
-  applyChartToolbar();
+  applyChartSessionGlobal();
 
   if (chartShellMounted) {
     await enqueueMountChartWidget(container);
@@ -1269,14 +1267,6 @@ async function bootstrap(): Promise<void> {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
   });
   document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
-  document.getElementById('btn-chart-apply')?.addEventListener('click', () => {
-    chartSymbol = inputValue('chart-symbol') || chartSymbol;
-    chartInterval = inputValue('chart-interval') || '1m';
-    chartSession = inputValue('chart-session') || 'regular';
-    applyChartToolbar();
-    if (chartDestroy) chartDestroy();
-    void mountChart();
-  });
   document.getElementById('chart-account')?.addEventListener('change', () => {
     const value = (document.getElementById('chart-account') as HTMLSelectElement).value;
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = value;
