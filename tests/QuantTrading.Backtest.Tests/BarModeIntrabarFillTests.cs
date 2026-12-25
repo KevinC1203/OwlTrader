@@ -57,6 +57,69 @@ public sealed class BarModeIntrabarFillTests
     }
 
     [Fact]
+    public void REQ_Intrabar_AC05_BuyLimit_FillsAtLimit_NoAdverseSlippage()
+    {
+        var bar = MakeBar(0, open: 100m, high: 101m, low: 98.5m, close: 100m);
+        var intent = LimitIntent(StrategyOrderActionKind.Buy, 99m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(99m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC06_BuyLimit_GapOpen_FillsAtOpen()
+    {
+        var bar = MakeBar(0, open: 97m, high: 100m, low: 96.5m, close: 99m);
+        var intent = LimitIntent(StrategyOrderActionKind.Buy, 99m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(97m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC07_SellLimit_FillsAtLimit_NoAdverseSlippage()
+    {
+        var bar = MakeBar(0, open: 100m, high: 101.5m, low: 99m, close: 100m);
+        var intent = LimitIntent(StrategyOrderActionKind.ExitLong, 101m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(101m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC08_SellShortStop_AppliesSlippage()
+    {
+        var bar = MakeBar(0, open: 100m, high: 101m, low: 98m, close: 99m);
+        var intent = StopIntent(StrategyOrderActionKind.SellShort, 99m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(98.75m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC09_SellShortLimit_FillsAtLimit()
+    {
+        var bar = MakeBar(0, open: 100m, high: 101m, low: 99m, close: 100m);
+        var intent = LimitIntent(StrategyOrderActionKind.SellShort, 101m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(101m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC10_BuyToCoverStop_GapOpen_WithSlippage()
+    {
+        var bar = MakeBar(0, open: 103m, high: 104m, low: 102m, close: 103m);
+        var intent = StopIntent(StrategyOrderActionKind.ExitShort, 102m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(103.25m, price);
+    }
+
+    [Fact]
+    public void REQ_Intrabar_AC11_BuyToCoverLimit_GapOpen_FillsAtOpen()
+    {
+        var bar = MakeBar(0, open: 97m, high: 99m, low: 96.5m, close: 98m);
+        var intent = LimitIntent(StrategyOrderActionKind.ExitShort, 99m);
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
+        Assert.Equal(97m, price);
+    }
+
+    [Fact]
     public void REQ_Intrabar_AC04_ManagedStopLoss_FillsAtExactStop()
     {
         var bars = new[]
@@ -84,6 +147,15 @@ public sealed class BarModeIntrabarFillTests
             SlippagePerUnit = 50m,
             PointValueTwd = 200m,
         };
+
+    private static StrategyOrderIntent LimitIntent(StrategyOrderActionKind kind, decimal trigger) =>
+        new(kind, 1, null, UtcNs(0), StrategyOrderExecutionStyle.Limit, trigger);
+
+    private static StrategyOrderIntent StopIntent(StrategyOrderActionKind kind, decimal trigger) =>
+        new(kind, 1, null, UtcNs(0), StrategyOrderExecutionStyle.Stop, trigger);
+
+    private static UtcNanoseconds UtcNs(int index) =>
+        new(DateTimeOffset.UnixEpoch.AddMinutes(index + 1).ToUnixTimeMilliseconds() * 1_000_000L);
 
     private static Bar MakeBar(int index, decimal open, decimal high, decimal low, decimal close)
     {

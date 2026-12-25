@@ -215,21 +215,30 @@ public static partial class StrategyIndicators
             throw new ArgumentOutOfRangeException(nameof(period));
         }
 
-        if (data.Count < period * 2 + 2 + barsAgo)
+        var newest = barsAgo;
+        var oldestNeeded = newest + (period * 3);
+        if (data.Count <= oldestNeeded)
         {
             return new AdxValue(0, 0, 0);
         }
 
-        static double WilderSmooth(double previous, double current, int p) =>
-            previous - (previous / p) + current;
+        static double WilderSum(double previousSum, double current, int p) =>
+            previousSum - (previousSum / p) + current;
 
-        var lookback = barsAgo + period * 2 + 2;
-        double trSm = 0;
-        double plusDmSm = 0;
-        double minusDmSm = 0;
-        double adxSm = 0;
-        var dxSeeded = false;
-        for (var offset = lookback; offset >= barsAgo; offset--)
+        static double WilderAverage(double previousAvg, double current, int p) =>
+            ((previousAvg * (p - 1)) + current) / p;
+
+        double trSum = 0;
+        double plusDmSum = 0;
+        double minusDmSum = 0;
+        var trSamples = 0;
+        var dxSeed = new List<double>(period);
+        double adx = 0;
+        var adxReady = false;
+        double plusDi = 0;
+        double minusDi = 0;
+
+        for (var offset = oldestNeeded; offset >= newest; offset--)
         {
             var high = (double)data.High(offset);
             var low = (double)data.Low(offset);
@@ -242,45 +251,57 @@ public static partial class StrategyIndicators
             var mDm = down > up && down > 0 ? down : 0;
             var tr = Math.Max(high - low, Math.Max(Math.Abs(high - prevClose), Math.Abs(low - prevClose)));
 
-            if (offset == lookback)
+            if (trSamples < period)
             {
-                trSm = tr;
-                plusDmSm = pDm;
-                minusDmSm = mDm;
+                trSum += tr;
+                plusDmSum += pDm;
+                minusDmSum += mDm;
+                trSamples++;
                 continue;
             }
 
-            trSm = WilderSmooth(trSm, tr, period);
-            plusDmSm = WilderSmooth(plusDmSm, pDm, period);
-            minusDmSm = WilderSmooth(minusDmSm, mDm, period);
-            if (trSm == 0)
+            trSum = WilderSum(trSum, tr, period);
+            plusDmSum = WilderSum(plusDmSum, pDm, period);
+            minusDmSum = WilderSum(minusDmSum, mDm, period);
+
+            if (trSum == 0)
             {
                 continue;
             }
 
-            var plusDi = 100 * plusDmSm / trSm;
-            var minusDi = 100 * minusDmSm / trSm;
+            plusDi = 100 * plusDmSum / trSum;
+            minusDi = 100 * minusDmSum / trSum;
             var diSum = plusDi + minusDi;
             var dx = diSum == 0 ? 0 : 100 * Math.Abs(plusDi - minusDi) / diSum;
-            if (!dxSeeded)
+            dx = Math.Clamp(dx, 0, 100);
+
+            if (!adxReady)
             {
-                adxSm = dx;
-                dxSeeded = true;
+                dxSeed.Add(dx);
+                if (dxSeed.Count < period)
+                {
+                    continue;
+                }
+
+                adx = dxSeed.Average();
+                adxReady = true;
             }
             else
             {
-                adxSm = WilderSmooth(adxSm, dx, period);
+                adx = WilderAverage(adx, dx, period);
             }
+
+            adx = Math.Clamp(adx, 0, 100);
         }
 
-        if (!dxSeeded || trSm == 0)
+        if (!adxReady || trSum == 0)
         {
             return new AdxValue(0, 0, 0);
         }
 
-        var plusDiFinal = 100 * plusDmSm / trSm;
-        var minusDiFinal = 100 * minusDmSm / trSm;
-        return new AdxValue(adxSm, plusDiFinal, minusDiFinal);
+        plusDi = Math.Clamp(plusDi, 0, 100);
+        minusDi = Math.Clamp(minusDi, 0, 100);
+        return new AdxValue(adx, plusDi, minusDi);
     }
 
     public static double VWAP(BarSeries data) => VWAPAt(data, 0);

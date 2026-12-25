@@ -36,7 +36,30 @@ public sealed class StrategyBuiltinIndicatorsTests
         var rsi = StrategyIndicators.RSI(Series, 3);
         var seed = StrategyIndicators.RSIAt(Series, 3, 0);
         Assert.Equal(seed, rsi, 6);
-        Assert.InRange(rsi, 40d, 80d);
+        Assert.Equal(68.224_299_065_420_47, rsi, 2);
+    }
+
+    [Fact]
+    public void REQ_Indicators_AC06_Adx_BoundedAndWilder_Reference()
+    {
+        var uptrend = BuildTrendBars(80, 100m, highStep: 1.0m, lowStep: 0.5m);
+        var upSeries = new BarSeries(uptrend);
+        upSeries.SetCurrentIndex(uptrend.Length - 1);
+        var upAdx = StrategyIndicators.ADX(upSeries, 14);
+        Assert.InRange(upAdx.Adx, 0d, 100d);
+        Assert.True(upAdx.Adx >= 40d, $"uptrend ADX={upAdx.Adx}");
+
+        var choppy = BuildChoppyBars(80);
+        var chopSeries = new BarSeries(choppy);
+        chopSeries.SetCurrentIndex(choppy.Length - 1);
+        var chopAdx = StrategyIndicators.ADX(chopSeries, 14);
+        Assert.InRange(chopAdx.Adx, 0d, 100d);
+
+        var flat = BuildFlatRangeBars(40);
+        var flatSeries = new BarSeries(flat);
+        flatSeries.SetCurrentIndex(flat.Length - 1);
+        var flatAdx = StrategyIndicators.ADXAt(flatSeries, 2, 0);
+        Assert.Equal(0d, flatAdx.Adx, 2);
     }
 
     [Fact]
@@ -89,6 +112,46 @@ public sealed class StrategyBuiltinIndicatorsTests
         Assert.True(probe.Macd.Macd != 0 || probe.Macd.Signal != 0);
     }
 
+    private static Bar[] BuildTrendBars(int count, decimal start, decimal highStep, decimal lowStep)
+    {
+        var bars = new Bar[count];
+        for (var i = 0; i < count; i++)
+        {
+            var close = start + i;
+            bars[i] = MakeBar(
+                DateTimeOffset.UtcNow.AddMinutes(i),
+                open: close - 0.25m,
+                high: close + highStep,
+                low: close - lowStep,
+                close: close);
+        }
+
+        return bars;
+    }
+
+    private static Bar[] BuildChoppyBars(int count)
+    {
+        var bars = new Bar[count];
+        for (var i = 0; i < count; i++)
+        {
+            var close = 100m + (i % 2 == 0 ? 2m : -2m);
+            bars[i] = MakeBar(DateTimeOffset.UtcNow.AddMinutes(i), close, close, close, close);
+        }
+
+        return bars;
+    }
+
+    private static Bar[] BuildFlatRangeBars(int count)
+    {
+        var bars = new Bar[count];
+        for (var i = 0; i < count; i++)
+        {
+            bars[i] = MakeBar(DateTimeOffset.UtcNow.AddMinutes(i), 100m, 100.5m, 99.5m, 100m);
+        }
+
+        return bars;
+    }
+
     private static Bar[] BuildBars(int count, decimal start, decimal step)
     {
         var bars = new Bar[count];
@@ -101,16 +164,28 @@ public sealed class StrategyBuiltinIndicatorsTests
         return bars;
     }
 
-    private static Bar MakeBar(DateTimeOffset end, decimal close, decimal volume)
+    private static Bar MakeBar(
+        DateTimeOffset end,
+        decimal close,
+        decimal volume) =>
+        MakeBar(end, close - 0.5m, close + 1m, close - 1m, close, volume);
+
+    private static Bar MakeBar(
+        DateTimeOffset end,
+        decimal open,
+        decimal high,
+        decimal low,
+        decimal close,
+        decimal volume = 1m)
     {
         var ns = end.ToUnixTimeMilliseconds() * 1_000_000L;
         return new Bar
         {
             InstrumentId = new InstrumentId("TX"),
             BarType = BarAggregation.OneMinute,
-            Open = new Price(close - 0.5m),
-            High = new Price(close + 1m),
-            Low = new Price(close - 1m),
+            Open = new Price(open),
+            High = new Price(high),
+            Low = new Price(low),
             Close = new Price(close),
             Volume = new Quantity(volume),
             StartTimestamp = new UtcNanoseconds(ns - 60_000_000_000L),

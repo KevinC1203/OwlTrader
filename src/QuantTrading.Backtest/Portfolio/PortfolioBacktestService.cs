@@ -115,42 +115,25 @@ public sealed class PortfolioBacktestService
             })
             .ToList();
 
-        var allTrades = legs.SelectMany(l => l.Report.TradeList).ToList();
+        var mergedTrades = legs
+            .SelectMany(l => l.Report.TradeList)
+            .OrderBy(static t => t.ExitTimeUtc, StringComparer.Ordinal)
+            .ToList();
         var portfolioInitial = legs.Sum(l => l.InitialCapitalTwd);
-        var portfolioSummary = BacktestPerformanceReportCalculator.ComputeAllClosedTradeSummary(
-            new BarModeBacktestResult
-            {
-                Fills = [],
-                RealizedPnL = legs.Sum(l => l.Report.All.TotalNetProfitTwd),
-                TotalFees = legs.Sum(l => l.Report.All.TotalCommissionTwd),
-                Warnings = [],
-            },
-            legs[0].Data1,
-            portfolioInitial,
-            legs[0].Report.Header.PointValueTwd,
-            legs[0].Report.Header.SlippagePerUnit);
-
-        portfolioSummary = new BacktestPerformanceSummaryBucket
-        {
-            TotalNetProfitTwd = legs.Sum(l => l.Report.All.TotalNetProfitTwd),
-            GrossProfitTwd = legs.Sum(l => l.Report.All.GrossProfitTwd),
-            GrossLossTwd = legs.Sum(l => l.Report.All.GrossLossTwd),
-            ProfitFactor = ComputePortfolioProfitFactor(legs),
-            TotalTrades = legs.Sum(l => l.Report.All.TotalTrades),
-            WinningTrades = legs.Sum(l => l.Report.All.WinningTrades),
-            LosingTrades = legs.Sum(l => l.Report.All.LosingTrades),
-            EvenTrades = legs.Sum(l => l.Report.All.EvenTrades),
-            WinRatePercent = WeightedWinRate(legs),
-            MaxDrawdownTwd = combinedEquity.Count == 0 ? 0m : combinedEquity.Max(static p => -p.DrawdownTwd),
-            MaxDrawdownPercent = combinedEquity.Count == 0
-                ? 0d
-                : combinedEquity.Max(static p => p.DrawdownPercent),
-            ReturnOnMaxDrawdown = ComputeRomad(legs.Sum(l => l.Report.All.TotalNetProfitTwd), combinedEquity),
-            SharpeRatio = ComputeDailySharpe(combinedEquity),
-            TotalCommissionTwd = legs.Sum(l => l.Report.All.TotalCommissionTwd),
-        };
-
+        var portfolioSummary = BacktestPerformanceReportCalculator.SummarizeRoundTripTrades(
+            mergedTrades,
+            portfolioInitial);
         var totalNet = legs.Sum(l => l.Report.All.TotalNetProfitTwd);
+        portfolioSummary.MaxDrawdownTwd = combinedEquity.Count == 0
+            ? 0m
+            : combinedEquity.Max(static p => -p.DrawdownTwd);
+        portfolioSummary.MaxDrawdownPercent = combinedEquity.Count == 0
+            ? 0d
+            : combinedEquity.Max(static p => p.DrawdownPercent);
+        portfolioSummary.ReturnOnMaxDrawdown = ComputeRomad(totalNet, combinedEquity);
+        portfolioSummary.SharpeRatio = ComputeDailySharpe(combinedEquity);
+        portfolioSummary.SortinoRatio = ComputeDailySortino(combinedEquity);
+
         var breakdown = legs.Select(l => new PortfolioLegBreakdown
         {
             Label = l.Label,
@@ -166,7 +149,6 @@ public sealed class PortfolioBacktestService
 
         var labels = legs.Select(l => l.Label).ToArray();
         var corr = BuildCorrelationMatrix(legs, labels);
-        _ = allTrades;
 
         return new PortfolioBacktestReport
         {
@@ -177,30 +159,6 @@ public sealed class PortfolioBacktestService
             CorrelationLabels = labels,
             CorrelationMatrix = corr,
         };
-    }
-
-    private static double ComputePortfolioProfitFactor(IReadOnlyList<PortfolioLegBacktestResult> legs)
-    {
-        var gp = legs.Sum(l => l.Report.All.GrossProfitTwd);
-        var gl = legs.Sum(l => l.Report.All.GrossLossTwd);
-        if (gl == 0m)
-        {
-            return gp > 0m ? double.PositiveInfinity : 0d;
-        }
-
-        return (double)(gp / Math.Abs(gl));
-    }
-
-    private static double WeightedWinRate(IReadOnlyList<PortfolioLegBacktestResult> legs)
-    {
-        var trades = legs.Sum(l => l.Report.All.TotalTrades);
-        if (trades == 0)
-        {
-            return 0d;
-        }
-
-        var wins = legs.Sum(l => l.Report.All.WinningTrades);
-        return (double)wins / trades * 100d;
     }
 
     private static double ComputeRomad(decimal totalNet, IReadOnlyList<BacktestEquityCurvePoint> equity)
@@ -341,26 +299,38 @@ public sealed class PortfolioBacktestService
         return num / Math.Sqrt(denX * denY);
     }
 
-    private static double ComputeDailySharpe(IReadOnlyList<BacktestEquityCurvePoint> equity)
+    private static List<double> DailyEquityReturns(IReadOnlyList<BacktestEquityCurvePoint> equity)
     {
-        if (equity.Count < 3)
+        if (equity.Count < 2)
         {
-            return 0d;
+            return [];
         }
 
-        var ordered = equity.OrderBy(static p => p.TimeUtc, StringComparer.Ordinal).ToList();
-        var returns = new List<double>();
-        for (var i = 1; i < ordered.Count; i++)
+        var byDay = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var point in equity.OrderBy(static p => p.TimeUtc, StringComparer.Ordinal))
         {
-            var prev = ordered[i - 1].EquityTwd;
-            if (prev == 0m)
+            var day = point.TimeUtc.Length >= 10 ? point.TimeUtc[..10] : point.TimeUtc;
+            byDay[day] = point.EquityTwd;
+        }
+
+        var returns = new List<double>();
+        decimal? prev = null;
+        foreach (var equityValue in byDay.Values)
+        {
+            if (prev is { } p && p != 0m)
             {
-                continue;
+                returns.Add((double)((equityValue - p) / p));
             }
 
-            returns.Add((double)((ordered[i].EquityTwd - prev) / prev));
+            prev = equityValue;
         }
 
+        return returns;
+    }
+
+    private static double ComputeDailySharpe(IReadOnlyList<BacktestEquityCurvePoint> equity)
+    {
+        var returns = DailyEquityReturns(equity);
         if (returns.Count < 2)
         {
             return 0d;
@@ -370,5 +340,29 @@ public sealed class PortfolioBacktestService
         var variance = returns.Sum(r => (r - mean) * (r - mean)) / (returns.Count - 1);
         var std = Math.Sqrt(variance);
         return std == 0d ? 0d : mean / std * Math.Sqrt(252d);
+    }
+
+    private static double ComputeDailySortino(IReadOnlyList<BacktestEquityCurvePoint> equity)
+    {
+        var returns = DailyEquityReturns(equity);
+        if (returns.Count < 2)
+        {
+            return 0d;
+        }
+
+        var mean = returns.Average();
+        var downside = returns.Where(static r => r < 0).Select(static r => r * r).ToArray();
+        if (downside.Length == 0)
+        {
+            return mean > 0 ? double.PositiveInfinity : 0d;
+        }
+
+        var downsideDev = Math.Sqrt(downside.Average());
+        if (downsideDev < 1e-12)
+        {
+            return mean > 0 ? double.PositiveInfinity : 0d;
+        }
+
+        return mean / downsideDev * Math.Sqrt(252d);
     }
 }

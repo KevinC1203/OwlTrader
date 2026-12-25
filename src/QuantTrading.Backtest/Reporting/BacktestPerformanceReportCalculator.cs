@@ -26,6 +26,23 @@ public static class BacktestPerformanceReportCalculator
     /// <summary>
     /// Closed round-trip summary aligned with the backtest performance report (excludes open-position entry fees from net P&amp;L).
     /// </summary>
+    public static BacktestPerformanceSummaryBucket SummarizeRoundTripTrades(
+        IReadOnlyList<BacktestRoundTripTradeRow> trades,
+        decimal initialCapitalTwd)
+    {
+        var ordered = trades.OrderBy(static t => t.ExitTimeUtc, StringComparer.Ordinal).ToList();
+        decimal cumulative = 0m;
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            cumulative += ordered[i].NetProfitTwd;
+            ordered[i].TradeNumber = i + 1;
+            ordered[i].CumulativeNetProfitTwd = cumulative;
+        }
+
+        var equity = BuildEquityCurve(ordered, initialCapitalTwd);
+        return SummarizeBucket(ordered, equity, initialCapitalTwd);
+    }
+
     public static BacktestPerformanceSummaryBucket ComputeAllClosedTradeSummary(
         BarModeBacktestResult result,
         IReadOnlyList<Bar> data1,

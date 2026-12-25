@@ -95,8 +95,7 @@ public static class BarModeIntrabarFillMatcher
             return false;
         }
 
-        var limitRaw = open < trigger ? open : trigger;
-        fillPrice = limitRaw + slip;
+        fillPrice = open < trigger ? open : trigger;
         return true;
     }
 
@@ -128,8 +127,7 @@ public static class BarModeIntrabarFillMatcher
             return false;
         }
 
-        var limitRaw = open > trigger ? open : trigger;
-        fillPrice = limitRaw - slip;
+        fillPrice = open > trigger ? open : trigger;
         return true;
     }
 }

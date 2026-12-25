@@ -346,9 +346,9 @@ public BarSeries Data(int oneBasedIndex);  // 1 = 主商品，2/3 = 參考序列
 | --- | --- | --- |
 | **Market**（`Buy` 等） | 棒收盤後 | `Close ± slippage`（買加、賣減） |
 | **Stop** 買/回補 | `High >= stop` | 若 `Open > stop`（跳空）：`Open + slip`；否則 `stop + slip` |
-| **Limit** 買/回補 | `Low <= limit` | 跳空有利：`Open + slip`；否則 `limit + slip` |
+| **Limit** 買/回補 | `Low <= limit` | 跳空有利：`min(Open, limit)`；否則 **`limit`**（不套用不利滑價） |
 | **Stop** 賣/做空 | `Low <= stop` | 跳空：`Open - slip`；否則 `stop - slip` |
-| **Limit** 賣/做空 | `High >= limit` | 跳空：`Open - slip`；否則 `limit - slip` |
+| **Limit** 賣/做空 | `High >= limit` | 跳空有利：`max(Open, limit)`；否則 **`limit`**（不套用不利滑價） |
 
 滑價 `slippage` 價格點 = UI／請求之 `SlippagePerUnit / PointValueTwd`。
 
