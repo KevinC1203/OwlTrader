@@ -6,6 +6,7 @@ import { emptyTradingSnapshot } from './tradingSnapshot';
 import { apiBase, getJson } from './settingsApi';
 import type { ActiveContractDto, SymbolDto } from './symbolSettingsPage';
 import { effectiveDisplayName } from './chartSymbolDisplay';
+import { isChartTradingArmed } from './chartTradingArmed';
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { mountStrategyListPanel } from './strategyListPanel';
 import {
@@ -900,7 +901,11 @@ export function mountChartTradingUi(
     const closeSide = side === 'LONG' ? 'SELL' : 'BUY';
     const row = snapshot.positions.find((p) => p.symbol === symbol);
     const qty = row?.qty ?? 1;
-    if (!globalThis.confirm(`以市價平倉 ${symbol}（${qty} 口）？`)) return;
+    if (!isChartTradingArmed()) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '請先勾選「啟用圖表下單」後再平倉';
+      return;
+    }
     try {
       await orderFeed.place({
         symbol,
@@ -948,7 +953,11 @@ export function mountChartTradingUi(
       orderMsg.textContent = '範圍市價不可使用 ROD';
       return;
     }
-    if (!(await globalThis.confirm('送出這筆委託？'))) return;
+    if (!isChartTradingArmed()) {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '請先勾選「啟用圖表下單」後再送出委託';
+      return;
+    }
     try {
       await orderFeed.place({
         symbol: ctx.getSymbol(),

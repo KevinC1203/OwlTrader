@@ -12,6 +12,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantTrading.Application;
+using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Charts.Logging;
@@ -38,6 +39,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly SymbolSettingsStore? _symbolSettings;
     private readonly BrokerSymbolCatalogService? _brokerCatalog;
     private readonly IRuntimeLogSink _runtimeLogs;
+    private readonly ChartMarketDepthCache _marketDepth;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -51,7 +53,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         DesktopHostServices? desktop = null,
         SymbolSettingsStore? symbolSettings = null,
         BrokerSymbolCatalogService? brokerCatalog = null,
-        IRuntimeLogSink? runtimeLogs = null)
+        IRuntimeLogSink? runtimeLogs = null,
+        ChartMarketDepthCache? marketDepth = null)
     {
         _read = read;
         _trade = trade;
@@ -63,6 +66,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _symbolSettings = symbolSettings;
         _brokerCatalog = brokerCatalog;
         _runtimeLogs = runtimeLogs ?? new RuntimeLogStore();
+        _marketDepth = marketDepth ?? new ChartMarketDepthCache();
     }
 
     public IRuntimeLogSink RuntimeLogs => _runtimeLogs;
@@ -318,6 +322,52 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 fills = snapshot.Fills,
                 syncWarning = snapshot.SyncWarning,
             });
+        });
+
+        app.MapGet("/api/marketdata/depth", (HttpContext http) =>
+        {
+            var symbol = http.Request.Query["symbol"].ToString();
+            if (string.IsNullOrWhiteSpace(symbol))
+            {
+                return Results.BadRequest("symbol is required.");
+            }
+
+            var dto = ResolveDepth(symbol);
+            return WriteJson(dto ?? new ChartMarketDepthDto(0, [], [], 0));
+        });
+
+        app.MapGet("/api/stream/depth", async (HttpContext http, CancellationToken ct) =>
+        {
+            var symbol = http.Request.Query["symbol"].ToString();
+            var exchange = http.Request.Query["exchange"].ToString();
+            var session = string.IsNullOrWhiteSpace(http.Request.Query["session"]) ? "regular" : http.Request.Query["session"].ToString();
+            if (string.IsNullOrWhiteSpace(symbol))
+            {
+                return Results.BadRequest("symbol is required.");
+            }
+
+            await EnsureDepthSubscriptionAsync(symbol, exchange, session, ct).ConfigureAwait(false);
+
+            http.Response.Headers.ContentType = "text/event-stream";
+            http.Response.Headers.CacheControl = "no-cache";
+            await http.Response.StartAsync(ct).ConfigureAwait(false);
+
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    var dto = ResolveDepth(symbol) ?? new ChartMarketDepthDto(0, [], [], 0);
+                    var json = JsonSerializer.Serialize(dto, JsonOptions);
+                    await http.Response.WriteAsync($"data: {json}\n\n", ct).ConfigureAwait(false);
+                    await http.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+                    await Task.Delay(300, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            return Results.Empty;
         });
 
         app.MapGet("/api/stream/bars", async (HttpContext http, CancellationToken ct) =>
@@ -1084,6 +1134,82 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 : dialog.OpenFile(body?.Title, body?.Filter);
             return WriteJson(new { path });
         });
+    }
+
+    private ChartMarketDepthDto? ResolveDepth(string symbol)
+    {
+        var direct = _marketDepth.TryGet(symbol);
+        if (direct is not null)
+        {
+            return direct;
+        }
+
+        if (_symbolSettings is not null)
+        {
+            try
+            {
+                var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                    _symbolSettings,
+                    symbol,
+                    DateTimeOffset.UtcNow);
+                if (!string.IsNullOrWhiteSpace(brokerId))
+                {
+                    var mapped = _marketDepth.TryGet(brokerId);
+                    if (mapped is not null)
+                    {
+                        return mapped;
+                    }
+                }
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        var kernel = _desktop?.Runtime?.Trading.TryGetActiveKernel();
+        var quote = kernel?.MarketData.GetLastQuote(new InstrumentId(symbol));
+        if (quote is not null)
+        {
+            var mid = (quote.BidPrice.Value + quote.AskPrice.Value) / 2m;
+            return new ChartMarketDepthDto(
+                mid,
+                [new ChartMarketDepthLevelDto(quote.BidPrice.Value, quote.BidSize.Value)],
+                [new ChartMarketDepthLevelDto(quote.AskPrice.Value, quote.AskSize.Value)],
+                quote.ReceiveTimestamp.Value / 1_000_000_000L);
+        }
+
+        var bar = kernel?.MarketData.GetLastBar(new InstrumentId(symbol), BarAggregation.OneMinute);
+        if (bar is not null)
+        {
+            var close = bar.Close.Value;
+            return new ChartMarketDepthDto(close, [], [], bar.EndTimestamp.Value / 1_000_000_000L);
+        }
+
+        return null;
+    }
+
+    private async Task EnsureDepthSubscriptionAsync(string symbol, string exchange, string session, CancellationToken ct)
+    {
+        _ = exchange;
+        var marketData = _desktop?.MarketData;
+        if (marketData is null || !marketData.IsQuoteSessionActive)
+        {
+            return;
+        }
+
+        try
+        {
+            var brokerId = _symbolSettings is null
+                ? null
+                : SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                    _symbolSettings,
+                    symbol,
+                    DateTimeOffset.UtcNow);
+            await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+        }
     }
 
     public async ValueTask DisposeAsync()

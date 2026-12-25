@@ -1,4 +1,5 @@
 import { darkTheme, type SeriesMarkers } from 'openalgo-charts';
+import { validatePrice } from 'openalgo-charts/trade';
 import {
   createWidget,
   applyTokens,
@@ -8,10 +9,14 @@ import {
 } from 'openalgo-charts/widget';
 import 'openalgo-charts/indicators';
 import { OrderEngine } from 'openalgo-charts/trade';
-import type { TradingOrder, TradingPosition, TradingSyncPayload } from 'openalgo-charts';
+import { mountChartOnChartTrading, type ChartOnChartTradingHandle } from './chartOnChartTrading';
+import { owlChartWidgetTranslator } from './chartWidgetTranslate';
+import { isChartTradingArmed, requireChartTradingArmed } from './chartTradingArmed';
+import { showChartTradingToast } from './chartTradingToast';
+import type { ChartOrderDefaults } from './chartOnChartTrading';
 import { OwlTraderDataFeed } from './owlTraderDataFeed';
 import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
-import type { ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
+import type { TradingSnapshot } from './tradingSnapshot';
 import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi';
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
@@ -53,6 +58,7 @@ let chartDestroy: (() => void) | undefined;
 let chartTradingUi: ChartTradingUiHandle | undefined;
 let chartTickSize = 1;
 let syncTradingSnapshot: ((snapshot: TradingSnapshot) => void) | undefined;
+let chartOnChartTrading: ChartOnChartTradingHandle | undefined;
 let selectedProductIndex = 0;
 let selectedRemoteIndex = 0;
 let selectedLocalIndex = 0;
@@ -733,6 +739,25 @@ function chartOrderQty(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
 }
 
+function setChartOrderQty(qty: number): void {
+  const input = document.getElementById('oe-qty') as HTMLInputElement | null;
+  if (input) input.value = String(qty);
+}
+
+function readOrderDefaults(): ChartOrderDefaults {
+  const tif = (document.getElementById('oe-tif') as HTMLSelectElement | null)?.value ?? 'DAY';
+  return {
+    sessionOverride: (document.getElementById('oe-session') as HTMLSelectElement | null)?.value,
+    futOptOrderType: (document.getElementById('oe-ordertype') as HTMLSelectElement | null)?.value,
+    timeInForce: tif === 'DAY' ? 'DAY' : tif === 'IOC' ? 'IOC' : 'FOK',
+    stockLotKind: (document.getElementById('oe-stock-lot') as HTMLSelectElement | null)?.value,
+  };
+}
+
+function chartWorkspaceRoot(): HTMLElement {
+  return (document.getElementById('chart-workspace') as HTMLElement | null) ?? document.body;
+}
+
 function applyChartSessionGlobal(): void {
   (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ = chartSession;
 }
@@ -1110,28 +1135,6 @@ function syncChartFromStrategy(entry: ChartStrategyEntry | null): void {
   if (container) void enqueueMountChartWidget(container);
 }
 
-function mapSnapshot(snapshot: TradingSnapshot): TradingSyncPayload {
-  const orders: TradingOrder[] = snapshot.orders.map((o: ChartOrderRow) => ({
-    id: o.id,
-    type: o.type === 'LIMIT' || o.type === 'MARKET' ? 'limit' : 'stop',
-    side: o.side === 'BUY' ? 'buy' : 'sell',
-    price: o.price ?? 0,
-    size: o.qty,
-    draggable: false,
-    readOnly: true,
-  }));
-  const positions: TradingPosition[] = snapshot.positions
-    .filter((p: ChartPositionRow) => p.side !== 'FLAT' && p.qty > 0)
-    .map((p: ChartPositionRow, index: number) => ({
-      id: `${p.symbol}-${index}`,
-      side: p.side === 'LONG' ? 'long' : 'short',
-      entryPrice: p.avgPrice,
-      size: p.qty,
-      pnlText: p.unrealizedPnl !== undefined ? String(p.unrealizedPnl) : undefined,
-    }));
-  return { orders, positions };
-}
-
 function enqueueMountChartWidget(container: HTMLElement): Promise<void> {
   chartWidgetMountChain = chartWidgetMountChain.then(() => mountChartWidget(container));
   return chartWidgetMountChain;
@@ -1143,6 +1146,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   chartWidgetTeardown = undefined;
   chartSymbolDisplayUi?.destroy();
   chartSymbolDisplayUi = undefined;
+  chartOnChartTrading?.destroy();
+  chartOnChartTrading = undefined;
   syncTradingSnapshot = undefined;
   chartStrategyMarkers = undefined;
 
@@ -1150,20 +1155,15 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   chartTickSize = cfg.tickSize;
   const feed = new OwlTraderDataFeed();
   const orderFeed = new OwlTraderOrderFeed();
-  const armed = (document.getElementById('chart-armed') as HTMLInputElement | null)?.checked === true
-    || (globalThis as { __OWL_CHART_ARMED__?: boolean }).__OWL_CHART_ARMED__ === true;
   const mode =
     (globalThis as { __OWL_CHART_TRADE_MODE__?: 'live' | 'analyzer' }).__OWL_CHART_TRADE_MODE__ ?? 'analyzer';
 
   const engine = new OrderEngine({
     feed: orderFeed,
     mode,
-    armed,
+    armed: isChartTradingArmed(),
     constraints: { tickSize: cfg.tickSize },
-    gate: async () => {
-      if ((document.getElementById('chart-armed') as HTMLInputElement | null)?.checked) return true;
-      return globalThis.confirm('Place this order? (Chart trading gate)');
-    },
+    gate: async () => requireChartTradingArmed(chartWorkspaceRoot()),
     features: {
       modify: () => true,
       bracket: () => false,
@@ -1185,23 +1185,49 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     branding: false,
     statusline: false,
     legendOffset: chartLegendOffsetPx(),
+    tradingMode: mode,
+    tradingLocked: () => !isChartTradingArmed(),
+    translate: owlChartWidgetTranslator(),
     onOrder: (request) => {
+      const workspace = chartWorkspaceRoot();
+      if (!requireChartTradingArmed(workspace)) return;
       const qty = chartOrderQty();
+      const defaults = readOrderDefaults();
+      const duration = (defaults.timeInForce ?? 'DAY').toLowerCase() as 'day' | 'ioc' | 'fok';
+      if (request.type === 'SL') {
+        showChartTradingToast(workspace, '停損單尚未支援，請使用限價或市價', 'error');
+        return;
+      }
+      const place = (type: 'MARKET' | 'LIMIT', price?: number) =>
+        orderFeed
+          .place({
+            symbol: chartSymbol,
+            exchange: chartExchange,
+            side: request.side,
+            type,
+            qty,
+            price,
+            product: 'NRML',
+            duration,
+            mode,
+            sessionOverride: defaults.sessionOverride,
+            futOptOrderType: defaults.futOptOrderType,
+            stockLotKind: /^\d+$/.test(chartSymbol) ? defaults.stockLotKind : undefined,
+          })
+          .then(() => {
+            showChartTradingToast(workspace, '委託已送出', 'ok');
+            return chartTradingUi?.refreshSnapshot();
+          })
+          .catch((err) => showChartTradingToast(workspace, String(err), 'error'));
+
       if (request.type === 'MARKET') {
-        void engine.placeMarket(chartSymbol, request.side, qty, { exchange: chartExchange, product: 'NRML' });
+        void place('MARKET');
         return;
       }
 
       if (request.type === 'LIMIT' && request.price !== null) {
-        void engine.placeOrder({
-          symbol: chartSymbol,
-          exchange: chartExchange,
-          side: request.side,
-          type: 'LIMIT',
-          qty,
-          price: request.price,
-          product: 'NRML',
-        });
+        const snapped = validatePrice(request.price, { tickSize: chartTickSize });
+        void place('LIMIT', snapped.price ?? request.price);
       }
     },
   });
@@ -1223,19 +1249,32 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   detachSymbolSync = widget.on('symbol', ({ symbol, exchange }) => {
     chartSymbol = symbol;
     if (exchange) chartExchange = exchange;
-    void refreshChartSymbolMeta().then(() => chartTradingUi?.refreshSnapshot());
+    void refreshChartSymbolMeta().then(() => {
+      chartOnChartTrading?.refreshDepthSubscription();
+      return chartTradingUi?.refreshSnapshot();
+    });
   });
   const chart = widget.chart;
   chart.setTimezone('Asia/Taipei');
   chartStrategyMarkers = chart.primarySeries()?.createMarkers(() => chart.primaryBars()) ?? undefined;
   applyStrategyMarkers(pendingStrategyTradePoints);
-  chart.on('trading:order_cancel', (payload) => {
-    const id = (payload as { id?: string }).id;
-    if (id) void orderFeed.cancel(id);
+
+  chartOnChartTrading = mountChartOnChartTrading({
+    chart,
+    chartRoot: chartWorkspaceRoot(),
+    orderEngine: engine,
+    orderFeed,
+    getSymbol: () => chartSymbol,
+    getExchange: () => chartExchange,
+    getTickSize: () => chartTickSize,
+    getQty: () => chartOrderQty(),
+    setQty: setChartOrderQty,
+    getOrderDefaults: readOrderDefaults,
+    onAfterCommand: () => chartTradingUi?.refreshSnapshot(),
   });
 
   syncTradingSnapshot = (snapshot) => {
-    chart.trading.syncState(mapSnapshot(snapshot));
+    chartOnChartTrading?.syncSnapshot(snapshot);
   };
   await chartTradingUi?.refreshSnapshot();
 
@@ -1245,6 +1284,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     detachSymbolSync?.();
     detachSymbolSync = undefined;
     syncTradingSnapshot = undefined;
+    chartOnChartTrading?.destroy();
+    chartOnChartTrading = undefined;
     chartStrategyMarkers = undefined;
     chartWidgetReady = false;
     widget.destroy();

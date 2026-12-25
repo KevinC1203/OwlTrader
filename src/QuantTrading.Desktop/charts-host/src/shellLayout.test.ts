@@ -16,8 +16,10 @@ describe('shell layout', () => {
     expect(html).not.toContain('id="btn-chart-apply"');
     expect(html).toMatch(/class="owl-nav__trailing"[^>]*>[\s\S]*id="chart-account"/);
     expect(html).toMatch(/class="owl-nav__trailing"[^>]*>[\s\S]*id="chart-armed"/);
+    expect(html).toMatch(/id="chart-trade-toggles"/);
 
     expect(css).toMatch(/\.owl-nav__trailing\s*\{[^}]*margin-left:\s*auto/s);
+    expect(css).toMatch(/\.owl-nav__chart-toggles/);
     expect(css).not.toMatch(/\.owl-chart-toolbar\s*\{/);
     expect(css).toMatch(/#terminal \.oac-sym__ex\s*\{[^}]*display:\s*none !important/s);
     expect(css).toMatch(/\.owl-chart-topbar-meta\s*\{[^}]*max-width:\s*92px/s);

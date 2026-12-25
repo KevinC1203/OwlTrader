@@ -26,6 +26,7 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
     private readonly FubonQuoteStreamWatchdog _watchdog = new();
     private readonly Action<IReadOnlyList<string>>? _onMarketDataReconnect;
     private readonly Action<string>? _onReconnectCircuitTripped;
+    private readonly Action<FubonNeoDepthSnapshot>? _onDepthSnapshot;
     private FubonNeoSession? _session;
     private FugleWebsocketFutOptClient? _futWs;
     private FugleWebsocketStockClient? _stockWs;
@@ -37,10 +38,12 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
     public FubonNeoQuoteGateway(
         Action<IReadOnlyList<string>>? onMarketDataReconnect = null,
-        Action<string>? onReconnectCircuitTripped = null)
+        Action<string>? onReconnectCircuitTripped = null,
+        Action<FubonNeoDepthSnapshot>? onDepthSnapshot = null)
     {
         _onMarketDataReconnect = onMarketDataReconnect;
         _onReconnectCircuitTripped = onReconnectCircuitTripped;
+        _onDepthSnapshot = onDepthSnapshot;
     }
 
     public bool IsConnected => _session is not null;
@@ -370,13 +373,13 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         else
         {
             var ws = _futWs ?? throw new InvalidOperationException("Futures quote session is not connected.");
-            await ws.Subscribe(
-                FutureOptionChannel.Trades,
-                new FutureOptionParams
-                {
-                    Symbol = instrument.BrokerSymbol,
-                    AfterHours = IsAfterHours(session),
-                }).ConfigureAwait(false);
+            var futParams = new FutureOptionParams
+            {
+                Symbol = instrument.BrokerSymbol,
+                AfterHours = IsAfterHours(session),
+            };
+            await ws.Subscribe(FutureOptionChannel.Trades, futParams).ConfigureAwait(false);
+            await ws.Subscribe(FutureOptionChannel.Books, futParams).ConfigureAwait(false);
         }
 
         lock (_gate)
@@ -389,7 +392,20 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
     public async ValueTask DisposeAsync() => await DisconnectAsync(CancellationToken.None).ConfigureAwait(false);
 
-    private void HandleFuturesMessage(string message) => HandleTradeMessage(message);
+    private void HandleFuturesMessage(string message)
+    {
+        HandleTradeMessage(message);
+        if (_onDepthSnapshot is not null
+            && FubonNeoBooksMessageParser.TryParseDepthSnapshot(
+                message,
+                specifications: null,
+                () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
+                out var depth)
+            && depth is not null)
+        {
+            _onDepthSnapshot(depth);
+        }
+    }
 
     private void HandleStockMessage(string message) => HandleTradeMessage(message);
 
