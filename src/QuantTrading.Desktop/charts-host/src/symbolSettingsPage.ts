@@ -100,6 +100,95 @@ export type RolloverScheduleEntryDto = {
 
 type SymbolListResponse = { symbols: SymbolDto[] };
 
+export type BrokerCatalogStatus = {
+  supported?: boolean;
+  connected?: boolean;
+  source?: string | null;
+};
+
+export type SymbolSearchMatch = {
+  symbol?: string | null;
+  name?: string | null;
+  exchange?: string | null;
+  assetClass?: string | null;
+  source?: string | null;
+  resolvedSymbol?: string | null;
+};
+
+export type BrokerSpecPatch = {
+  displayName?: string | null;
+  description?: string | null;
+  assetClass?: string | null;
+  exchange?: string | null;
+  priceScaleDenominator?: number | null;
+  minMovement?: number | null;
+  bigPointValue?: number | null;
+  currency?: string | null;
+  settlementOrExpiry?: string | null;
+};
+
+export type BrokerSpecResponse = {
+  supported?: boolean;
+  found?: boolean;
+  source?: string | null;
+  resolvedSymbol?: string | null;
+  requestedSymbol?: string | null;
+  spec?: BrokerSpecPatch | null;
+};
+
+type SymbolSearchResponse = {
+  supported?: boolean;
+  connected?: boolean;
+  source?: string | null;
+  matches?: SymbolSearchMatch[];
+};
+
+export function shouldShowBrokerAutofillButton(status: BrokerCatalogStatus | null | undefined): boolean {
+  return status?.supported === true;
+}
+
+export function formatBrokerSpecProvenance(source: string | null | undefined, resolvedSymbol: string | null | undefined): string {
+  const src = source?.trim() || '券商';
+  if (resolvedSymbol?.trim()) {
+    return `${src} · ${resolvedSymbol.trim()}`;
+  }
+  return src;
+}
+
+export function mergeBrokerSpecIntoDraft(
+  draft: SymbolDto,
+  spec: BrokerSpecPatch | null | undefined,
+  options: { preserveExisting?: boolean } = {},
+): SymbolDto {
+  if (!spec) {
+    return { ...draft };
+  }
+  const preserve = options.preserveExisting ?? false;
+  const pickStr = (current: string | null | undefined, incoming: string | null | undefined) => {
+    if (preserve && (current?.trim()?.length ?? 0) > 0) {
+      return current;
+    }
+    return incoming ?? current;
+  };
+  const pickNum = (current: number | undefined, incoming: number | null | undefined) => {
+    if (preserve && current !== undefined && Number.isFinite(current) && current > 0) {
+      return current;
+    }
+    return incoming ?? current;
+  };
+  return {
+    ...draft,
+    displayName: pickStr(draft.displayName, spec.displayName),
+    description: pickStr(draft.description, spec.description),
+    assetClass: pickStr(draft.assetClass, spec.assetClass),
+    exchange: pickStr(draft.exchange, spec.exchange),
+    priceScaleDenominator: pickNum(draft.priceScaleDenominator, spec.priceScaleDenominator ?? undefined),
+    minMovement: pickNum(draft.minMovement, spec.minMovement ?? undefined),
+    bigPointValue: pickNum(draft.bigPointValue, spec.bigPointValue ?? undefined),
+    currency: pickStr(draft.currency, spec.currency),
+  };
+}
+
 type PreviewRolloverResponse = {
   activeContract: ActiveContractDto;
   upcomingRollovers: RolloverScheduleEntryDto[];
@@ -218,6 +307,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   let isNew = false;
   let activeTab: SettingsTab = 'spec';
   let filter = '';
+  let brokerCatalog: BrokerCatalogStatus = { supported: false, connected: false };
+  let brokerSpecNote = '';
+  let apiSearchQuery = '';
+  let apiSearchResults: SymbolSearchMatch[] = [];
+  let apiSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const reloadList = async (): Promise<void> => {
     const payload = await getJson<SymbolListResponse>('/api/symbols');
@@ -240,6 +334,124 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       return;
     }
     draft = await getJson<SymbolDto>(`/api/symbols/${encodeURIComponent(selectedKey)}`);
+  };
+
+  const loadBrokerCatalogStatus = async (): Promise<void> => {
+    try {
+      brokerCatalog = await getJson<BrokerCatalogStatus>('/api/symbols/broker-catalog/status');
+    } catch {
+      brokerCatalog = { supported: false, connected: false };
+    }
+  };
+
+  const fetchBrokerSpec = async (symbol: string, exchange?: string | null): Promise<BrokerSpecResponse> => {
+    const params = new URLSearchParams({ symbol });
+    if (exchange?.trim()) {
+      params.set('exchange', exchange.trim());
+    }
+    return getJson<BrokerSpecResponse>(`/api/symbols/broker-spec?${params.toString()}`);
+  };
+
+  const applyBrokerSpec = async (
+    symbol: string,
+    exchange: string | null | undefined,
+    opts: { preserveExisting?: boolean; announce?: boolean } = {},
+  ): Promise<void> => {
+    const msg = document.getElementById('sym-msg');
+    try {
+      const result = await fetchBrokerSpec(symbol, exchange);
+      if (!result.supported) {
+        return;
+      }
+      if (!result.found || !result.spec) {
+        if (opts.announce) {
+          setMessage(msg, '券商端查無此商品規格', false);
+        }
+        return;
+      }
+      draft = mergeBrokerSpecIntoDraft(draft, result.spec, { preserveExisting: opts.preserveExisting });
+      brokerSpecNote = formatBrokerSpecProvenance(result.source, result.resolvedSymbol);
+      if (opts.announce) {
+        setMessage(msg, `已從 ${brokerSpecNote} 帶入規格`, true);
+      }
+      paint();
+    } catch (err) {
+      if (opts.announce) {
+        setMessage(msg, String(err), false);
+      }
+    }
+  };
+
+  const runApiSymbolSearch = async (query: string): Promise<void> => {
+    const host = document.getElementById('sym-api-search-results');
+    if (!query.trim()) {
+      apiSearchResults = [];
+      host?.replaceChildren();
+      return;
+    }
+    try {
+      const payload = await getJson<SymbolSearchResponse>(`/api/symbols/search?q=${encodeURIComponent(query.trim())}`);
+      apiSearchResults = payload.matches ?? [];
+      brokerCatalog = {
+        supported: payload.supported ?? brokerCatalog.supported,
+        connected: payload.connected ?? brokerCatalog.connected,
+        source: payload.source ?? brokerCatalog.source,
+      };
+    } catch {
+      apiSearchResults = [];
+    }
+    if (!host) return;
+    if (apiSearchResults.length === 0) {
+      host.innerHTML = '<li class="owl-muted">無符合項目</li>';
+      return;
+    }
+    host.innerHTML = apiSearchResults
+      .slice(0, 12)
+      .map((row) => {
+        const code = row.symbol ?? '';
+        const name = row.name ?? '';
+        const ex = row.exchange ?? '';
+        const cls = row.assetClass ?? '';
+        return `<li><button type="button" class="owl-symbol-settings__search-hit" data-search-sym="${escapeAttr(code)}">${escapeHtml(code)} <span class="owl-symbol-settings__item-sub">${escapeHtml(name)} · ${escapeHtml(ex)} ${escapeHtml(cls)}</span></button></li>`;
+      })
+      .join('');
+    host.querySelectorAll<HTMLButtonElement>('[data-search-sym]').forEach((btn) => {
+      btn.addEventListener('click', () => void onApiSearchPick(btn.dataset.searchSym ?? ''));
+    });
+  };
+
+  const onApiSearchPick = async (symbol: string): Promise<void> => {
+    const key = symbol.trim().toUpperCase();
+    if (!key) return;
+    const hit = apiSearchResults.find((m) => (m.symbol ?? '').toUpperCase() === key);
+    apiSearchQuery = '';
+    apiSearchResults = [];
+    const existing = symbols.find((s) => (s.symbol ?? '').toUpperCase() === key);
+    if (existing?.symbol) {
+      selectedKey = existing.symbol;
+      isNew = false;
+      await loadSelected();
+      const preserve = true;
+      await applyBrokerSpec(key, draft.exchange, { preserveExisting: preserve, announce: false });
+      paint();
+      return;
+    }
+    isNew = true;
+    selectedKey = '';
+    draft = defaultSymbolDraft();
+    draft.symbol = key;
+    if (hit?.exchange) {
+      draft.exchange = hit.exchange;
+    }
+    if (hit?.name) {
+      draft.displayName = hit.name;
+    }
+    if (hit?.assetClass) {
+      draft.assetClass = hit.assetClass.charAt(0).toUpperCase() + hit.assetClass.slice(1);
+    }
+    activeTab = 'spec';
+    await applyBrokerSpec(key, draft.exchange, { preserveExisting: false, announce: false });
+    paint();
   };
 
   const setMessage = (el: HTMLElement | null, text: string, ok: boolean): void => {
@@ -321,8 +533,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
 
     shell!.innerHTML = `
       <aside class="owl-symbol-settings__sidebar">
+        <label class="owl-field owl-symbol-settings__api-search"><span>商品搜尋</span>
+          <input id="sym-api-search" type="search" placeholder="API 代碼或中文名稱…" value="${escapeAttr(apiSearchQuery)}" autocomplete="off" />
+        </label>
+        <ul id="sym-api-search-results" class="owl-symbol-settings__search-results" role="listbox"></ul>
         <div class="owl-symbol-settings__sidebar-head">
-          <input id="sym-filter" type="search" placeholder="搜尋商品…" value="${escapeAttr(filter)}" />
+          <input id="sym-filter" type="search" placeholder="搜尋已設定商品…" value="${escapeAttr(filter)}" />
           <button type="button" class="oac-btn" id="sym-btn-new">新增</button>
         </div>
         <ul class="owl-symbol-settings__list" role="listbox">
@@ -356,6 +572,14 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
           <section class="owl-symbol-settings__panel${activeTab === 'spec' ? '' : ' owl-hidden'}" data-panel="spec">
             <div class="owl-card">
               <h2>規格</h2>
+              ${
+                shouldShowBrokerAutofillButton(brokerCatalog) && !readOnly
+                  ? `<div class="owl-actions">
+                <button type="button" class="oac-btn" id="sym-btn-broker-spec">從券商 API 帶入規格</button>
+                ${brokerSpecNote ? `<span class="owl-muted">來源：${escapeHtml(brokerSpecNote)}</span>` : ''}
+              </div>`
+                  : ''
+              }
               <div class="owl-grid">
                 <label class="owl-field"><span>商品代碼</span><input id="sym-code" type="text" value="${escapeAttr(symCode)}" ${readOnly || (!isNew && Boolean(symCode)) ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>顯示名稱</span><input id="sym-display" type="text" value="${escapeAttr(draft.displayName ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
@@ -523,6 +747,26 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       paint();
     });
 
+    document.getElementById('sym-api-search')?.addEventListener('input', (ev) => {
+      apiSearchQuery = (ev.target as HTMLInputElement).value;
+      if (apiSearchTimer) {
+        clearTimeout(apiSearchTimer);
+      }
+      apiSearchTimer = setTimeout(() => {
+        void runApiSymbolSearch(apiSearchQuery);
+      }, 300);
+    });
+
+    document.getElementById('sym-btn-broker-spec')?.addEventListener('click', () => {
+      const body = collectFromDom();
+      const sym = (body.symbol ?? selectedKey)?.trim();
+      if (!sym) {
+        setMessage(msg, '請先輸入商品代碼', false);
+        return;
+      }
+      void applyBrokerSpec(sym, body.exchange, { preserveExisting: false, announce: true });
+    });
+
     shell!.querySelectorAll<HTMLButtonElement>('.owl-symbol-settings__item[data-sym]').forEach((btn) => {
       btn.addEventListener('click', () => {
         draft = collectFromDom();
@@ -549,6 +793,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       isNew = true;
       selectedKey = '';
       draft = defaultSymbolDraft();
+      brokerSpecNote = '';
       activeTab = 'spec';
       paint();
     });
@@ -626,6 +871,10 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     document.getElementById('sym-btn-download-cont')?.addEventListener('click', () => void runDownloadContinuous(msg));
     document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
     document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
+
+    if (apiSearchQuery.trim()) {
+      void runApiSymbolSearch(apiSearchQuery);
+    }
   }
 
   async function runPreview(): Promise<void> {
@@ -742,8 +991,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   }
 
   try {
+    await loadBrokerCatalogStatus();
     await reloadList();
     await loadSelected();
+    if (isNew && (draft.symbol ?? '').trim()) {
+      await applyBrokerSpec(draft.symbol!.trim(), draft.exchange, { preserveExisting: false, announce: false });
+    }
     paint();
   } catch (err) {
     shell.innerHTML = `<div class="owl-error">${escapeHtml(String(err))}</div>`;

@@ -5,6 +5,8 @@ using QuantTrading.Domain;
 public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
 {
     private readonly List<FubonDirectoryEntry> _directory;
+    private readonly List<FubonProductSpecEntry> _products;
+    private readonly Dictionary<string, FubonSymbolTickerSnapshot> _tickers;
     private readonly Dictionary<string, List<FubonHistoryBar>> _bars;
     private readonly Dictionary<string, List<FubonHistoryTick>> _ticks;
     private readonly FubonTradeSubscriberHub _tradeSubscribers = new();
@@ -12,10 +14,14 @@ public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
 
     public FixtureFubonQuoteGateway(
         IEnumerable<FubonDirectoryEntry>? directory = null,
+        IEnumerable<FubonProductSpecEntry>? products = null,
+        Dictionary<string, FubonSymbolTickerSnapshot>? tickers = null,
         Dictionary<string, List<FubonHistoryBar>>? bars = null,
         Dictionary<string, List<FubonHistoryTick>>? ticks = null)
     {
         _directory = directory?.ToList() ?? [];
+        _products = products?.ToList() ?? [];
+        _tickers = tickers ?? new Dictionary<string, FubonSymbolTickerSnapshot>(StringComparer.OrdinalIgnoreCase);
         _bars = bars ?? new Dictionary<string, List<FubonHistoryBar>>(StringComparer.Ordinal);
         _ticks = ticks ?? new Dictionary<string, List<FubonHistoryTick>>(StringComparer.Ordinal);
     }
@@ -52,6 +58,26 @@ public sealed class FixtureFubonQuoteGateway : IFubonQuoteGateway
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<FubonDirectoryEntry> rows = _directory.Where(e => e.AssetClass == assetClass).ToList();
         return Task.FromResult(rows);
+    }
+
+    public Task<IReadOnlyList<FubonProductSpecEntry>> ListFutOptProductsAsync(
+        FubonQuoteAssetClass assetClass,
+        CancellationToken cancellationToken)
+    {
+        EnsureConnected();
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<FubonProductSpecEntry> rows = _products.Where(p => p.AssetClass == assetClass).ToList();
+        return Task.FromResult(rows);
+    }
+
+    public Task<FubonSymbolTickerSnapshot?> TryGetTickerSnapshotAsync(
+        string brokerSymbol,
+        CancellationToken cancellationToken)
+    {
+        EnsureConnected();
+        cancellationToken.ThrowIfCancellationRequested();
+        _tickers.TryGetValue(brokerSymbol.Trim(), out var ticker);
+        return Task.FromResult(ticker);
     }
 
     public Task<FubonHistoryResult<FubonHistoryBar>> GetHistoricalBarsAsync(

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTINUOUS_BACKFILL_SESSION_OPTIONS,
+  formatBrokerSpecProvenance,
   formatContinuousBackfillSummaryMessage,
+  mergeBrokerSpecIntoDraft,
   renderSymbolSettingsPage,
+  shouldShowBrokerAutofillButton,
 } from './symbolSettingsPage';
 
 describe('symbolSettingsPage', () => {
@@ -17,6 +20,44 @@ describe('symbolSettingsPage', () => {
       'afterhours',
     ]);
     expect(CONTINUOUS_BACKFILL_SESSION_OPTIONS[0].label).toBe('全盤');
+  });
+
+  it('REQ_SymbolBrokerSpec_AC13_ShouldShowAutofillOnlyWhenSupported', () => {
+    expect(shouldShowBrokerAutofillButton({ supported: true, connected: false })).toBe(true);
+    expect(shouldShowBrokerAutofillButton({ supported: false })).toBe(false);
+    expect(shouldShowBrokerAutofillButton(null)).toBe(false);
+  });
+
+  it('REQ_SymbolBrokerSpec_AC14_MergeBrokerSpec_RespectsPreserveExisting', () => {
+    const draft = {
+      symbol: 'TXFA7',
+      displayName: '自訂名稱',
+      priceScaleDenominator: 1,
+      minMovement: 1,
+      bigPointValue: 99,
+    };
+    const merged = mergeBrokerSpecIntoDraft(
+      draft,
+      {
+        displayName: '臺股期貨',
+        bigPointValue: 200,
+        minMovement: 1,
+        priceScaleDenominator: 1,
+        exchange: 'TAIFEX',
+        assetClass: 'Futures',
+        currency: 'TWD',
+      },
+      { preserveExisting: true },
+    );
+    expect(merged.displayName).toBe('自訂名稱');
+    expect(merged.bigPointValue).toBe(99);
+    const fresh = mergeBrokerSpecIntoDraft(draft, { displayName: '臺股期貨', bigPointValue: 200 }, { preserveExisting: false });
+    expect(fresh.displayName).toBe('臺股期貨');
+    expect(fresh.bigPointValue).toBe(200);
+  });
+
+  it('REQ_SymbolBrokerSpec_AC15_FormatProvenance_IncludesResolvedContract', () => {
+    expect(formatBrokerSpecProvenance('FubonNeo', 'TXFA7')).toContain('TXFA7');
   });
 
   it('REQ_SymbolSettings_AC25_ContinuousDownload_SummaryDistinguishesContractsAndSegments', () => {

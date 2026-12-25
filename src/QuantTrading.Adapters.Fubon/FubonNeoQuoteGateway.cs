@@ -10,7 +10,9 @@ using FugleMarketData.WebsocketClient;
 using FugleMarketData.WebsocketModels;
 using QuantTrading.Domain;
 using FuOptCandlesRequest = FugleMarketData.QueryModels.FuOpt.Intraday.CandlesRequest;
+using FuOptProductsRequest = FugleMarketData.QueryModels.FuOpt.Intraday.ProductsRequest;
 using FuOptTickersRequest = FugleMarketData.QueryModels.FuOpt.Intraday.TickersRequest;
+using StockTickerRequest = FugleMarketData.QueryModels.Stock.Intraday.TickerRequest;
 using StockHistoryCandlesRequest = FugleMarketData.QueryModels.Stock.History.HistoryCandlesRequest;
 using StockTickersRequest = FugleMarketData.QueryModels.Stock.Intraday.TickersRequest;
 
@@ -134,6 +136,50 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         }
 
         return rows;
+    }
+
+    public async Task<IReadOnlyList<FubonProductSpecEntry>> ListFutOptProductsAsync(
+        FubonQuoteAssetClass assetClass,
+        CancellationToken cancellationToken)
+    {
+        if (assetClass == FubonQuoteAssetClass.Stock)
+        {
+            return [];
+        }
+
+        var session = RequireSession();
+        var rest = session.Sdk.MarketData?.RestClient
+            ?? throw new InvalidOperationException("Fubon REST client is unavailable.");
+        var type = assetClass == FubonQuoteAssetClass.Option ? FutOptType.Option : FutOptType.Future;
+        await _intradayLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var response = await rest.FutureOption.Intraday.Products(
+            type,
+            new FuOptProductsRequest { Exchange = FutOptExchangeType.TaiFex }).ConfigureAwait(false);
+        var json = await ReadSuccessOrEmptyAsync(response, cancellationToken).ConfigureAwait(false);
+        return FubonSymbolSpecJsonParser.ParseFutOptProducts(json, assetClass);
+    }
+
+    public async Task<FubonSymbolTickerSnapshot?> TryGetTickerSnapshotAsync(
+        string brokerSymbol,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(brokerSymbol);
+        var session = RequireSession();
+        var rest = session.Sdk.MarketData?.RestClient
+            ?? throw new InvalidOperationException("Fubon REST client is unavailable.");
+        var symbol = brokerSymbol.Trim();
+        if (IsLikelyStockSymbol(symbol))
+        {
+            await _intradayLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+            var response = await rest.Stock.Intraday.Ticker(symbol, new StockTickerRequest()).ConfigureAwait(false);
+            var json = await ReadSuccessOrEmptyAsync(response, cancellationToken).ConfigureAwait(false);
+            return FubonSymbolSpecJsonParser.ParseStockTicker(json, symbol, null);
+        }
+
+        await _intradayLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var futResponse = await rest.FutureOption.Intraday.Ticker(symbol, new TickerVolumeRequest()).ConfigureAwait(false);
+        var futJson = await ReadSuccessOrEmptyAsync(futResponse, cancellationToken).ConfigureAwait(false);
+        return FubonSymbolSpecJsonParser.ParseFutOptTicker(futJson, symbol);
     }
 
     public async Task<FubonHistoryResult<FubonHistoryBar>> GetHistoricalBarsAsync(
@@ -427,6 +473,9 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
 
     private static bool IsAfterHours(string session) =>
         string.Equals(session, "afterhours", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLikelyStockSymbol(string symbol) =>
+        symbol.All(char.IsDigit) && symbol.Length is >= 4 and <= 6;
 
     private static FutOptCallPut? ParseCallPut(string? callPut)
     {

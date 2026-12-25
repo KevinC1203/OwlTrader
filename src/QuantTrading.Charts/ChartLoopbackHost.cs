@@ -33,6 +33,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly string _defaultExchange;
     private readonly DesktopHostServices? _desktop;
     private readonly SymbolSettingsStore? _symbolSettings;
+    private readonly BrokerSymbolCatalogService? _brokerCatalog;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -44,7 +45,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         string defaultSymbol,
         string defaultExchange,
         DesktopHostServices? desktop = null,
-        SymbolSettingsStore? symbolSettings = null)
+        SymbolSettingsStore? symbolSettings = null,
+        BrokerSymbolCatalogService? brokerCatalog = null)
     {
         _read = read;
         _trade = trade;
@@ -54,6 +56,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _defaultExchange = defaultExchange;
         _desktop = desktop;
         _symbolSettings = symbolSettings;
+        _brokerCatalog = brokerCatalog;
     }
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
@@ -128,10 +131,15 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             return WriteJson(page);
         });
 
-        app.MapGet("/api/symbols/search", (HttpContext http) =>
+        app.MapGet("/api/symbols/search", async (HttpContext http, CancellationToken ct) =>
         {
             var q = http.Request.Query["q"].ToString();
-            return WriteJson(new { matches = _read.SearchSymbols(q) });
+            if (_brokerCatalog is not null)
+            {
+                return WriteJson(await _brokerCatalog.SearchAsync(q, ct).ConfigureAwait(false));
+            }
+
+            return WriteJson(new { supported = false, connected = false, matches = _read.SearchSymbols(q) });
         });
 
         app.MapPost("/api/trading/place", async (HttpContext http, CancellationToken ct) =>
@@ -416,6 +424,26 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
+
+        if (_brokerCatalog is not null)
+        {
+            var catalog = _brokerCatalog;
+            app.MapGet("/api/symbols/broker-catalog/status", async (CancellationToken ct) =>
+                WriteJson(await catalog.GetStatusAsync(ct).ConfigureAwait(false)));
+
+            app.MapGet("/api/symbols/broker-spec", async (HttpContext http, CancellationToken ct) =>
+            {
+                var symbol = http.Request.Query["symbol"].ToString();
+                var exchange = http.Request.Query["exchange"].ToString();
+                if (string.IsNullOrWhiteSpace(symbol))
+                {
+                    return Results.BadRequest(new { message = "symbol is required." });
+                }
+
+                return WriteJson(await catalog.GetBrokerSpecAsync(symbol, string.IsNullOrWhiteSpace(exchange) ? null : exchange, ct)
+                    .ConfigureAwait(false));
+            });
+        }
     }
 
     private void MapDesktopApi(WebApplication app)
