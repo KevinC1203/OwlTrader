@@ -41,6 +41,36 @@ public sealed class ChartReadServiceResamplingTests
         Assert.NotEmpty(bars);
     }
 
+    [Theory]
+    [InlineData("regular")]
+    [InlineData("afterhours")]
+    [InlineData("both")]
+    public async Task REQ_Wave1_AC04_ChartRead_OneDay_ResamplesFromOneMinuteWhenNoDailyParquet(string session)
+    {
+        await using var ctx = await TestCatalog.CreateOneMinuteOnlyAsync(session);
+        var bars = await ctx.ReadService.GetBarsAsync(
+            "TXFA6",
+            "TAIFEX",
+            "1d",
+            ctx.RangeStartSeconds,
+            ctx.RangeEndSeconds,
+            null,
+            CancellationToken.None,
+            session);
+        Assert.NotEmpty(bars);
+
+        var page = await ctx.ReadService.GetBarsPageAsync(
+            "TXFA6",
+            "TAIFEX",
+            "1d",
+            ctx.RangeEndSeconds,
+            10,
+            CancellationToken.None,
+            session);
+        var pageBars = (IReadOnlyList<object>)page.GetType().GetProperty("bars")!.GetValue(page)!;
+        Assert.NotEmpty(pageBars);
+    }
+
     [Fact]
     public async Task REQ_Wave1_AC03_TaipeiSessionBarFilter_RegularExcludesNightMinutes()
     {
@@ -84,7 +114,13 @@ public sealed class ChartReadServiceResamplingTests
 
         public long RangeEndSeconds { get; }
 
-        public static async Task<TestCatalog> CreateAsync(bool includeNightMinute = false)
+        public static Task<TestCatalog> CreateAsync(bool includeNightMinute = false) =>
+            CreateCoreAsync(includeDailyParquet: true, seedSession: includeNightMinute ? "both" : "regular");
+
+        public static Task<TestCatalog> CreateOneMinuteOnlyAsync(string session = "regular") =>
+            CreateCoreAsync(includeDailyParquet: false, seedSession: session);
+
+        private static async Task<TestCatalog> CreateCoreAsync(bool includeDailyParquet, string seedSession = "regular")
         {
             var repoRoot = FindRepoRoot();
             var root = Path.Combine(Path.GetTempPath(), "owl-chart-read-" + Guid.NewGuid().ToString("N"));
@@ -99,20 +135,25 @@ public sealed class ChartReadServiceResamplingTests
             var dayOpenUtc = TimeZoneInfo.ConvertTimeToUtc(
                 DateTime.SpecifyKind(day.ToDateTime(new TimeOnly(9, 0)), DateTimeKind.Unspecified),
                 TaipeiZone());
-            var startNs = new DateTimeOffset(dayOpenUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
+            var dayStartNs = new DateTimeOffset(dayOpenUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
+            var nightLocal = day.ToDateTime(new TimeOnly(21, 0));
+            var nightUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(nightLocal, DateTimeKind.Unspecified), TaipeiZone());
             var bars = new List<Bar>();
-            for (var i = 0; i < 30; i++)
+            if (seedSession is "regular" or "both")
             {
-                var t = startNs + i * 60_000_000_000L;
-                bars.Add(MinuteBar("TXFA6", t, 21000m + i));
+                for (var i = 0; i < 30; i++)
+                {
+                    bars.Add(MinuteBar("TXFA6", dayStartNs + i * 60_000_000_000L, 21000m + i));
+                }
             }
 
-            if (includeNightMinute)
+            if (seedSession is "afterhours" or "both")
             {
-                var nightLocal = day.AddDays(-1).ToDateTime(new TimeOnly(22, 0));
-                var nightUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(nightLocal, DateTimeKind.Unspecified), TaipeiZone());
                 var nightNs = new DateTimeOffset(nightUtc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
-                bars.Add(MinuteBar("TXFA6", nightNs, 20900m));
+                for (var i = 0; i < 90; i++)
+                {
+                    bars.Add(MinuteBar("TXFA6", nightNs + i * 60_000_000_000L, 20900m + i));
+                }
             }
 
             await catalog.MergeBarsAsync(
@@ -121,43 +162,51 @@ public sealed class ChartReadServiceResamplingTests
                 BarAggregation.OneMinute,
                 "test",
                 CancellationToken.None);
-            var dailyStart = TaipeiBarBucketMath.TryResolveBucketStartNs(
-                startNs,
-                24 * 60,
-                "regular",
-                holidays,
-                out var dailyBucket,
-                out _);
-            Assert.True(dailyStart);
-            var dailyBars = new List<Bar>
+
+            if (includeDailyParquet)
             {
-                new()
+                var dailyStart = TaipeiBarBucketMath.TryResolveBucketStartNs(
+                    dayStartNs,
+                    24 * 60,
+                    "regular",
+                    holidays,
+                    out var dailyBucket,
+                    out _);
+                Assert.True(dailyStart);
+                var dailyBars = new List<Bar>
                 {
-                    InstrumentId = new InstrumentId("TXFA6"),
-                    BarType = BarAggregation.OneDay,
-                    Open = new Price(21000m),
-                    High = new Price(21030m),
-                    Low = new Price(20990m),
-                    Close = new Price(21010m),
-                    Volume = new Quantity(100m),
-                    StartTimestamp = new UtcNanoseconds(dailyBucket),
-                    EndTimestamp = new UtcNanoseconds(dailyBucket + 86_400_000_000_000L),
-                    IsClosed = true,
-                    Source = "test",
-                },
-            };
-            await catalog.MergeBarsAsync(
-                dailyBars,
-                new InstrumentId("TXFA6"),
-                BarAggregation.OneDay,
-                "test",
-                CancellationToken.None);
+                    new()
+                    {
+                        InstrumentId = new InstrumentId("TXFA6"),
+                        BarType = BarAggregation.OneDay,
+                        Open = new Price(21000m),
+                        High = new Price(21030m),
+                        Low = new Price(20990m),
+                        Close = new Price(21010m),
+                        Volume = new Quantity(100m),
+                        StartTimestamp = new UtcNanoseconds(dailyBucket),
+                        EndTimestamp = new UtcNanoseconds(dailyBucket + 86_400_000_000_000L),
+                        IsClosed = true,
+                        Source = "test",
+                    },
+                };
+                await catalog.MergeBarsAsync(
+                    dailyBars,
+                    new InstrumentId("TXFA6"),
+                    BarAggregation.OneDay,
+                    "test",
+                    CancellationToken.None);
+            }
 
             var registry = ChartInstrumentRegistry.LoadFromFile(
                 Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json"));
             var read = new ChartReadService(catalog, registry, holidays: holidays);
-            var from = new DateTimeOffset(dayOpenUtc, TimeSpan.Zero).ToUnixTimeSeconds();
-            var to = new DateTimeOffset(dayOpenUtc.AddHours(2), TimeSpan.Zero).ToUnixTimeSeconds();
+            var from = !includeDailyParquet && seedSession is "afterhours"
+                ? new DateTimeOffset(nightUtc.AddHours(-1), TimeSpan.Zero).ToUnixTimeSeconds()
+                : new DateTimeOffset(dayOpenUtc.AddHours(-1), TimeSpan.Zero).ToUnixTimeSeconds();
+            var to = !includeDailyParquet
+                ? new DateTimeOffset(dayOpenUtc.AddDays(3), TimeSpan.Zero).ToUnixTimeSeconds()
+                : new DateTimeOffset(dayOpenUtc.AddHours(8), TimeSpan.Zero).ToUnixTimeSeconds();
             return new TestCatalog(root, read, from, to);
         }
 

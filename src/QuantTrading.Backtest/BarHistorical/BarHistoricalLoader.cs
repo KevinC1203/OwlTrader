@@ -38,6 +38,10 @@ public sealed class BarHistoricalLoader
         {
             raw = await LoadWeeklyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
         }
+        else if (string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+        }
         else
         {
             var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
@@ -56,16 +60,16 @@ public sealed class BarHistoricalLoader
             }
 
             raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
-        }
 
-        if (!ChartBarInterval.IsWeekly(config.Interval) && ChartBarInterval.RequiresResample(config.Interval))
-        {
-            raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
-            raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
-        }
-        else
-        {
-            raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+            if (ChartBarInterval.RequiresResample(config.Interval))
+            {
+                raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
+                raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+            }
+            else
+            {
+                raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+            }
         }
 
         if (maxBars is > 0 && raw.Count > maxBars.Value)
@@ -76,54 +80,84 @@ public sealed class BarHistoricalLoader
         return raw;
     }
 
+    private async Task<List<Bar>> LoadDailyAsync(
+        BarDataSeriesConfig config,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var daily = await ReadBarsAsync(
+            config.InstrumentId,
+            BarAggregation.OneDay,
+            startInclusive,
+            endExclusive,
+            cancellationToken).ConfigureAwait(false);
+
+        if (daily.Count == 0)
+        {
+            var oneMinute = await ReadBarsAsync(
+                config.InstrumentId,
+                BarAggregation.OneMinute,
+                startInclusive,
+                endExclusive,
+                cancellationToken).ConfigureAwait(false);
+            oneMinute.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+            return BarResampler.Resample(oneMinute, 24 * 60, config.Session, _holidays).ToList();
+        }
+
+        daily.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+        return daily;
+    }
+
     private async Task<List<Bar>> LoadWeeklyAsync(
         BarDataSeriesConfig config,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
         CancellationToken cancellationToken)
     {
-        var dailyQuery = new BarQuery
-        {
-            InstrumentId = new InstrumentId(config.InstrumentId),
-            BarType = BarAggregation.OneDay,
-            StartInclusive = startInclusive,
-            EndExclusive = endExclusive,
-        };
-
-        var daily = new List<Bar>();
-        await foreach (var bar in _catalog.ReadBarsAsync(dailyQuery, cancellationToken).ConfigureAwait(false))
-        {
-            daily.Add(bar);
-        }
+        var daily = await ReadBarsAsync(
+            config.InstrumentId,
+            BarAggregation.OneDay,
+            startInclusive,
+            endExclusive,
+            cancellationToken).ConfigureAwait(false);
 
         if (daily.Count == 0)
         {
-            var minuteQuery = new BarQuery
-            {
-                InstrumentId = new InstrumentId(config.InstrumentId),
-                BarType = BarAggregation.OneMinute,
-                StartInclusive = startInclusive,
-                EndExclusive = endExclusive,
-            };
-
-            var oneMinute = new List<Bar>();
-            await foreach (var bar in _catalog.ReadBarsAsync(minuteQuery, cancellationToken).ConfigureAwait(false))
-            {
-                oneMinute.Add(bar);
-            }
-
-            oneMinute.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
-            daily = BarResampler.Resample(oneMinute, 24 * 60, config.Session, _holidays).ToList();
+            daily = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
         }
         else
         {
             daily.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
-            daily = TaipeiSessionBarFilter.Filter(daily, config.Session).ToList();
         }
 
         var weekly = BarWeeklyResampler.Aggregate(daily);
         return weekly
             .Where(b => b.StartTimestamp.Value < endExclusive.Value && b.EndTimestamp.Value > startInclusive.Value)
             .ToList();
+    }
+
+    private async Task<List<Bar>> ReadBarsAsync(
+        string instrumentId,
+        BarType barType,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var query = new BarQuery
+        {
+            InstrumentId = new InstrumentId(instrumentId),
+            BarType = barType,
+            StartInclusive = startInclusive,
+            EndExclusive = endExclusive,
+        };
+
+        var bars = new List<Bar>();
+        await foreach (var bar in _catalog.ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
+        {
+            bars.Add(bar);
+        }
+
+        return bars;
     }
 }

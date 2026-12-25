@@ -27,6 +27,36 @@ public sealed class BarWeeklyResamplerTests
         Assert.Equal("1w", weekly[0].BarType.Value);
     }
 
+    [Fact]
+    public void REQ_Wave1_Weekly_SaturdayMakeupSessionMapsToWeekStartingMonday()
+    {
+        var instrument = new InstrumentId("TX");
+        var daily = new List<Bar>
+        {
+            Daily(instrument, new DateOnly(2017, 5, 29), 100m, 101m, 99m, 100.5m, 10m),
+            Daily(instrument, new DateOnly(2017, 6, 3), 100.5m, 105m, 100m, 104m, 7m),
+            Daily(instrument, new DateOnly(2017, 6, 5), 104m, 110m, 103m, 108m, 12m),
+        };
+
+        var weekly = BarWeeklyResampler.Aggregate(daily).OrderBy(b => b.StartTimestamp.Value).ToList();
+
+        Assert.Equal(2, weekly.Count);
+        Assert.Equal(DayOfWeek.Monday, new DateOnly(2017, 5, 29).DayOfWeek);
+        Assert.Equal(DayOfWeek.Saturday, new DateOnly(2017, 6, 3).DayOfWeek);
+        Assert.Equal(104m, weekly[0].Close.Value);
+        Assert.Equal(105m, weekly[0].High.Value);
+        Assert.Equal(108m, weekly[1].Close.Value);
+        var weekStartNs = TaipeiMidnightNs(new DateOnly(2017, 5, 29));
+        Assert.Equal(weekStartNs, weekly[0].StartTimestamp.Value);
+    }
+
+    private static long TaipeiMidnightNs(DateOnly day)
+    {
+        var taipei = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Taipei Standard Time" : "Asia/Taipei");
+        var utc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified), taipei);
+        return new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
+    }
+
     private static Bar Daily(InstrumentId id, DateOnly day, decimal o, decimal h, decimal l, decimal c, decimal vol)
     {
         var taipei = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Taipei Standard Time" : "Asia/Taipei");

@@ -1,10 +1,10 @@
 namespace QuantTrading.Backtest.BarHistorical;
 
-using System.Globalization;
 using QuantTrading.Domain;
 
 /// <summary>
-/// Aggregates TAIFEX daily bars into ISO calendar weeks (Monday-based) in Taipei local time.
+/// Aggregates daily bars into Taipei calendar weeks (Monday through Sunday).
+/// Saturday make-up sessions stay in the same week as the preceding Monday–Friday block.
 /// </summary>
 public static class BarWeeklyResampler
 {
@@ -19,34 +19,36 @@ public static class BarWeeklyResampler
         }
 
         var ordered = dailyBars.OrderBy(b => b.StartTimestamp.Value).ToList();
-        var groups = new List<List<Bar>>();
+        var groups = new List<(DateOnly WeekStart, List<Bar> Bars)>();
+        DateOnly? currentWeekStart = null;
         List<Bar>? current = null;
-        var currentKey = default((int Year, int Week));
 
         foreach (var bar in ordered)
         {
             var local = UtcNsToTaipeiDate(bar.StartTimestamp.Value);
-            var key = (ISOWeek.GetYear(local), ISOWeek.GetWeekOfYear(local));
-            if (current is null || key != currentKey)
+            var weekStart = WeekStartMonday(local);
+            if (current is null || weekStart != currentWeekStart)
             {
                 current = [bar];
-                groups.Add(current);
-                currentKey = key;
+                groups.Add((weekStart, current));
+                currentWeekStart = weekStart;
             }
             else
             {
-                current.Add(bar);
+                current!.Add(bar);
             }
         }
 
         var result = new List<Bar>(groups.Count);
-        foreach (var weekBars in groups)
+        foreach (var (weekStart, weekBars) in groups)
         {
             var first = weekBars[0];
             var last = weekBars[^1];
+            var weekStartNs = TaipeiMidnightNs(weekStart);
             result.Add(first with
             {
                 BarType = new BarType("1w"),
+                StartTimestamp = weekStartNs,
                 High = new Price(weekBars.Max(b => b.High.Value)),
                 Low = new Price(weekBars.Min(b => b.Low.Value)),
                 Close = last.Close,
@@ -57,6 +59,20 @@ public static class BarWeeklyResampler
         }
 
         return result;
+    }
+
+    internal static DateOnly WeekStartMonday(DateOnly taipeiDate)
+    {
+        var daysFromMonday = ((int)taipeiDate.DayOfWeek + 6) % 7;
+        return taipeiDate.AddDays(-daysFromMonday);
+    }
+
+    private static UtcNanoseconds TaipeiMidnightNs(DateOnly day)
+    {
+        var utc = TimeZoneInfo.ConvertTimeToUtc(
+            DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified),
+            Taipei);
+        return new UtcNanoseconds(new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L);
     }
 
     private static DateOnly UtcNsToTaipeiDate(long utcNs)
