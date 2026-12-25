@@ -142,6 +142,23 @@ public sealed class ExecutionIoWorker : IAsyncDisposable
                         }
 
                         break;
+                    case OutboundModifyIntent modify:
+                        if (_client is IExecutionClientWithRoutedModify routedModify)
+                        {
+                            await routedModify.ModifyOrderAsync(
+                                    modify.OrderId,
+                                    modify.ExecutionClientId,
+                                    modify.Modification,
+                                    cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _client.ModifyOrderAsync(modify.OrderId, modify.Modification, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+
+                        break;
                 }
             }
             finally

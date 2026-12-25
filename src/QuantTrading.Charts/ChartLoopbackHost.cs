@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using QuantTrading.Application;
+using QuantTrading.Domain;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Risk.Alerts;
@@ -154,6 +155,65 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             catch (Exception ex)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/orders/{orderId}/modify", async (string orderId, HttpContext http, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(orderId))
+            {
+                return Results.BadRequest(new { message = "orderId is required." });
+            }
+
+            ChartModifyOrderRequest? request;
+            try
+            {
+                request = await JsonSerializer.DeserializeAsync<ChartModifyOrderRequest>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+            }
+            catch (JsonException ex)
+            {
+                return Results.BadRequest(new { message = "Request body must be valid JSON.", detail = ex.Message });
+            }
+
+            if (request is null)
+            {
+                return Results.BadRequest(new { message = "Request body is required." });
+            }
+
+            try
+            {
+                var result = await _trade
+                    .ModifyOrderAsync(new OrderId(orderId), request, ct)
+                    .ConfigureAwait(false);
+                if (!result.Accepted)
+                {
+                    return Results.BadRequest(new
+                    {
+                        accepted = false,
+                        orderId = result.OrderId,
+                        errorCode = result.ErrorCode,
+                        message = result.Message,
+                    });
+                }
+
+                return WriteJson(new
+                {
+                    accepted = result.Accepted,
+                    orderId = result.OrderId,
+                    errorCode = result.ErrorCode,
+                    message = result.Message,
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
             }
         });
 

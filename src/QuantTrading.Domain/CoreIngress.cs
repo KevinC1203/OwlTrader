@@ -32,6 +32,12 @@ public sealed record BrokerCancelSucceededIngress(OrderId OrderId) : IExecutionI
 
 public sealed record BrokerCancelFailedIngress(OrderId OrderId) : IExecutionIngressEvent;
 
+public sealed record BrokerModifySucceededIngress(
+    OrderId OrderId,
+    OrderModification AppliedModification) : IExecutionIngressEvent;
+
+public sealed record BrokerModifyFailedIngress(OrderId OrderId, string? Reason = null) : IExecutionIngressEvent;
+
 public sealed record BrokerFillReceivedIngress(Fill Fill, string DeduplicationKey) : IExecutionIngressEvent;
 
 /// <summary>Broker timeout, status 9, unmapped status, or ambiguous cancel (REQ-002 §3.0, §5).</summary>

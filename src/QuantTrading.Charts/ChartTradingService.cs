@@ -48,6 +48,18 @@ public sealed class ChartTradingService
             .ConfigureAwait(false);
     }
 
+    public async Task<ManualTradingResult> ModifyOrderAsync(
+        OrderId orderId,
+        ChartModifyOrderRequest request,
+        CancellationToken cancellationToken)
+    {
+        var account = ResolveAccountId(request.Account);
+        var modification = ChartOrderMapper.ToOrderModification(request);
+        return await _trading
+            .ModifyManualOrderAsync(orderId, account, modification, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<ChartTradingSnapshotDto> GetSnapshotAsync(
         AccountId accountId,
         CancellationToken cancellationToken)

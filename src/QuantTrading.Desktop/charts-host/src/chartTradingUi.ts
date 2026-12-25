@@ -65,6 +65,17 @@ function writeNumber(key: string, value: number): void {
   }
 }
 
+function quantityUnitLabel(symbol: string): string {
+  if (/^\d+$/.test(symbol)) return '張';
+  if (/^TXO/i.test(symbol)) return '口';
+  return '口數';
+}
+
+function isModifiableOrder(row: ChartOrderRow): boolean {
+  const status = row.status.toUpperCase();
+  return status.includes('ACCEPT') || status.includes('PARTIAL') || status === 'WORKING';
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -148,7 +159,7 @@ export function mountChartTradingUi(
     armed: true,
     constraints: { tickSize: ctx.getTickSize() },
     gate: async () => globalThis.confirm('送出這筆委託？'),
-    features: { modify: () => false, bracket: () => false },
+    features: { modify: () => runtimeActive, bracket: () => false },
   });
 
   const rightRail = document.createElement('nav');
@@ -257,7 +268,7 @@ export function mountChartTradingUi(
       </select>
     </label>
     <label class="owl-field"><span>價格</span><input id="oe-price" type="number" step="any" /></label>
-    <label class="owl-field"><span>口數</span><input id="oe-qty" type="number" min="1" step="1" value="1" /></label>`;
+    <label class="owl-field"><span id="oe-qty-label">口數</span><input id="oe-qty" type="number" min="1" step="1" value="1" /></label>`;
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'button';
@@ -362,6 +373,8 @@ export function mountChartTradingUi(
     const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
     const priceInput = formGrid.querySelector('#oe-price') as HTMLInputElement;
     priceInput.disabled = !canTrade || type === 'MARKET';
+    const qtyLabel = formGrid.querySelector('#oe-qty-label');
+    if (qtyLabel) qtyLabel.textContent = quantityUnitLabel(symbol);
   }
 
   function notifyChartResize(): void {
@@ -410,7 +423,10 @@ export function mountChartTradingUi(
           <td class="owl-tabnum">${o.price ?? '—'}</td>
           <td class="owl-tabnum">${o.qty}</td>
           <td>${escapeHtml(o.status)}</td>
-          <td><button type="button" class="oac-btn owl-btn-compact" data-cancel="${escapeHtml(o.id)}">取消</button></td>
+          <td class="owl-order-actions">
+            ${isModifiableOrder(o) ? `<button type="button" class="oac-btn owl-btn-compact" data-modify="${escapeHtml(o.id)}" data-price="${o.price ?? ''}" data-qty="${o.qty}" data-symbol="${escapeHtml(o.symbol)}">改單</button>` : ''}
+            <button type="button" class="oac-btn owl-btn-compact" data-cancel="${escapeHtml(o.id)}">取消</button>
+          </td>
         </tr>`,
       )
       .join('');
@@ -468,11 +484,104 @@ export function mountChartTradingUi(
     bottomBody.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
       btn.addEventListener('click', () => void cancelOrder(btn.dataset.cancel ?? ''));
     });
+    bottomBody.querySelectorAll<HTMLButtonElement>('[data-modify]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openModifyDialog({
+          id: btn.dataset.modify ?? '',
+          price: btn.dataset.price ? Number(btn.dataset.price) : undefined,
+          qty: Number(btn.dataset.qty ?? '0'),
+          symbol: btn.dataset.symbol ?? '',
+        });
+      });
+    });
     bottomBody.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () =>
         void closePosition(btn.dataset.close ?? '', (btn.dataset.side ?? 'LONG') as 'LONG' | 'SHORT'),
       );
     });
+  }
+
+  let modifyBackdrop: HTMLDivElement | null = null;
+
+  function closeModifyDialog(): void {
+    modifyBackdrop?.remove();
+    modifyBackdrop = null;
+  }
+
+  function openModifyDialog(row: { id: string; price?: number; qty: number; symbol: string }): void {
+    closeModifyDialog();
+    const unit = quantityUnitLabel(row.symbol);
+    modifyBackdrop = document.createElement('div');
+    modifyBackdrop.className = 'owl-modify-backdrop';
+    modifyBackdrop.dataset.originalQty = String(row.qty);
+    modifyBackdrop.dataset.originalPrice = row.price !== undefined ? String(row.price) : '';
+    modifyBackdrop.innerHTML = `
+      <div class="owl-modify-dialog" role="dialog" aria-label="改單">
+        <header class="owl-modify-dialog__header">
+          <strong>改單 · ${escapeHtml(row.symbol)}</strong>
+          <button type="button" class="oac-btn owl-modify-dialog__close" aria-label="關閉">×</button>
+        </header>
+        <div class="owl-modify-dialog__body">
+          <label class="owl-field"><span>限價</span>
+            <input id="owl-mod-price" type="number" step="any" value="${row.price ?? ''}" />
+          </label>
+          <label class="owl-field"><span>新${escapeHtml(unit)}（僅能減量）</span>
+            <input id="owl-mod-qty" type="number" min="1" step="1" value="${row.qty}" />
+          </label>
+          <p class="owl-muted owl-modify-dialog__hint">可只改價、只減量，或兩者皆改。</p>
+        </div>
+        <footer class="owl-modify-dialog__footer">
+          <button type="button" class="oac-btn" data-mod-cancel>取消</button>
+          <button type="button" class="oac-btn owl-order-entry__submit" data-mod-submit>送出改單</button>
+        </footer>
+        <p class="owl-modify-dialog__msg owl-muted"></p>
+      </div>`;
+    document.body.append(modifyBackdrop);
+    modifyBackdrop.addEventListener('click', (ev) => {
+      if (ev.target === modifyBackdrop) closeModifyDialog();
+    });
+    modifyBackdrop.querySelector('.owl-modify-dialog__close')?.addEventListener('click', closeModifyDialog);
+    modifyBackdrop.querySelector('[data-mod-cancel]')?.addEventListener('click', closeModifyDialog);
+    modifyBackdrop.querySelector('[data-mod-submit]')?.addEventListener('click', () => {
+      void submitModify(row.id, modifyBackdrop!);
+    });
+  }
+
+  async function submitModify(orderId: string, backdrop: HTMLDivElement): Promise<void> {
+    const msg = backdrop.querySelector('.owl-modify-dialog__msg') as HTMLElement;
+    const priceRaw = (backdrop.querySelector('#owl-mod-price') as HTMLInputElement).value;
+    const qtyRaw = (backdrop.querySelector('#owl-mod-qty') as HTMLInputElement).value;
+    const originalQty = Number(backdrop.dataset.originalQty ?? '');
+    const originalPriceRaw = backdrop.dataset.originalPrice ?? '';
+    const originalPrice = originalPriceRaw ? Number(originalPriceRaw) : undefined;
+    const parsedPrice = priceRaw ? Number(priceRaw) : undefined;
+    const parsedQty = qtyRaw ? Number(qtyRaw) : undefined;
+    const price =
+      parsedPrice !== undefined && parsedPrice !== originalPrice ? parsedPrice : undefined;
+    const quantity =
+      parsedQty !== undefined && Number.isFinite(originalQty) && parsedQty !== originalQty
+        ? parsedQty
+        : undefined;
+    if (price === undefined && quantity === undefined) {
+      msg.className = 'owl-modify-dialog__msg owl-error';
+      msg.textContent = '請輸入新價格或新數量';
+      return;
+    }
+    if (price !== undefined && price <= 0) {
+      msg.className = 'owl-modify-dialog__msg owl-error';
+      msg.textContent = '限價必須大於 0';
+      return;
+    }
+    try {
+      await orderFeed.modify(orderId, { price, quantity });
+      msg.className = 'owl-modify-dialog__msg owl-ok';
+      msg.textContent = '改單已送出';
+      closeModifyDialog();
+      await refreshSnapshot();
+    } catch (err) {
+      msg.className = 'owl-modify-dialog__msg owl-error';
+      msg.textContent = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function cancelOrder(orderId: string): Promise<void> {
@@ -524,7 +633,7 @@ export function mountChartTradingUi(
     const price = priceRaw ? Number(priceRaw) : undefined;
     if (!Number.isFinite(qty) || qty <= 0) {
       orderMsg.className = 'owl-order-entry__msg owl-error';
-      orderMsg.textContent = '請輸入有效口數';
+      orderMsg.textContent = `請輸入有效${quantityUnitLabel(ctx.getSymbol())}`;
       return;
     }
     if (type === 'LIMIT' && (price === undefined || !Number.isFinite(price))) {
@@ -653,6 +762,7 @@ export function mountChartTradingUi(
       resizeObs.disconnect();
       document.removeEventListener('keydown', onDockKeyDown);
       strategyPanel.destroy();
+      closeModifyDialog();
       row.replaceWith(chartContainer);
     },
   };
@@ -664,6 +774,10 @@ function injectDockStyles(): void {
   if (dockStylesInjected) return;
   dockStylesInjected = true;
   const style = document.createElement('style');
-  style.textContent = PANEL_DOCK_CSS;
+  style.textContent =
+    PANEL_DOCK_CSS +
+    `
+.owl-order-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+`;
   document.head.append(style);
 }

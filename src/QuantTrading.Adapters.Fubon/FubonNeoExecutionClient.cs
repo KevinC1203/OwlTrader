@@ -2,13 +2,15 @@ namespace QuantTrading.Adapters.Fubon;
 
 using FubonNeo.Sdk;
 using QuantTrading.Abstractions;
-using DomainOrder = QuantTrading.Domain.Order;
 using QuantTrading.Domain;
+using QuantTrading.Execution;
+using DomainOrder = QuantTrading.Domain.Order;
 
 public sealed class FubonNeoExecutionClient : IExecutionClient
 {
     private readonly FubonNeoSession _session;
-    private readonly FubonNeoOrderResultBook _book;
+    private readonly IFubonSdkSession _sdk;
+    private readonly FubonBrokerOrderBook _book;
     private readonly FubonIngressPublisher _publisher;
     private readonly FubonNeoIngressRouter _router;
     private readonly FubonNeoTokenBucket _orderBucket;
@@ -27,8 +29,32 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         IInstrumentSpecificationSource? specifications = null,
         Func<TradingSessionKind>? sessionKind = null,
         Action<string>? onRecoveryCircuitTripped = null)
+        : this(
+            session,
+            new FubonNeoSdkSession(session),
+            book,
+            publisher,
+            router,
+            postIngress,
+            specifications,
+            sessionKind,
+            onRecoveryCircuitTripped)
+    {
+    }
+
+    internal FubonNeoExecutionClient(
+        FubonNeoSession session,
+        IFubonSdkSession sdk,
+        FubonNeoOrderResultBook book,
+        FubonIngressPublisher publisher,
+        FubonNeoIngressRouter router,
+        Action<IExecutionIngressEvent> postIngress,
+        IInstrumentSpecificationSource? specifications,
+        Func<TradingSessionKind>? sessionKind,
+        Action<string>? onRecoveryCircuitTripped)
     {
         _session = session;
+        _sdk = sdk;
         _book = book;
         _publisher = publisher;
         _router = router;
@@ -77,15 +103,142 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     {
         ArgumentNullException.ThrowIfNull(order);
         await _orderBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var asset = InstrumentAssetClassifier.Classify(order.InstrumentId);
+        if (asset == AssetClass.Stock)
+        {
+            SubmitStockOrder(order);
+            return;
+        }
+
+        SubmitFutOptOrder(order);
+    }
+
+    public async Task CancelOrderAsync(OrderId orderId, CancellationToken cancellationToken)
+    {
+        if (!_book.TryGet(orderId, out var handle) || handle is null)
+        {
+            handle = await TryResolveFutOptHandleAsync(orderId, cancellationToken).ConfigureAwait(false);
+            if (handle is null)
+            {
+                _publisher.PublishOutboundFailure(
+                    orderId,
+                    OrderStatus.PendingCancel,
+                    "Cancel failed: broker order handle is unknown.",
+                    brokerStatus: null);
+                return;
+            }
+        }
+
+        await _orderBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (handle.Channel == FubonBrokerOrderChannel.Stock)
+        {
+            var stockResult = handle.Stock!;
+            var response = _sdk.Stock.CancelOrder(_sdk.Account, stockResult, unblock: false);
+            if (response.data is not null)
+            {
+                var clientId = new ClientOrderId(response.data.userDef ?? string.Empty);
+                _book.RememberStock(orderId, clientId, response.data);
+            }
+
+            if (!response.isSuccess)
+            {
+                _publisher.PublishOutboundFailure(orderId, OrderStatus.PendingCancel, response.message, response.data?.status);
+                return;
+            }
+
+            if (response.data is not null)
+            {
+                _publisher.PublishStatus(
+                    response.data.status ?? 0,
+                    orderId,
+                    OrderStatus.PendingCancel,
+                    response.data.filledQty ?? 0,
+                    response.data.errorMessage);
+            }
+
+            return;
+        }
+
+        var futResult = handle.FutOpt!;
+        var futResponse = _sdk.FutOpt.CancelOrder(_sdk.Account, futResult, unblock: false);
+        if (futResponse.data is not null)
+        {
+            var clientId = new ClientOrderId(futResponse.data.userDef ?? string.Empty);
+            _book.RememberFutOpt(orderId, clientId, futResponse.data);
+        }
+
+        if (!futResponse.isSuccess)
+        {
+            _publisher.PublishOutboundFailure(orderId, OrderStatus.PendingCancel, futResponse.message, futResponse.data?.status);
+            return;
+        }
+
+        if (futResponse.data is not null)
+        {
+            _publisher.PublishStatus(
+                futResponse.data.status ?? 0,
+                orderId,
+                OrderStatus.PendingCancel,
+                futResponse.data.filledLot ?? 0,
+                futResponse.data.errorMessage);
+        }
+    }
+
+    public async Task ModifyOrderAsync(
+        OrderId orderId,
+        OrderModification modification,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(modification);
+        if (!_book.TryGet(orderId, out var handle) || handle is null)
+        {
+            handle = await TryResolveFutOptHandleAsync(orderId, cancellationToken).ConfigureAwait(false);
+            if (handle is null)
+            {
+                _postIngress(new BrokerModifyFailedIngress(orderId, "Modify failed: broker order handle is unknown."));
+                return;
+            }
+        }
+
+        await _orderBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (handle.Channel == FubonBrokerOrderChannel.Stock)
+        {
+            ModifyStock(orderId, handle, modification);
+            return;
+        }
+
+        ModifyFutOpt(orderId, handle, modification);
+    }
+
+    public async Task QueryOpenOrdersAsync(CancellationToken cancellationToken)
+    {
+        await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var response = _sdk.FutOpt.GetOrderResults(_sdk.Account, null);
+        if (!response.isSuccess || response.data is null)
+        {
+            return;
+        }
+
+        foreach (var row in response.data)
+        {
+            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+            var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
+            _book.RememberFutOpt(orderId, clientId, row);
+            _router.HandleOrderResult(row, isChanged: true);
+        }
+    }
+
+    private void SubmitFutOptOrder(DomainOrder order)
+    {
         var futOrder = FubonNeoOrderCodec.ToFutOptOrder(
             order,
-            _session.Sdk.FutOpt,
+            _sdk.FutOpt,
             _specifications,
             _sessionKind);
-        var response = _session.Sdk.FutOpt.PlaceOrder(_session.Account, futOrder, unblock: false);
+        var response = _sdk.FutOpt.PlaceOrder(_sdk.Account, futOrder, unblock: false);
         if (response.data is not null)
         {
-            _book.Remember(order.OrderId, order.ClientOrderId, response.data);
+            _book.RememberFutOpt(order.OrderId, order.ClientOrderId, response.data);
         }
 
         if (!response.isSuccess || response.data is null)
@@ -102,77 +255,143 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             response.data.errorMessage);
     }
 
-    public async Task CancelOrderAsync(OrderId orderId, CancellationToken cancellationToken)
+    private void SubmitStockOrder(DomainOrder order)
     {
-        if (!_book.TryGet(orderId, out var brokerResult) || brokerResult is null)
-        {
-            brokerResult = await TryResolveBrokerResultAsync(orderId, cancellationToken).ConfigureAwait(false);
-            if (brokerResult is null)
-            {
-                _publisher.PublishOutboundFailure(
-                    orderId,
-                    OrderStatus.PendingCancel,
-                    "Cancel failed: broker order handle is unknown.",
-                    brokerStatus: null);
-                return;
-            }
-        }
-
-        await _orderBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _session.Sdk.FutOpt.CancelOrder(_session.Account, brokerResult, unblock: false);
+        var stockOrder = FubonNeoStockOrderCodec.ToStockOrder(order);
+        var response = _sdk.Stock.PlaceOrder(_sdk.Account, stockOrder, unblock: false);
         if (response.data is not null)
         {
-            var clientId = new ClientOrderId(response.data.userDef ?? string.Empty);
-            _book.Remember(orderId, clientId, response.data);
+            _book.RememberStock(order.OrderId, order.ClientOrderId, response.data);
         }
 
-        if (!response.isSuccess)
-        {
-            _publisher.PublishOutboundFailure(orderId, OrderStatus.PendingCancel, response.message, response.data?.status);
-            return;
-        }
-
-        if (response.data is not null)
-        {
-            _publisher.PublishStatus(
-                response.data.status ?? 0,
-                orderId,
-                OrderStatus.PendingCancel,
-                response.data.filledLot ?? 0,
-                response.data.errorMessage);
-        }
-    }
-
-    public Task ModifyOrderAsync(
-        OrderId orderId,
-        OrderModification modification,
-        CancellationToken cancellationToken) =>
-        Task.FromException(new NotSupportedException("Fubon amend is out of MVP scope."));
-
-    public async Task QueryOpenOrdersAsync(CancellationToken cancellationToken)
-    {
-        await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
         if (!response.isSuccess || response.data is null)
         {
+            _publisher.PublishOutboundFailure(order.OrderId, order.Status, response.message, response.data?.status);
             return;
         }
 
-        foreach (var row in response.data)
-        {
-            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
-            var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
-            _book.Remember(orderId, clientId, row);
-            _router.HandleOrderResult(row, isChanged: true);
-        }
+        _publisher.PublishStatus(
+            response.data.status ?? 0,
+            order.OrderId,
+            order.Status,
+            response.data.filledQty ?? 0,
+            response.data.errorMessage);
     }
 
-    private async Task<FutOptOrderResult?> TryResolveBrokerResultAsync(
+    private void ModifyFutOpt(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
+    {
+        var brokerResult = handle.FutOpt!;
+        var wantsPrice = modification.NewLimitPrice is not null;
+        var wantsQty = modification.NewQuantity is not null;
+        if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
+                wantsPrice,
+                () =>
+                {
+                    var priceString = modification.NewLimitPrice!.Value.Value.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    var modifyObj = _sdk.FutOpt.MakeModifyPriceObj(brokerResult, priceString, null);
+                    var response = _sdk.FutOpt.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberFutOpt(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
+
+                    return response;
+                },
+                wantsQty,
+                () =>
+                {
+                    var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
+                    var response = _sdk.FutOpt.ModifyLot(_sdk.Account, modifyLot, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberFutOpt(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
+
+                    return response;
+                },
+                static response => response.isSuccess && response.data is not null,
+                out var lastResponse,
+                out var failureMessage))
+        {
+            _postIngress(new BrokerModifyFailedIngress(
+                orderId,
+                lastResponse is null ? failureMessage : lastResponse.message ?? failureMessage));
+            return;
+        }
+
+        _postIngress(new BrokerModifySucceededIngress(orderId, modification));
+        _publisher.PublishStatus(
+            lastResponse!.data!.status ?? 0,
+            orderId,
+            OrderStatus.PendingUpdate,
+            lastResponse.data.filledLot ?? 0,
+            lastResponse.data.errorMessage);
+    }
+
+    private void ModifyStock(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
+    {
+        var brokerResult = handle.Stock!;
+        var wantsPrice = modification.NewLimitPrice is not null;
+        var wantsQty = modification.NewQuantity is not null;
+        if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
+                wantsPrice,
+                () =>
+                {
+                    var priceString = modification.NewLimitPrice!.Value.Value.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    var modifyObj = _sdk.Stock.MakeModifyPriceObj(brokerResult, priceString, null);
+                    var response = _sdk.Stock.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberStock(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
+
+                    return response;
+                },
+                wantsQty,
+                () =>
+                {
+                    var modifyQty = _sdk.Stock.MakeModifyQuantityObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
+                    var response = _sdk.Stock.ModifyQuantity(_sdk.Account, modifyQty, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberStock(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
+
+                    return response;
+                },
+                static response => response.isSuccess && response.data is not null,
+                out var lastResponse,
+                out var failureMessage))
+        {
+            _postIngress(new BrokerModifyFailedIngress(
+                orderId,
+                lastResponse is null ? failureMessage : lastResponse.message ?? failureMessage));
+            return;
+        }
+
+        _postIngress(new BrokerModifySucceededIngress(orderId, modification));
+    }
+
+    private async Task<FubonBrokerOrderHandle?> TryResolveFutOptHandleAsync(
         OrderId orderId,
         CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        var response = _sdk.FutOpt.GetOrderResults(_sdk.Account, null);
         if (!response.isSuccess || response.data is null)
         {
             return null;
@@ -189,8 +408,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 continue;
             }
 
-            _book.Remember(orderId, clientId, row);
-            return row;
+            _book.RememberFutOpt(orderId, clientId, row);
+            return new FubonBrokerOrderHandle { Channel = FubonBrokerOrderChannel.FutOpt, FutOpt = row };
         }
 
         return null;
@@ -199,7 +418,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     public async Task QueryPositionsAsync(CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        _ = _session.Sdk.FutOptAccounting.QuerySinglePosition(_session.Account);
+        _ = _session.Sdk.FutOptAccounting.QueryHybridPosition(_session.Account);
     }
 
     public async Task QueryAccountAsync(CancellationToken cancellationToken)

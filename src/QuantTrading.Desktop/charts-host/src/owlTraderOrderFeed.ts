@@ -84,9 +84,19 @@ export class OwlTraderOrderFeed implements OrderFeed {
     return { orderId: result.orderId };
   }
 
-  async modify(): Promise<void> {
-    const err = Object.assign(new Error('Order modify is not enabled in OwlTrader MVP.'), { rejected: true });
-    throw err;
+  async modify(
+    orderId: string,
+    patch: { price?: number; quantity?: number },
+  ): Promise<void> {
+    const result = await postJson<TradingCommandResult>(
+      `/api/orders/${encodeURIComponent(orderId)}/modify`,
+      {
+        price: patch.price,
+        quantity: patch.quantity,
+        account: accountId(),
+      },
+    );
+    assertAccepted(result, '改單遭拒絕');
   }
 
   async cancel(orderId: string): Promise<void> {

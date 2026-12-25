@@ -115,6 +115,21 @@ public static class ChartOrderMapper
             Price: price,
             Status: status,
             UpdatedAtUtcNs: updatedAtUtcNs);
+
+    public static OrderModification ToOrderModification(ChartModifyOrderRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Price is null && request.Quantity is null)
+        {
+            throw new ArgumentException("At least one of price or quantity is required.");
+        }
+
+        return new OrderModification
+        {
+            NewLimitPrice = request.Price is decimal price ? new Price(price) : null,
+            NewQuantity = request.Quantity is decimal qty ? new Quantity(qty) : null,
+        };
+    }
 }
 
 public sealed record ChartPlaceOrderRequest(
@@ -130,6 +145,11 @@ public sealed record ChartPlaceOrderRequest(
     string? TimeInForce = null);
 
 public sealed record ChartCancelOrderRequest(string OrderId, string? Account);
+
+public sealed record ChartModifyOrderRequest(
+    decimal? Price,
+    decimal? Quantity,
+    string? Account);
 
 public sealed record ChartOrderRowDto(
     string Id,

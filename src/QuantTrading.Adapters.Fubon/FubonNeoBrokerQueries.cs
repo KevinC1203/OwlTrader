@@ -54,8 +54,8 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
     {
         _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _session.Sdk.FutOptAccounting.QuerySinglePosition(_session.Account);
-        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QuerySinglePosition");
+        var response = _session.Sdk.FutOptAccounting.QueryHybridPosition(_session.Account);
+        FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QueryHybridPosition");
         if (response.data is null || response.data.Count == 0)
         {
             return [];
@@ -64,17 +64,7 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         var lines = new List<BrokerPositionLine>();
         foreach (var row in response.data)
         {
-            var lots = (decimal)row.tradableLot;
-            var signed = row.buySell == BsAction.Sell ? -lots : lots;
-            decimal? avg = row.price is double entry ? (decimal)entry : null;
-            decimal? mark = decimal.TryParse(row.marketPrice, out var market) ? market : null;
-            lines.Add(new BrokerPositionLine(
-                FubonNeoInstrumentCodec.FromBrokerSymbol(row.symbol, row.expiryDate),
-                signed,
-                IsSpread: false,
-                AveragePrice: avg,
-                UnrealizedProfit: (decimal)row.profitOrLoss,
-                MarketPrice: mark));
+            lines.AddRange(FubonHybridPositionMapper.MapHybrid(row));
         }
 
         return lines;

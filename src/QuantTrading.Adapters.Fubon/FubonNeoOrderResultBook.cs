@@ -3,43 +3,22 @@ namespace QuantTrading.Adapters.Fubon;
 using FubonNeo.Sdk;
 using QuantTrading.Domain;
 
-/// <summary>Maps core <see cref="OrderId"/> to broker <see cref="FutOptOrderResult"/> for cancel/query.</summary>
-public sealed class FubonNeoOrderResultBook
+/// <summary>Backward-compatible name; stores futopt and stock broker handles.</summary>
+public sealed class FubonNeoOrderResultBook : FubonBrokerOrderBook
 {
-    private readonly object _gate = new();
-    private readonly Dictionary<OrderId, FutOptOrderResult> _byOrderId = new();
-    private readonly Dictionary<ClientOrderId, OrderId> _byClientOrderId = new();
+    public void Remember(OrderId orderId, ClientOrderId clientOrderId, FutOptOrderResult result) =>
+        RememberFutOpt(orderId, clientOrderId, result);
 
-    public void Remember(OrderId orderId, ClientOrderId clientOrderId, FutOptOrderResult result)
+    public bool TryGetFutOpt(OrderId orderId, out FutOptOrderResult? result)
     {
-        lock (_gate)
+        if (TryGet(orderId, out var handle) && handle?.FutOpt is { } futOpt)
         {
-            _byOrderId[orderId] = result;
-            _byClientOrderId[clientOrderId] = orderId;
-        }
-    }
-
-    public bool TryGet(OrderId orderId, out FutOptOrderResult? result)
-    {
-        lock (_gate)
-        {
-            if (_byOrderId.TryGetValue(orderId, out var stored))
-            {
-                result = stored;
-                return true;
-            }
+            result = futOpt;
+            return true;
         }
 
         result = null;
         return false;
-    }
-
-    public OrderId? ResolveOrderId(ClientOrderId clientOrderId)
-    {
-        lock (_gate)
-        {
-            return _byClientOrderId.TryGetValue(clientOrderId, out var id) ? id : null;
-        }
     }
 
     public void RememberBrokerOnly(ClientOrderId? clientOrderId, FutOptOrderResult result)

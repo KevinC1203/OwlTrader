@@ -294,6 +294,7 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
     {
         _registrations.Add(_loop.Subscribe<SubmitOrderCommand>(HandleSubmitOrder));
         _registrations.Add(_loop.Subscribe<CancelOrderCommand>(Execution.CancelOrder));
+        _registrations.Add(_loop.Subscribe<ModifyOrderCommand>(Execution.ModifyOrder));
         _registrations.Add(_loop.Subscribe<QuoteMarketDataEvent>(HandleMarketData));
         _registrations.Add(_loop.Subscribe<TradeMarketDataEvent>(HandleMarketData));
         _registrations.Add(_loop.Subscribe<BarMarketDataEvent>(HandleMarketData));
@@ -308,6 +309,10 @@ public sealed class TradingKernel : ITradingKernel, IAsyncDisposable
             Execution.ApplyCancelSucceeded(e.OrderId)));
         _registrations.Add(_loop.Subscribe<BrokerCancelFailedIngress>(e =>
             Execution.ApplyCancelFailed(e.OrderId)));
+        _registrations.Add(_loop.Subscribe<BrokerModifySucceededIngress>(e =>
+            Execution.ApplyModifySucceeded(e.OrderId, e.AppliedModification)));
+        _registrations.Add(_loop.Subscribe<BrokerModifyFailedIngress>(e =>
+            Execution.ApplyModifyFailed(e.OrderId, e.Reason)));
         _registrations.Add(_loop.Subscribe<BrokerFillReceivedIngress>(e =>
             Execution.TryApplyFill(e.Fill, e.DeduplicationKey)));
         _registrations.Add(_loop.Subscribe<BrokerOrderUnknownIngress>(HandleBrokerUnknown));

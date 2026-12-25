@@ -79,6 +79,7 @@ public static class BrokerConfigDocuments
                 DataClientId = new BrokerClientId(RequireString(element, "dataClientId")),
                 LiveTradingEnabled = RequireBool(element, "liveTradingEnabled"),
                 RiskLimitsRef = TryGetOptionalString(element, "riskLimitsRef"),
+                AllowedAssetClasses = ParseAllowedAssetClasses(element),
             });
         }
 
@@ -119,6 +120,33 @@ public static class BrokerConfigDocuments
         }
 
         return value;
+    }
+
+    private static IReadOnlyList<AssetClass> ParseAllowedAssetClasses(JsonElement element)
+    {
+        if (!element.TryGetProperty("allowedAssetClasses", out var prop) || prop.ValueKind != JsonValueKind.Array)
+        {
+            return [AssetClass.Future];
+        }
+
+        var list = new List<AssetClass>();
+        foreach (var item in prop.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                throw new InvalidOperationException("allowedAssetClasses entries must be strings.");
+            }
+
+            var raw = item.GetString();
+            if (!Enum.TryParse<AssetClass>(raw, ignoreCase: true, out var parsed))
+            {
+                throw new InvalidOperationException($"Unknown asset class '{raw}'.");
+            }
+
+            list.Add(parsed);
+        }
+
+        return list.Count == 0 ? [AssetClass.Future] : list;
     }
 
     private static string? TryGetOptionalString(JsonElement element, string name)

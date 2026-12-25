@@ -1144,7 +1144,7 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
       return globalThis.confirm('Place this order? (Chart trading gate)');
     },
     features: {
-      modify: () => false,
+      modify: () => true,
       bracket: () => false,
     },
   });

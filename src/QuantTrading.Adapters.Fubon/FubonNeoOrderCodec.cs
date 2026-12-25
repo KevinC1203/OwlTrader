@@ -2,6 +2,7 @@ namespace QuantTrading.Adapters.Fubon;
 
 using FubonNeo.Sdk;
 using QuantTrading.Abstractions;
+using QuantTrading.Execution;
 using DomainOrder = QuantTrading.Domain.Order;
 using QuantTrading.Domain;
 
@@ -42,9 +43,12 @@ public static class FubonNeoOrderCodec
         };
 
         var session = sessionKind();
-        var marketType = session == TradingSessionKind.Night
-            ? FutOptMarketType.FutureNight
-            : FutOptMarketType.Future;
+        var assetClass = InstrumentAssetClassifier.Classify(order.InstrumentId);
+        var marketType = assetClass == AssetClass.Option
+            ? FutOptMarketType.Option
+            : session == TradingSessionKind.Night
+                ? FutOptMarketType.FutureNight
+                : FutOptMarketType.Future;
 
         return new FutOptOrder(
             order.Side == OrderSide.Buy ? BsAction.Buy : BsAction.Sell,
