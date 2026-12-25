@@ -25,6 +25,16 @@ public sealed class BarSeries
 
     public decimal Volume(int barsAgo) => GetBar(barsAgo).Volume.Value;
 
+    public PriceSeries CloseSeries => PriceSeries.Close(this);
+
+    public PriceSeries OpenSeries => PriceSeries.Open(this);
+
+    public PriceSeries HighSeries => PriceSeries.High(this);
+
+    public PriceSeries LowSeries => PriceSeries.Low(this);
+
+    public PriceSeries VolumeSeries => PriceSeries.Volume(this);
+
     public DateTimeOffset Time(int barsAgo)
     {
         var bar = GetBar(barsAgo);

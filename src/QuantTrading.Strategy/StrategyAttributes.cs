@@ -39,3 +39,18 @@ public sealed class ParameterAttribute : Attribute
 
     public double Step { get; set; } = double.NaN;
 }
+
+/// <summary>
+/// Marks an optimizable strategy parameter. Ranges and step for optimization are configured in the UI, not in code.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = true)]
+public sealed class ParamAttribute : Attribute
+{
+    public ParamAttribute()
+    {
+    }
+
+    public ParamAttribute(string displayName) => DisplayName = displayName;
+
+    public string? DisplayName { get; }
+}

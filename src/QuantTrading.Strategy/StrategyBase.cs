@@ -12,8 +12,37 @@ public abstract class StrategyBase : IStrategy
     private int _marketPosition;
     private int _currentContracts;
     private decimal _entryPrice;
+    private int _entryBarIndex = -1;
+    private double _stopLossPoints;
+    private double _profitTargetPoints;
+    private double _trailingStopPoints;
+    private double _peakFavorablePrice;
+    private double _troughFavorablePrice;
 
     public string StrategyId => ResolveStrategyId(GetType());
+
+    public PriceSeries Close => PriceSeries.Close(Data1);
+
+    public PriceSeries Open => PriceSeries.Open(Data1);
+
+    public PriceSeries High => PriceSeries.High(Data1);
+
+    public PriceSeries Low => PriceSeries.Low(Data1);
+
+    public PriceSeries Volume => PriceSeries.Volume(Data1);
+
+    public int BarsSinceEntry
+    {
+        get
+        {
+            if (_marketPosition == 0 || _entryBarIndex < 0)
+            {
+                return 0;
+            }
+
+            return Math.Max(0, Data1.CurrentBar - _entryBarIndex);
+        }
+    }
 
     public BarSeries Data1 => Data(1);
 
@@ -87,6 +116,7 @@ public abstract class StrategyBase : IStrategy
 
         _ = requireClosedBar;
         OnBarUpdate();
+        EvaluateManagedExits();
     }
 
     public BarSeries Data(int oneBasedIndex)
@@ -103,21 +133,95 @@ public abstract class StrategyBase : IStrategy
 
     protected double SMA(BarSeries series, int length) => SMA(series.Close, length);
 
+    protected IndicatorSeries SMA(PriceSeries series, int length) =>
+        new(barsAgo => StrategyIndicators.SMA(i => (decimal)series[barsAgo + i], length));
+
     protected double EMA(Func<int, decimal> series, int length) => StrategyIndicators.EMA(series, length);
 
     protected double EMA(BarSeries series, int length) => EMA(series.Close, length);
 
+    protected IndicatorSeries EMA(PriceSeries series, int length) =>
+        new(barsAgo => StrategyIndicators.EMA(i => (decimal)series[barsAgo + i], length));
+
     protected double ATR(BarSeries data, int length) => StrategyIndicators.ATR(data, length);
+
+    protected double ATR(int length) => StrategyIndicators.ATR(Data1, length);
+
+    protected IndicatorSeries ATRSeries(int length) =>
+        new(barsAgo => StrategyIndicators.ATRAt(Data1, length, barsAgo));
 
     protected double Highest(Func<int, decimal> series, int length) => StrategyIndicators.Highest(series, length);
 
+    protected IndicatorSeries Highest(PriceSeries series, int length) =>
+        new(barsAgo => StrategyIndicators.Highest(i => (decimal)series[barsAgo + i], length));
+
     protected double Lowest(Func<int, decimal> series, int length) => StrategyIndicators.Lowest(series, length);
+
+    protected IndicatorSeries Lowest(PriceSeries series, int length) =>
+        new(barsAgo => StrategyIndicators.Lowest(i => (decimal)series[barsAgo + i], length));
 
     protected bool CrossOver(double a, double b, double aPrevious, double bPrevious) =>
         StrategyIndicators.CrossOver(a, aPrevious, b, bPrevious);
 
     protected bool CrossUnder(double a, double b, double aPrevious, double bPrevious) =>
         StrategyIndicators.CrossUnder(a, aPrevious, b, bPrevious);
+
+    protected bool CrossOver(ISeries<double> a, ISeries<double> b) =>
+        StrategyIndicators.CrossOver(a[0], a[1], b[0], b[1]);
+
+    protected bool CrossUnder(ISeries<double> a, ISeries<double> b) =>
+        StrategyIndicators.CrossUnder(a[0], a[1], b[0], b[1]);
+
+    protected void ExitAll(string? label = null)
+    {
+        if (_marketPosition > 0)
+        {
+            ExitLong(label: label);
+        }
+        else if (_marketPosition < 0)
+        {
+            ExitShort(label: label);
+        }
+    }
+
+    protected void SetStopLoss(double points, string? label = "stop-loss")
+    {
+        if (points <= 0 || _marketPosition == 0)
+        {
+            return;
+        }
+
+        _stopLossPoints = points;
+        _stopLossLabel = label ?? "stop-loss";
+    }
+
+    protected void SetProfitTarget(double points, string? label = "take-profit")
+    {
+        if (points <= 0 || _marketPosition == 0)
+        {
+            return;
+        }
+
+        _profitTargetPoints = points;
+        _profitTargetLabel = label ?? "take-profit";
+    }
+
+    protected void SetTrailingStop(double points, string? label = "trailing-stop")
+    {
+        if (points <= 0 || _marketPosition == 0)
+        {
+            return;
+        }
+
+        _trailingStopPoints = points;
+        _trailingStopLabel = label ?? "trailing-stop";
+    }
+
+    private string _stopLossLabel = "stop-loss";
+
+    private string _profitTargetLabel = "take-profit";
+
+    private string _trailingStopLabel = "trailing-stop";
 
     protected void Buy(int quantity = 1, string? label = null) =>
         EnqueueIntent(StrategyOrderActionKind.Buy, quantity, label);
@@ -149,6 +253,17 @@ public abstract class StrategyBase : IStrategy
 
     protected virtual void Initialize()
     {
+        ResetRiskAndEntryTracking();
+    }
+
+    private void ResetRiskAndEntryTracking()
+    {
+        _entryBarIndex = -1;
+        _stopLossPoints = 0;
+        _profitTargetPoints = 0;
+        _trailingStopPoints = 0;
+        _peakFavorablePrice = 0;
+        _troughFavorablePrice = 0;
     }
 
     protected abstract void OnBarUpdate();
@@ -199,12 +314,14 @@ public abstract class StrategyBase : IStrategy
         if (_currentContracts == 0)
         {
             _entryPrice = 0m;
+            OnFlat();
             return;
         }
 
         if (previous == 0 || Math.Sign(previous) != Math.Sign(_currentContracts))
         {
             _entryPrice = fillPrice;
+            OnNewEntry();
             return;
         }
 
@@ -226,6 +343,7 @@ public abstract class StrategyBase : IStrategy
 
     internal void ApplyVirtualFill(StrategyOrderActionKind kind, int quantity, decimal fillPrice)
     {
+        var previousPosition = _marketPosition;
         switch (kind)
         {
             case StrategyOrderActionKind.Buy:
@@ -275,6 +393,15 @@ public abstract class StrategyBase : IStrategy
 
                 break;
         }
+
+        if (_marketPosition == 0)
+        {
+            OnFlat();
+        }
+        else if (previousPosition == 0 || previousPosition != _marketPosition)
+        {
+            OnNewEntry();
+        }
     }
 
     public static string ResolveStrategyId(Type strategyType)
@@ -282,7 +409,164 @@ public abstract class StrategyBase : IStrategy
         var attr = strategyType.GetCustomAttributes(typeof(StrategyAttribute), inherit: false)
             .OfType<StrategyAttribute>()
             .FirstOrDefault();
-        return attr?.Id ?? strategyType.Name;
+        if (attr is not null)
+        {
+            return attr.Id;
+        }
+
+        return InferStrategyIdFromTypeName(strategyType.Name);
+    }
+
+    public static string ResolveStrategyDisplayName(Type strategyType)
+    {
+        var attr = strategyType.GetCustomAttributes(typeof(StrategyAttribute), inherit: false)
+            .OfType<StrategyAttribute>()
+            .FirstOrDefault();
+        return attr?.DisplayName ?? strategyType.Name;
+    }
+
+    internal static string InferStrategyIdFromTypeName(string typeName)
+    {
+        var name = typeName;
+        if (name.EndsWith("Strategy", StringComparison.Ordinal))
+        {
+            name = name[..^"Strategy".Length];
+        }
+
+        if (name.Length == 0)
+        {
+            return typeName.ToLowerInvariant();
+        }
+
+        var chars = new List<char>(name.Length + 8);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (char.IsUpper(c) && i > 0
+                && (char.IsLower(name[i - 1])
+                    || (i + 1 < name.Length && char.IsLower(name[i + 1]))))
+            {
+                chars.Add('-');
+            }
+
+            chars.Add(char.ToLowerInvariant(c));
+        }
+
+        return new string(chars.ToArray());
+    }
+
+    private void OnNewEntry()
+    {
+        if (_dataSeries.Length == 0 || Data1.Count == 0)
+        {
+            _entryBarIndex = 0;
+            return;
+        }
+
+        _entryBarIndex = Data1.CurrentBar;
+        _peakFavorablePrice = (double)Data1.High(0);
+        _troughFavorablePrice = (double)Data1.Low(0);
+    }
+
+    private void OnFlat()
+    {
+        _entryBarIndex = -1;
+        _stopLossPoints = 0;
+        _profitTargetPoints = 0;
+        _trailingStopPoints = 0;
+        _peakFavorablePrice = 0;
+        _troughFavorablePrice = 0;
+    }
+
+    private void EvaluateManagedExits()
+    {
+        if (_marketPosition == 0 || BarsSinceEntry == 0)
+        {
+            return;
+        }
+
+        if (Data1.Count == 0)
+        {
+            return;
+        }
+
+        var close = (double)Data1.Close(0);
+        var high = (double)Data1.High(0);
+        var low = (double)Data1.Low(0);
+        var entry = (double)_entryPrice;
+
+        if (_marketPosition > 0)
+        {
+            _peakFavorablePrice = Math.Max(_peakFavorablePrice, high);
+
+            if (_stopLossPoints > 0)
+            {
+                var stop = entry - _stopLossPoints;
+                if (low <= stop || close <= stop)
+                {
+                    EmitManagedExit(static s => s.ExitLong(label: s._stopLossLabel));
+                    return;
+                }
+            }
+
+            if (_profitTargetPoints > 0)
+            {
+                var target = entry + _profitTargetPoints;
+                if (high >= target || close >= target)
+                {
+                    EmitManagedExit(static s => s.ExitLong(label: s._profitTargetLabel));
+                    return;
+                }
+            }
+
+            if (_trailingStopPoints > 0)
+            {
+                if (_peakFavorablePrice - low >= _trailingStopPoints
+                    || _peakFavorablePrice - close >= _trailingStopPoints)
+                {
+                    EmitManagedExit(static s => s.ExitLong(label: s._trailingStopLabel));
+                }
+            }
+        }
+        else if (_marketPosition < 0)
+        {
+            _troughFavorablePrice = Math.Min(_troughFavorablePrice, low);
+
+            if (_stopLossPoints > 0)
+            {
+                var stop = entry + _stopLossPoints;
+                if (high >= stop || close >= stop)
+                {
+                    EmitManagedExit(static s => s.ExitShort(label: s._stopLossLabel));
+                    return;
+                }
+            }
+
+            if (_profitTargetPoints > 0)
+            {
+                var target = entry - _profitTargetPoints;
+                if (low <= target || close <= target)
+                {
+                    EmitManagedExit(static s => s.ExitShort(label: s._profitTargetLabel));
+                    return;
+                }
+            }
+
+            if (_trailingStopPoints > 0)
+            {
+                if (high - _troughFavorablePrice >= _trailingStopPoints
+                    || close - _troughFavorablePrice >= _trailingStopPoints)
+                {
+                    EmitManagedExit(static s => s.ExitShort(label: s._trailingStopLabel));
+                }
+            }
+        }
+    }
+
+    private void EmitManagedExit(Action<StrategyBase> emit)
+    {
+        _pendingIntents.Clear();
+        emit(this);
     }
 
     public static ValidationResult ValidateMaxBarsBack(int maxBarsBack, int loadedBarCount)

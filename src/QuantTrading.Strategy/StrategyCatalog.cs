@@ -86,10 +86,10 @@ public sealed class StrategyCatalog
     private static StrategyCatalogEntry Describe(Type type, bool isScript, string? sourceFile)
     {
         var attr = type.GetCustomAttributes(typeof(StrategyAttribute), false).OfType<StrategyAttribute>().FirstOrDefault();
-        var id = attr?.Id ?? type.Name;
+        var id = StrategyBase.ResolveStrategyId(type);
         return new StrategyCatalogEntry(
             id,
-            attr?.DisplayName ?? id,
+            StrategyBase.ResolveStrategyDisplayName(type),
             attr?.Description ?? string.Empty,
             isScript,
             sourceFile,
