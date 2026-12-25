@@ -10,6 +10,7 @@ import {
 import 'openalgo-charts/indicators';
 import { OrderEngine } from 'openalgo-charts/trade';
 import { mountChartOnChartTrading, type ChartOnChartTradingHandle } from './chartOnChartTrading';
+import { owlChartWidgetTranslator } from './chartWidgetTranslate';
 import { isChartTradingArmed, requireChartTradingArmed } from './chartTradingArmed';
 import { showChartTradingToast } from './chartTradingToast';
 import type { ChartOrderDefaults } from './chartOnChartTrading';
@@ -1186,6 +1187,7 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     legendOffset: chartLegendOffsetPx(),
     tradingMode: mode,
     tradingLocked: () => !isChartTradingArmed(),
+    translate: owlChartWidgetTranslator(),
     onOrder: (request) => {
       const workspace = chartWorkspaceRoot();
       if (!requireChartTradingArmed(workspace)) return;

@@ -1,14 +1,14 @@
 import type { Chart } from 'openalgo-charts';
 import { BuySellButtons } from 'openalgo-charts';
 import {
-  DEFAULT_DOM_LADDER_OPTIONS,
-  DomLadder,
   OrderEngine,
   TradeController,
   validatePrice,
   type MarketDepth,
   type OrderConstraints,
 } from 'openalgo-charts/trade';
+import { createChartFixedDomLadder } from './chartFixedDomLadder';
+import { mountChartTradeControls } from './chartTradeControlsMount';
 import type { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { TradingSnapshot } from './tradingSnapshot';
 import {
@@ -123,22 +123,25 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
     scale: 0.92,
   });
 
-  const dom = new DomLadder({
-    ...DEFAULT_DOM_LADDER_OPTIONS,
-    tickSize: opts.getTickSize(),
-    width: 72,
-    groupBy: 1,
-    maxRows: 48,
-    rowHeight: 22,
+  const chartCenter =
+    chartRoot.querySelector('.owl-chart-center') instanceof HTMLElement
+      ? (chartRoot.querySelector('.owl-chart-center') as HTMLElement)
+      : chartRoot;
+
+  const fixedDomLadder = createChartFixedDomLadder({
+    onLevelClick: (side, price) => {
+      const orderSide = side === 'bid' ? 'SELL' : 'BUY';
+      void placeLimit(orderSide, price);
+    },
   });
+  chartCenter.append(fixedDomLadder.element);
 
   const controls = document.createElement('div');
   controls.className = 'owl-chart-trade-controls';
   controls.innerHTML = `
     <button type="button" class="oac-btn owl-chart-trade-toggle" data-toggle="buysell" aria-pressed="true">快買賣</button>
     <button type="button" class="oac-btn owl-chart-trade-toggle" data-toggle="dom" aria-pressed="false">深度</button>`;
-  chartRoot.querySelector('.owl-chart-center')?.prepend(controls)
-    ?? chartRoot.prepend(controls);
+  mountChartTradeControls(chartRoot, controls);
 
   function syncToggleUi(): void {
     controls.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach((btn) => {
@@ -155,8 +158,8 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
   }
 
   function attachDom(): void {
-    if (domVisible) chart.addPrimitive(dom);
-    else chart.removePrimitive(dom);
+    fixedDomLadder.setVisible(domVisible);
+    if (domVisible && lastDepth) fixedDomLadder.setDepth(lastDepth);
   }
 
   attachBuySell();
@@ -186,30 +189,6 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
     return validated.ok && validated.price !== undefined ? validated.price : price;
   };
 
-  const placeMarket = async (side: 'BUY' | 'SELL'): Promise<void> => {
-    if (!requireChartTradingArmed(chartRoot)) return;
-    const defaults = opts.getOrderDefaults?.() ?? {};
-    try {
-      await orderFeed.place({
-        symbol: opts.getSymbol(),
-        exchange: opts.getExchange(),
-        side,
-        type: 'MARKET',
-        qty: opts.getQty(),
-        product: 'NRML',
-        duration: (defaults.timeInForce ?? 'IOC').toLowerCase() as 'day' | 'ioc' | 'fok',
-        mode: 'analyzer',
-        sessionOverride: defaults.sessionOverride,
-        futOptOrderType: defaults.futOptOrderType,
-        stockLotKind: defaults.stockLotKind,
-      });
-      showChartTradingToast(chartRoot, side === 'BUY' ? '買進市價委託已送出' : '賣出市價委託已送出', 'ok');
-      await opts.onAfterCommand?.();
-    } catch (err) {
-      showChartTradingToast(chartRoot, err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
-
   const placeLimit = async (side: 'BUY' | 'SELL', rawPrice: number): Promise<void> => {
     if (!requireChartTradingArmed(chartRoot)) return;
     const price = snapPrice(rawPrice);
@@ -230,6 +209,30 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
         stockLotKind: defaults.stockLotKind,
       });
       showChartTradingToast(chartRoot, `${side === 'BUY' ? '買進' : '賣出'}限價 ${price} 已送出`, 'ok');
+      await opts.onAfterCommand?.();
+    } catch (err) {
+      showChartTradingToast(chartRoot, err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const placeMarket = async (side: 'BUY' | 'SELL'): Promise<void> => {
+    if (!requireChartTradingArmed(chartRoot)) return;
+    const defaults = opts.getOrderDefaults?.() ?? {};
+    try {
+      await orderFeed.place({
+        symbol: opts.getSymbol(),
+        exchange: opts.getExchange(),
+        side,
+        type: 'MARKET',
+        qty: opts.getQty(),
+        product: 'NRML',
+        duration: (defaults.timeInForce ?? 'IOC').toLowerCase() as 'day' | 'ioc' | 'fok',
+        mode: 'analyzer',
+        sessionOverride: defaults.sessionOverride,
+        futOptOrderType: defaults.futOptOrderType,
+        stockLotKind: defaults.stockLotKind,
+      });
+      showChartTradingToast(chartRoot, side === 'BUY' ? '買進市價委託已送出' : '賣出市價委託已送出', 'ok');
       await opts.onAfterCommand?.();
     } catch (err) {
       showChartTradingToast(chartRoot, err instanceof Error ? err.message : String(err), 'error');
@@ -340,7 +343,7 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
     if (bid !== undefined && ask !== undefined) buySell.setPrices(bid, ask);
     else buySell.setMark(depth.ltp);
     tradeController.onLtp(opts.getSymbol(), depth.ltp, opts.getExchange());
-    if (domVisible) dom.setDepth(depth);
+    if (domVisible) fixedDomLadder.setDepth(depth);
   }
 
   function refreshDepthSubscription(): void {
@@ -400,7 +403,7 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
       unsubClick();
       unsubDrag();
       chart.removePrimitive(buySell);
-      chart.removePrimitive(dom);
+      fixedDomLadder.destroy();
       controls.remove();
       document.getElementById('chart-armed')?.removeEventListener('change', armedListener);
     },
