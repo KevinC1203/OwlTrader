@@ -16,8 +16,10 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private readonly FubonNeoTokenBucket _orderBucket;
     private readonly FubonNeoTokenBucket _queryBucket;
     private readonly IInstrumentSpecificationSource? _specifications;
-    private readonly Func<TradingSessionKind> _sessionKind;
+    private readonly Func<DateTime> _taipeiClock;
     private readonly Action<IExecutionIngressEvent> _postIngress;
+    private static readonly TimeZoneInfo Taipei =
+        TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
     private readonly FubonSdkTransientErrorRecovery _recovery;
 
     public FubonNeoExecutionClient(
@@ -60,7 +62,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         _router = router;
         _postIngress = postIngress;
         _specifications = specifications;
-        _sessionKind = sessionKind ?? (() => TradingSessionKind.Day);
+        _ = sessionKind;
+        _taipeiClock = () => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Taipei);
         _orderBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedOrderRatePerSecond);
         _queryBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedAccountQueryRatePerSecond);
         _recovery = new FubonSdkTransientErrorRecovery(
@@ -86,10 +89,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         cancellationToken.ThrowIfCancellationRequested();
         _session.Connect();
         _session.WireTradingCallbacks(
-            result => _router.HandleOrderResult(result, isChanged: false),
-            result => _router.HandleOrderResult(result, isChanged: true),
-            _router.HandleFill,
-            OnSdkEvent);
+            result => _router.HandleFutOptOrderResult(result, isChanged: false),
+            result => _router.HandleFutOptOrderResult(result, isChanged: true),
+            _router.HandleFutOptFill,
+            OnSdkEvent,
+            result => _router.HandleStockOrderResult(result, isChanged: false),
+            result => _router.HandleStockOrderResult(result, isChanged: true),
+            _router.HandleStockFill);
         return Task.CompletedTask;
     }
 
@@ -224,17 +230,27 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             var clientId = new ClientOrderId(row.userDef ?? string.Empty);
             var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
             _book.RememberFutOpt(orderId, clientId, row);
-            _router.HandleOrderResult(row, isChanged: true);
+            _router.HandleFutOptOrderResult(row, isChanged: true);
         }
     }
 
     private void SubmitFutOptOrder(DomainOrder order)
     {
-        var futOrder = FubonNeoOrderCodec.ToFutOptOrder(
-            order,
-            _sdk.FutOpt,
-            _specifications,
-            _sessionKind);
+        FutOptOrder futOrder;
+        try
+        {
+            futOrder = FubonNeoOrderCodec.ToFutOptOrder(
+                order,
+                _sdk.FutOpt,
+                _specifications,
+                _taipeiClock);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _publisher.PublishOutboundFailure(order.OrderId, order.Status, ex.Message, brokerStatus: null);
+            return;
+        }
+
         var response = _sdk.FutOpt.PlaceOrder(_sdk.Account, futOrder, unblock: false);
         if (response.data is not null)
         {
@@ -257,7 +273,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
     private void SubmitStockOrder(DomainOrder order)
     {
-        var stockOrder = FubonNeoStockOrderCodec.ToStockOrder(order);
+        FubonNeo.Sdk.Order stockOrder;
+        try
+        {
+            stockOrder = FubonNeoStockOrderCodec.ToStockOrder(order);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _publisher.PublishOutboundFailure(order.OrderId, order.Status, ex.Message, brokerStatus: null);
+            return;
+        }
+
         var response = _sdk.Stock.PlaceOrder(_sdk.Account, stockOrder, unblock: false);
         if (response.data is not null)
         {
@@ -304,7 +330,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 wantsQty,
                 () =>
                 {
-                    var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
+                    var newAfterLot = (long)modification.NewQuantity!.Value.Value;
+                    var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, newAfterLot);
                     var response = _sdk.FutOpt.ModifyLot(_sdk.Account, modifyLot, unblock: false);
                     if (response.data is not null)
                     {

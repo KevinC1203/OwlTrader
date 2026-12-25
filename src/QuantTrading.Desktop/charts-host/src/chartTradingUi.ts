@@ -77,6 +77,11 @@ function isModifiableOrder(row: ChartOrderRow): boolean {
   return status.includes('ACCEPT') || status.includes('PARTIAL') || status === 'WORKING';
 }
 
+function displayCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—';
+  return escapeHtml(String(value));
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -262,6 +267,22 @@ export function mountChartTradingUi(
       <select id="oe-type">
         <option value="LIMIT">限價</option>
         <option value="MARKET">市價</option>
+        <option value="RANGE_MARKET">範圍市價</option>
+      </select>
+    </label>
+    <label class="owl-field"><span>盤別</span>
+      <select id="oe-session">
+        <option value="Auto">自動</option>
+        <option value="Day">日盤</option>
+        <option value="Night">夜盤</option>
+      </select>
+    </label>
+    <label class="owl-field"><span>倉別</span>
+      <select id="oe-ordertype">
+        <option value="Auto">自動</option>
+        <option value="New">新倉</option>
+        <option value="Close">平倉</option>
+        <option value="FdayTrade">當沖</option>
       </select>
     </label>
     <label class="owl-field"><span>有效期限</span>
@@ -272,7 +293,13 @@ export function mountChartTradingUi(
       </select>
     </label>
     <label class="owl-field"><span>價格</span><input id="oe-price" type="number" step="any" /></label>
-    <label class="owl-field"><span id="oe-qty-label">口數</span><input id="oe-qty" type="number" min="1" step="1" value="1" /></label>`;
+    <label class="owl-field"><span id="oe-qty-label">口數</span><input id="oe-qty" type="number" min="1" step="1" value="1" /></label>
+    <label class="owl-field owl-field--stock-only owl-hidden"><span>股票單位</span>
+      <select id="oe-stock-lot">
+        <option value="Common">整股（張）</option>
+        <option value="IntradayOdd">零股（股）</option>
+      </select>
+    </label>`;
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'button';
@@ -402,9 +429,25 @@ export function mountChartTradingUi(
     sellBtn.disabled = !canTrade;
     const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
     const priceInput = formGrid.querySelector('#oe-price') as HTMLInputElement;
-    priceInput.disabled = !canTrade || type === 'MARKET';
+    const tifSelect = formGrid.querySelector('#oe-tif') as HTMLSelectElement;
+    priceInput.disabled = !canTrade || type === 'MARKET' || type === 'RANGE_MARKET';
+    const isRange = type === 'RANGE_MARKET';
+    Array.from(tifSelect.options).forEach((opt) => {
+      if (opt.value === 'DAY') opt.disabled = isRange;
+    });
+    if (isRange && tifSelect.value === 'DAY') tifSelect.value = 'IOC';
     const qtyLabel = formGrid.querySelector('#oe-qty-label');
-    if (qtyLabel) qtyLabel.textContent = quantityUnitLabel(symbol);
+    const stockLotField = formGrid.querySelector('.owl-field--stock-only') as HTMLElement;
+    const isStock = /^\d+$/.test(symbol);
+    stockLotField.classList.toggle('owl-hidden', !isStock);
+    const stockLot = (formGrid.querySelector('#oe-stock-lot') as HTMLSelectElement)?.value;
+    if (qtyLabel) {
+      qtyLabel.textContent = isStock
+        ? stockLot === 'IntradayOdd'
+          ? '股數'
+          : '張'
+        : quantityUnitLabel(symbol);
+    }
   }
 
   function notifyChartResize(): void {
@@ -447,14 +490,21 @@ export function mountChartTradingUi(
       .map(
         (o: ChartOrderRow) => `
         <tr>
+          <td class="owl-tabnum">${displayCell(o.orderNo)}</td>
+          <td>${displayCell(o.marketTypeDisplay)}</td>
           <td>${escapeHtml(o.symbol)}</td>
           <td class="${sideClass(o.side)}">${escapeHtml(o.side === 'BUY' ? '買' : '賣')}</td>
-          <td>${escapeHtml(o.type)}</td>
-          <td class="owl-tabnum">${o.price ?? '—'}</td>
-          <td class="owl-tabnum">${o.qty}</td>
+          <td>${displayCell(o.orderTypeDisplay)}</td>
+          <td>${displayCell(o.priceConditionDisplay ?? o.type)}</td>
+          <td class="owl-tabnum">${displayCell(o.price)}</td>
+          <td class="owl-tabnum">${displayCell(o.afterLot)}</td>
+          <td class="owl-tabnum">${displayCell(o.filledLot)}</td>
+          <td class="owl-tabnum">${displayCell(o.remainingLot ?? o.qty)}</td>
           <td>${escapeHtml(o.status)}</td>
+          <td>${displayCell(o.lastTime)}</td>
+          <td class="owl-trade-error">${displayCell(o.errorMessage)}</td>
           <td class="owl-order-actions">
-            ${isModifiableOrder(o) ? `<button type="button" class="oac-btn owl-btn-compact" data-modify="${escapeHtml(o.id)}" data-price="${o.price ?? ''}" data-qty="${o.qty}" data-symbol="${escapeHtml(o.symbol)}">改單</button>` : ''}
+            ${isModifiableOrder(o) ? `<button type="button" class="oac-btn owl-btn-compact" data-modify="${escapeHtml(o.id)}" data-price="${o.price ?? ''}" data-qty="${o.afterLot ?? o.qty}" data-filled="${o.filledLot ?? 0}" data-symbol="${escapeHtml(o.symbol)}">改單</button>` : ''}
             <button type="button" class="oac-btn owl-btn-compact" data-cancel="${escapeHtml(o.id)}">取消</button>
           </td>
         </tr>`,
@@ -469,10 +519,14 @@ export function mountChartTradingUi(
       .map(
         (f: ChartFillRow) => `
         <tr>
+          <td>${displayCell(f.filledTimeDisplay)}</td>
+          <td class="owl-tabnum">${displayCell(f.orderId)}</td>
+          <td>${displayCell(f.marketTypeDisplay)}</td>
           <td>${escapeHtml(f.symbol)}</td>
           <td class="${sideClass(f.side)}">${escapeHtml(f.side === 'BUY' ? '買' : '賣')}</td>
+          <td>${displayCell(f.orderTypeDisplay)}</td>
           <td class="owl-tabnum">${f.qty}</td>
-          <td class="owl-tabnum">${f.price ?? '—'}</td>
+          <td class="owl-tabnum">${displayCell(f.filledAvgPrice ?? f.price)}</td>
           <td>${escapeHtml(f.status)}</td>
         </tr>`,
       )
@@ -488,10 +542,14 @@ export function mountChartTradingUi(
         (p: ChartPositionRow) => `
         <tr>
           <td>${escapeHtml(p.symbol)}</td>
+          <td>${displayCell(p.positionKindDisplay)}</td>
           <td class="${sideClass(p.side)}">${escapeHtml(p.side === 'LONG' ? '多' : '空')}</td>
-          <td class="owl-tabnum">${p.qty}</td>
+          <td class="owl-tabnum">${displayCell(p.origLots)}</td>
+          <td class="owl-tabnum">${displayCell(p.tradableLots ?? p.qty)}</td>
           <td class="owl-tabnum">${p.avgPrice}</td>
+          <td class="owl-tabnum">${displayCell(p.marketPrice)}</td>
           <td class="owl-tabnum">${p.unrealizedPnl ?? '—'}</td>
+          <td>${displayCell(p.currency)}</td>
           <td><button type="button" class="oac-btn owl-btn-compact" data-close="${escapeHtml(p.symbol)}" data-side="${escapeHtml(p.side)}">平倉</button></td>
         </tr>`,
       )
@@ -500,15 +558,16 @@ export function mountChartTradingUi(
 
   function renderBottomBody(): void {
     const tables: Record<typeof bottomTab, string> = {
-      orders: `<table class="owl-table owl-trade-table"><thead><tr>
-        <th>商品</th><th>方向</th><th>類型</th><th>價格</th><th>剩餘</th><th>狀態</th><th></th>
-      </tr></thead><tbody>${renderOrdersTable()}</tbody></table>`,
-      fills: `<table class="owl-table owl-trade-table"><thead><tr>
-        <th>商品</th><th>方向</th><th>成交量</th><th>價格</th><th>狀態</th>
-      </tr></thead><tbody>${renderFillsTable()}</tbody></table>`,
-      positions: `<table class="owl-table owl-trade-table"><thead><tr>
-        <th>商品</th><th>方向</th><th>口數</th><th>均價</th><th>未實現損益</th><th></th>
-      </tr></thead><tbody>${renderPositionsTable()}</tbody></table>`,
+      orders: `<div class="owl-trade-table-scroll"><table class="owl-table owl-trade-table"><thead><tr>
+        <th>委託書號</th><th>盤別</th><th>商品</th><th>買賣</th><th>倉別</th><th>條件</th><th>委託價</th>
+        <th>有效</th><th>成交</th><th>剩餘</th><th>狀態</th><th>異動</th><th>訊息</th><th></th>
+      </tr></thead><tbody>${renderOrdersTable()}</tbody></table></div>`,
+      fills: `<div class="owl-trade-table-scroll"><table class="owl-table owl-trade-table"><thead><tr>
+        <th>成交時間</th><th>委託書號</th><th>盤別</th><th>商品</th><th>買賣</th><th>倉別</th><th>成交量</th><th>成交價</th><th>狀態</th>
+      </tr></thead><tbody>${renderFillsTable()}</tbody></table></div>`,
+      positions: `<div class="owl-trade-table-scroll"><table class="owl-table owl-trade-table"><thead><tr>
+        <th>商品</th><th>類別</th><th>方向</th><th>原始</th><th>可平</th><th>均價</th><th>即時</th><th>未實現損益</th><th>幣別</th><th></th>
+      </tr></thead><tbody>${renderPositionsTable()}</tbody></table></div>`,
     };
     bottomBody.innerHTML = tables[bottomTab];
     bottomBody.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
@@ -520,6 +579,7 @@ export function mountChartTradingUi(
           id: btn.dataset.modify ?? '',
           price: btn.dataset.price ? Number(btn.dataset.price) : undefined,
           qty: Number(btn.dataset.qty ?? '0'),
+          filled: Number(btn.dataset.filled ?? '0'),
           symbol: btn.dataset.symbol ?? '',
         });
       });
@@ -538,7 +598,7 @@ export function mountChartTradingUi(
     modifyBackdrop = null;
   }
 
-  function openModifyDialog(row: { id: string; price?: number; qty: number; symbol: string }): void {
+  function openModifyDialog(row: { id: string; price?: number; qty: number; filled: number; symbol: string }): void {
     closeModifyDialog();
     const unit = quantityUnitLabel(row.symbol);
     modifyBackdrop = document.createElement('div');
@@ -555,10 +615,10 @@ export function mountChartTradingUi(
           <label class="owl-field"><span>限價</span>
             <input id="owl-mod-price" type="number" step="any" value="${row.price ?? ''}" />
           </label>
-          <label class="owl-field"><span>新${escapeHtml(unit)}（僅能減量）</span>
+          <label class="owl-field"><span>新有效${escapeHtml(unit)}（含已成交，僅能減量）</span>
             <input id="owl-mod-qty" type="number" min="1" step="1" value="${row.qty}" />
           </label>
-          <p class="owl-muted owl-modify-dialog__hint">可只改價、只減量，或兩者皆改。</p>
+          <p class="owl-muted owl-modify-dialog__hint">已成交 ${row.filled} ${escapeHtml(unit)}。改量請輸入新的有效總量（≥ 已成交）。</p>
         </div>
         <footer class="owl-modify-dialog__footer">
           <button type="button" class="oac-btn" data-mod-cancel>取消</button>
@@ -656,14 +716,18 @@ export function mountChartTradingUi(
   async function submitOrder(): Promise<void> {
     orderMsg.textContent = '';
     orderMsg.className = 'owl-order-entry__msg owl-muted';
-    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value as 'LIMIT' | 'MARKET';
+    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
     const tif = (formGrid.querySelector('#oe-tif') as HTMLSelectElement).value;
+    const sessionOverride = (formGrid.querySelector('#oe-session') as HTMLSelectElement).value;
+    const futOptOrderType = (formGrid.querySelector('#oe-ordertype') as HTMLSelectElement).value;
+    const stockLotKind = (formGrid.querySelector('#oe-stock-lot') as HTMLSelectElement)?.value;
     const qty = Number((formGrid.querySelector('#oe-qty') as HTMLInputElement).value);
     const priceRaw = (formGrid.querySelector('#oe-price') as HTMLInputElement).value;
     const price = priceRaw ? Number(priceRaw) : undefined;
+    const qtyLabel = (formGrid.querySelector('#oe-qty-label') as HTMLElement)?.textContent ?? '數量';
     if (!Number.isFinite(qty) || qty <= 0) {
       orderMsg.className = 'owl-order-entry__msg owl-error';
-      orderMsg.textContent = `請輸入有效${quantityUnitLabel(ctx.getSymbol())}`;
+      orderMsg.textContent = `請輸入有效${qtyLabel}`;
       return;
     }
     if (type === 'LIMIT' && (price === undefined || !Number.isFinite(price))) {
@@ -671,16 +735,26 @@ export function mountChartTradingUi(
       orderMsg.textContent = '限價單請輸入價格';
       return;
     }
+    if (type === 'RANGE_MARKET' && tif === 'DAY') {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '範圍市價不可使用 ROD';
+      return;
+    }
+    if (!(await globalThis.confirm('送出這筆委託？'))) return;
     try {
-      await orderEngine.placeOrder({
+      await orderFeed.place({
         symbol: ctx.getSymbol(),
         exchange: ctx.getExchange(),
         side: selectedSide,
-        type,
+        type: (type === 'RANGE_MARKET' ? 'RANGE_MARKET' : type) as 'MARKET' | 'LIMIT' | 'RANGE_MARKET',
         qty,
         price: type === 'LIMIT' ? price : undefined,
         product: 'NRML',
         duration: tif === 'DAY' ? 'day' : tif === 'IOC' ? 'ioc' : 'fok',
+        mode: 'analyzer',
+        sessionOverride,
+        futOptOrderType,
+        stockLotKind: /^\d+$/.test(ctx.getSymbol()) ? stockLotKind : undefined,
       });
       orderMsg.className = 'owl-order-entry__msg owl-ok';
       orderMsg.textContent = '委託已送出';
@@ -729,6 +803,7 @@ export function mountChartTradingUi(
     syncOrderEntryUi();
   });
   (formGrid.querySelector('#oe-type') as HTMLSelectElement).addEventListener('change', () => syncOrderEntryUi());
+  (formGrid.querySelector('#oe-stock-lot') as HTMLSelectElement)?.addEventListener('change', () => syncOrderEntryUi());
   submitBtn.addEventListener('click', () => void submitOrder());
 
   let dockDrag: { startX: number; startW: number } | undefined;

@@ -654,8 +654,14 @@ body,
   overscroll-behavior: contain;
 }
 
+.owl-trade-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
 .owl-trade-table {
   font-variant-numeric: tabular-nums;
+  min-width: max-content;
 }
 
 .owl-tabnum {

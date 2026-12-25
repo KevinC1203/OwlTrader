@@ -6,14 +6,21 @@ public static class ChartOrderMapper
 {
     public static readonly StrategyId ManualChartStrategyId = new("manual-chart");
 
+    public const string TagSession = "fubon.session";
+    public const string TagFutOptOrderType = "fubon.futOptOrderType";
+    public const string TagPriceType = "fubon.priceType";
+    public const string TagStockLotKind = "stock.lotKind";
+
     public static OrderRequest ToOrderRequest(ChartPlaceOrderRequest request, AccountId accountId)
     {
         ArgumentNullException.ThrowIfNull(request);
         var side = ParseSide(request.Side);
-        var orderType = ParseType(request.Type);
+        var (orderType, priceTypeTag) = ParseType(request.Type);
         var clientToken = string.IsNullOrWhiteSpace(request.ClientToken)
-            ? Guid.NewGuid().ToString("N")
+            ? CompactClientOrderIdGenerator.Next('M').Value
             : request.ClientToken;
+
+        var tags = BuildTags(request, priceTypeTag);
 
         var order = new OrderRequest
         {
@@ -25,7 +32,8 @@ public static class ChartOrderMapper
             AccountId = accountId,
             StrategyId = ManualChartStrategyId,
             ClientOrderId = new ClientOrderId(clientToken),
-            TimeInForce = ParseTimeInForce(request.TimeInForce, orderType),
+            TimeInForce = ParseTimeInForce(request.TimeInForce, orderType, priceTypeTag),
+            Tags = tags,
         };
         OrderRequestValidation.ValidateShape(order);
         return order;
@@ -45,6 +53,61 @@ public static class ChartOrderMapper
             Price: order.LimitPrice?.Value);
     }
 
+    public static ChartOrderRowDto ToChartOrderRow(BrokerWorkingOrderSnapshot row, string exchange)
+    {
+        return new ChartOrderRowDto(
+            Id: row.ClientOrderId?.Value ?? row.BrokerOrderKey,
+            ClientToken: row.ClientOrderId?.Value,
+            Symbol: row.InstrumentId.Value,
+            Exchange: exchange,
+            Side: row.Side == OrderSide.Buy ? "BUY" : "SELL",
+            Type: row.Type,
+            Status: row.Status,
+            Qty: row.LeavesQuantity,
+            Price: row.DisplayPrice ?? row.LimitPrice,
+            OrderNo: row.OrderNo,
+            MarketTypeDisplay: row.MarketTypeDisplay,
+            OrderTypeDisplay: row.OrderTypeDisplay,
+            PriceConditionDisplay: row.PriceConditionDisplay,
+            AfterLot: row.AfterLot,
+            FilledLot: row.FilledLot,
+            RemainingLot: row.RemainingLot,
+            LastTime: row.LastTime,
+            ErrorMessage: row.ErrorMessage);
+    }
+
+    private static Dictionary<string, string>? BuildTags(ChartPlaceOrderRequest request, string? priceTypeTag)
+    {
+        Dictionary<string, string>? tags = null;
+        void Add(string key, string value)
+        {
+            tags ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            tags[key] = value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SessionOverride))
+        {
+            Add(TagSession, request.SessionOverride);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.FutOptOrderType))
+        {
+            Add(TagFutOptOrderType, request.FutOptOrderType);
+        }
+
+        if (!string.IsNullOrWhiteSpace(priceTypeTag))
+        {
+            Add(TagPriceType, priceTypeTag);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.StockLotKind))
+        {
+            Add(TagStockLotKind, request.StockLotKind);
+        }
+
+        return tags;
+    }
+
     private static OrderSide ParseSide(string side) =>
         side.ToUpperInvariant() switch
         {
@@ -53,16 +116,21 @@ public static class ChartOrderMapper
             _ => throw new ArgumentException($"Unknown side '{side}'."),
         };
 
-    private static OrderType ParseType(string type) =>
+    private static (OrderType OrderType, string? PriceTypeTag) ParseType(string type) =>
         type.ToUpperInvariant() switch
         {
-            "MARKET" => OrderType.Market,
-            "LIMIT" => OrderType.Limit,
+            "MARKET" => (OrderType.Market, null),
+            "LIMIT" => (OrderType.Limit, null),
+            "RANGE_MARKET" or "RANGE" => (OrderType.Market, "RangeMarket"),
             _ => throw new ArgumentException($"Unsupported order type '{type}' for OwlTrader MVP."),
         };
 
-    private static TimeInForce ParseTimeInForce(string? value, OrderType orderType) =>
-        (value ?? (orderType == OrderType.Market ? "IOC" : "DAY")).ToUpperInvariant() switch
+    private static TimeInForce ParseTimeInForce(string? value, OrderType orderType, string? priceTypeTag)
+    {
+        var defaultTif = priceTypeTag == "RangeMarket"
+            ? "IOC"
+            : orderType == OrderType.Market ? "IOC" : "DAY";
+        return (value ?? defaultTif).ToUpperInvariant() switch
         {
             "DAY" or "ROD" => TimeInForce.Day,
             "IOC" => TimeInForce.ImmediateOrCancel,
@@ -70,51 +138,45 @@ public static class ChartOrderMapper
             "GTC" => TimeInForce.GoodTillCanceled,
             _ => throw new ArgumentException($"Unsupported time in force '{value}'."),
         };
+    }
 
     public static ChartFillRowDto ToChartFillRow(Order order, string exchange) =>
-        ToChartFillRow(
-            order.OrderId.Value.ToString(),
-            order.OrderId.Value.ToString(),
-            order.InstrumentId.Value,
-            exchange,
-            order.Side,
-            order.FilledQuantity.Value,
-            order.LimitPrice?.Value,
-            order.Status.ToString(),
-            order.UpdatedTimestamp.Value);
+        new(
+            Id: order.OrderId.Value.ToString(),
+            OrderId: order.OrderId.Value.ToString(),
+            Symbol: order.InstrumentId.Value,
+            Exchange: exchange,
+            Side: order.Side == OrderSide.Buy ? "BUY" : "SELL",
+            Qty: order.FilledQuantity.Value,
+            Price: order.LimitPrice?.Value,
+            Status: order.Status.ToString(),
+            UpdatedAtUtcNs: order.UpdatedTimestamp.Value);
 
     public static ChartFillRowDto ToChartFillRow(Fill fill, string exchange) =>
-        ToChartFillRow(
-            fill.FillId.Value,
-            fill.OrderId.Value,
-            fill.InstrumentId.Value,
-            exchange,
-            fill.Side,
-            fill.Quantity.Value,
-            fill.Price.Value,
-            "Filled",
-            fill.EventTimestamp.Value);
-
-    private static ChartFillRowDto ToChartFillRow(
-        string id,
-        string orderId,
-        string symbol,
-        string exchange,
-        OrderSide side,
-        decimal qty,
-        decimal? price,
-        string status,
-        long updatedAtUtcNs) =>
         new(
-            Id: id,
-            OrderId: orderId,
-            Symbol: symbol,
+            Id: fill.FillId.Value,
+            OrderId: fill.OrderId.Value,
+            Symbol: fill.InstrumentId.Value,
             Exchange: exchange,
-            Side: side == OrderSide.Buy ? "BUY" : "SELL",
-            Qty: qty,
-            Price: price,
-            Status: status,
-            UpdatedAtUtcNs: updatedAtUtcNs);
+            Side: fill.Side == OrderSide.Buy ? "BUY" : "SELL",
+            Qty: fill.Quantity.Value,
+            Price: fill.Price.Value,
+            Status: "Filled",
+            UpdatedAtUtcNs: fill.EventTimestamp.Value,
+            FilledTimeDisplay: FormatUtcNs(fill.EventTimestamp.Value));
+
+    private static string? FormatUtcNs(long utcNs)
+    {
+        var ms = utcNs / 1_000_000;
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public static OrderModification ToOrderModification(ChartModifyOrderRequest request)
     {
@@ -142,7 +204,10 @@ public sealed record ChartPlaceOrderRequest(
     string? ClientToken,
     string? Account,
     string Mode,
-    string? TimeInForce = null);
+    string? TimeInForce = null,
+    string? SessionOverride = null,
+    string? FutOptOrderType = null,
+    string? StockLotKind = null);
 
 public sealed record ChartCancelOrderRequest(string OrderId, string? Account);
 
@@ -160,7 +225,16 @@ public sealed record ChartOrderRowDto(
     string Type,
     string Status,
     decimal Qty,
-    decimal? Price);
+    decimal? Price,
+    string? OrderNo = null,
+    string? MarketTypeDisplay = null,
+    string? OrderTypeDisplay = null,
+    string? PriceConditionDisplay = null,
+    decimal? AfterLot = null,
+    decimal? FilledLot = null,
+    decimal? RemainingLot = null,
+    string? LastTime = null,
+    string? ErrorMessage = null);
 
 public sealed record ChartPositionRowDto(
     string Symbol,
@@ -168,7 +242,13 @@ public sealed record ChartPositionRowDto(
     string Side,
     decimal Qty,
     decimal AvgPrice,
-    decimal? UnrealizedPnl);
+    decimal? UnrealizedPnl,
+    decimal? OrigLots = null,
+    decimal? TradableLots = null,
+    decimal? MarketPrice = null,
+    string? Currency = null,
+    string? PositionKindDisplay = null,
+    string? OrderTypeDisplay = null);
 
 public sealed record ChartFillRowDto(
     string Id,
@@ -179,7 +259,11 @@ public sealed record ChartFillRowDto(
     decimal Qty,
     decimal? Price,
     string Status,
-    long UpdatedAtUtcNs);
+    long UpdatedAtUtcNs,
+    string? FilledTimeDisplay = null,
+    string? MarketTypeDisplay = null,
+    string? OrderTypeDisplay = null,
+    decimal? FilledAvgPrice = null);
 
 public sealed record ChartTradingSnapshotDto(
     IReadOnlyList<ChartOrderRowDto> Orders,

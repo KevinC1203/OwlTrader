@@ -42,7 +42,8 @@ public static class FubonNeoLiveBootstrap
             tryGetOrderStatus ?? (_ => null),
             accountId,
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
-            postExecutionIngress);
+            postExecutionIngress,
+            specifications);
 
         var execution = new FubonNeoExecutionClient(
             session,
@@ -53,7 +54,7 @@ public static class FubonNeoLiveBootstrap
             specifications,
             sessionKind);
 
-        var queries = new FubonNeoBrokerQueries(session);
+        var queries = new FubonNeoBrokerQueries(session, specifications);
         var marginCache = new CachedMarginRiskSnapshotProvider(TimeSpan.FromSeconds(30));
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
 

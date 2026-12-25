@@ -12,10 +12,19 @@ export interface ChartOrderRow {
   symbol: string;
   exchange: string;
   side: 'BUY' | 'SELL';
-  type: 'MARKET' | 'LIMIT' | 'SL' | 'SL-M';
+  type: 'MARKET' | 'LIMIT' | 'SL' | 'SL-M' | string;
   status: string;
   qty: number;
   price?: number;
+  orderNo?: string | null;
+  marketTypeDisplay?: string | null;
+  orderTypeDisplay?: string | null;
+  priceConditionDisplay?: string | null;
+  afterLot?: number | null;
+  filledLot?: number | null;
+  remainingLot?: number | null;
+  lastTime?: string | null;
+  errorMessage?: string | null;
 }
 
 export interface ChartFillRow {
@@ -28,6 +37,10 @@ export interface ChartFillRow {
   price?: number;
   status: string;
   updatedAtUtcNs: number;
+  filledTimeDisplay?: string | null;
+  marketTypeDisplay?: string | null;
+  orderTypeDisplay?: string | null;
+  filledAvgPrice?: number | null;
 }
 
 export interface ChartPositionRow {
@@ -37,6 +50,12 @@ export interface ChartPositionRow {
   qty: number;
   avgPrice: number;
   unrealizedPnl?: number;
+  origLots?: number | null;
+  tradableLots?: number | null;
+  marketPrice?: number | null;
+  currency?: string | null;
+  positionKindDisplay?: string | null;
+  orderTypeDisplay?: string | null;
 }
 
 export function emptyTradingSnapshot(): TradingSnapshot {

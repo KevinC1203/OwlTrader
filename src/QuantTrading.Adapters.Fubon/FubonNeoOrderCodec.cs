@@ -12,10 +12,11 @@ public static class FubonNeoOrderCodec
         DomainOrder order,
         FutOptFunctions futOpt,
         IInstrumentSpecificationSource? specifications,
-        Func<TradingSessionKind> sessionKind)
+        Func<DateTime> taipeiClock)
     {
         ArgumentNullException.ThrowIfNull(order);
         ArgumentNullException.ThrowIfNull(futOpt);
+        ArgumentNullException.ThrowIfNull(taipeiClock);
 
         var (product, expiry) = FubonNeoInstrumentCodec.SplitOutright(order.InstrumentId);
         var orderSymbol = specifications is not null
@@ -23,16 +24,34 @@ public static class FubonNeoOrderCodec
             : null;
         var brokerSymbol = orderSymbol ?? futOpt.ConvertSymbol(product, expiry, null, null);
 
-        var priceType = order.OrderType switch
+        var sessionOverride = FubonNeoFutOptSessionResolver.ParseOverride(order.Tags);
+        var session = FubonNeoFutOptSessionResolver.Resolve(
+            order.InstrumentId,
+            taipeiClock(),
+            specifications,
+            sessionOverride);
+        if (!session.Accepted)
         {
-            QuantTrading.Domain.OrderType.Limit => FutOptPriceType.Limit,
-            QuantTrading.Domain.OrderType.Market => FutOptPriceType.Market,
-            _ => throw new NotSupportedException($"Order type {order.OrderType} is not supported."),
-        };
+            throw new InvalidOperationException(session.RejectionMessage ?? "Order is outside acceptance hours.");
+        }
+
+        var futOptOrderType = ResolveFutOptOrderType(order.Tags);
+        if (futOptOrderType == FutOptOrderType.FdayTrade
+            && session.MarketType is FutOptMarketType.FutureNight or FutOptMarketType.OptionNight)
+        {
+            throw new InvalidOperationException("當沖委託不支援夜盤。");
+        }
+
+        var priceType = ResolveFutOptPriceType(order);
+        if (priceType == FutOptPriceType.RangeMarket
+            && order.TimeInForce == QuantTrading.Domain.TimeInForce.Day)
+        {
+            throw new InvalidOperationException("範圍市價委託不可使用 ROD，請選 IOC 或 FOK。");
+        }
 
         var priceString = order.OrderType == QuantTrading.Domain.OrderType.Limit
             ? order.LimitPrice!.Value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            : "0";
+            : null;
 
         var tif = order.TimeInForce switch
         {
@@ -42,14 +61,6 @@ public static class FubonNeoOrderCodec
             _ => throw new NotSupportedException($"Time in force {order.TimeInForce} is not supported."),
         };
 
-        var session = sessionKind();
-        var assetClass = InstrumentAssetClassifier.Classify(order.InstrumentId);
-        var marketType = assetClass == AssetClass.Option
-            ? FutOptMarketType.Option
-            : session == TradingSessionKind.Night
-                ? FutOptMarketType.FutureNight
-                : FutOptMarketType.Future;
-
         return new FutOptOrder(
             order.Side == OrderSide.Buy ? BsAction.Buy : BsAction.Sell,
             brokerSymbol,
@@ -57,10 +68,43 @@ public static class FubonNeoOrderCodec
             symbol2: null,
             priceString,
             (long)order.LeavesQuantity.Value,
-            marketType,
+            session.MarketType,
             priceType,
             tif,
-            FutOptOrderType.Auto,
+            futOptOrderType,
             order.ClientOrderId.Value);
+    }
+
+    private static FutOptPriceType ResolveFutOptPriceType(DomainOrder order)
+    {
+        if (order.Tags is not null
+            && order.Tags.TryGetValue(FubonOrderTags.PriceType, out var tag)
+            && string.Equals(tag, "RangeMarket", StringComparison.OrdinalIgnoreCase))
+        {
+            return FutOptPriceType.RangeMarket;
+        }
+
+        return order.OrderType switch
+        {
+            QuantTrading.Domain.OrderType.Limit => FutOptPriceType.Limit,
+            QuantTrading.Domain.OrderType.Market => FutOptPriceType.Market,
+            _ => throw new NotSupportedException($"Order type {order.OrderType} is not supported."),
+        };
+    }
+
+    private static FutOptOrderType ResolveFutOptOrderType(IReadOnlyDictionary<string, string>? tags)
+    {
+        if (tags is null || !tags.TryGetValue(FubonOrderTags.FutOptOrderType, out var raw))
+        {
+            return FutOptOrderType.Auto;
+        }
+
+        return raw.Trim().ToUpperInvariant() switch
+        {
+            "NEW" or "新倉" => FutOptOrderType.New,
+            "CLOSE" or "平倉" => FutOptOrderType.Close,
+            "FDAYTRADE" or "當沖" => FutOptOrderType.FdayTrade,
+            _ => FutOptOrderType.Auto,
+        };
     }
 }
