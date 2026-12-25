@@ -32,11 +32,11 @@ public sealed class CustomSessionFilterTests
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var bars = new[]
         {
-            BarAt(sessions, tz, 2026, 6, 2, 13, 44),
-            BarAt(sessions, tz, 2026, 6, 2, 13, 45),
-            BarAt(sessions, tz, 2026, 6, 2, 13, 46),
-            BarAt(sessions, tz, 2026, 6, 3, 5, 0),
-            BarAt(sessions, tz, 2026, 6, 3, 5, 1),
+            BarAt(tz, 2026, 6, 2, 13, 44),
+            BarAt(tz, 2026, 6, 2, 13, 45),
+            BarAt(tz, 2026, 6, 2, 13, 46),
+            BarAt(tz, 2026, 6, 3, 5, 0),
+            BarAt(tz, 2026, 6, 3, 5, 1),
         };
 
         var filtered = CustomSessionFilter.FilterBars(bars, sessions, tz.Id);
@@ -76,25 +76,24 @@ public sealed class CustomSessionFilterTests
         Assert.Equal(new DateOnly(2026, 6, 2), tradingDate);
     }
 
-    private static Bar BarAt(
-        IReadOnlyList<TradingSessionRule> sessions,
-        TimeZoneInfo tz,
-        int y,
-        int m,
-        int d,
-        int hour,
-        int minute)
+    private static Bar BarAt(TimeZoneInfo tz, int y, int m, int d, int hour, int minute)
     {
         var local = new DateTimeOffset(y, m, d, hour, minute, 0, tz.GetUtcOffset(new DateTime(y, m, d, hour, minute, 0)));
-        var ns = local.ToUniversalTime().ToUnixTimeMilliseconds() * 1_000_000L;
+        var startNs = local.ToUniversalTime().ToUnixTimeMilliseconds() * 1_000_000L;
+        var endNs = startNs + 60_000_000_000L;
         return new Bar
         {
-            StartTimestamp = new UtcNanoseconds(ns),
+            InstrumentId = new InstrumentId("TX"),
+            BarType = new BarType("1m"),
+            StartTimestamp = new UtcNanoseconds(startNs),
+            EndTimestamp = new UtcNanoseconds(endNs),
             Open = new Price(1m),
             High = new Price(1m),
             Low = new Price(1m),
             Close = new Price(1m),
             Volume = new Quantity(1m),
+            IsClosed = true,
+            Source = "test",
         };
     }
 
