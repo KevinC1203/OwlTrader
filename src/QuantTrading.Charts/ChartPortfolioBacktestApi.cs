@@ -5,6 +5,7 @@ using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Backtest.Portfolio;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
+using QuantTrading.Strategy;
 
 public sealed class ChartPortfolioBacktestService
 {
