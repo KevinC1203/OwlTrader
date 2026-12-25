@@ -130,7 +130,7 @@ public static class ChartOrderMapper
         var defaultTif = priceTypeTag == "RangeMarket"
             ? "IOC"
             : orderType == OrderType.Market ? "IOC" : "DAY";
-        return (value ?? defaultTif).ToUpperInvariant() switch
+        var parsed = (value ?? defaultTif).ToUpperInvariant() switch
         {
             "DAY" or "ROD" => TimeInForce.Day,
             "IOC" => TimeInForce.ImmediateOrCancel,
@@ -138,6 +138,18 @@ public static class ChartOrderMapper
             "GTC" => TimeInForce.GoodTillCanceled,
             _ => throw new ArgumentException($"Unsupported time in force '{value}'."),
         };
+
+        if (orderType == OrderType.Market && parsed == TimeInForce.Day)
+        {
+            throw new ArgumentException("Market orders cannot use ROD/Day time in force.");
+        }
+
+        if (priceTypeTag == "RangeMarket" && parsed == TimeInForce.Day)
+        {
+            throw new ArgumentException("Range market orders cannot use ROD/Day time in force.");
+        }
+
+        return parsed;
     }
 
     public static ChartFillRowDto ToChartFillRow(Order order, string exchange) =>

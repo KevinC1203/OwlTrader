@@ -21,6 +21,11 @@ import type {
   RuntimeLogLevelFilter,
   RuntimeLogViewState,
 } from './runtimeLogTypes';
+import {
+  buildChartPlaceOrderBody,
+  marketStyleOrderType,
+  normalizedTimeInForce,
+} from './chartOrderEntryModel';
 
 export type ChartTradingContext = {
   getSymbol: () => string;
@@ -329,7 +334,7 @@ export function mountChartTradingUi(
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'button';
-  submitBtn.className = 'oac-btn owl-order-entry__submit';
+  submitBtn.className = 'oac-btn owl-order-entry__submit owl-side-buy';
   submitBtn.textContent = '送出委託';
 
   orderPanelHost.append(symbolLine, orderDisabled, sideRow, formGrid, submitBtn, orderMsg);
@@ -459,15 +464,37 @@ export function mountChartTradingUi(
     });
     buyBtn.disabled = !canTrade;
     sellBtn.disabled = !canTrade;
-    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
+    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value as
+      | 'LIMIT'
+      | 'MARKET'
+      | 'RANGE_MARKET';
     const priceInput = formGrid.querySelector('#oe-price') as HTMLInputElement;
     const tifSelect = formGrid.querySelector('#oe-tif') as HTMLSelectElement;
-    priceInput.disabled = !canTrade || type === 'MARKET' || type === 'RANGE_MARKET';
-    const isRange = type === 'RANGE_MARKET';
+    const sessionSelect = formGrid.querySelector('#oe-session') as HTMLSelectElement;
+    const orderTypeSelect = formGrid.querySelector('#oe-ordertype') as HTMLSelectElement;
+    const nonLimitMarket = marketStyleOrderType(type);
+    priceInput.disabled = !canTrade || nonLimitMarket;
+    if (nonLimitMarket) {
+      priceInput.value = '';
+    }
+    const rodDisabled = nonLimitMarket;
     Array.from(tifSelect.options).forEach((opt) => {
-      if (opt.value === 'DAY') opt.disabled = isRange;
+      if (opt.value === 'DAY') opt.disabled = rodDisabled;
     });
-    if (isRange && tifSelect.value === 'DAY') tifSelect.value = 'IOC';
+    const coercedTif = normalizedTimeInForce(type, tifSelect.value as 'DAY' | 'IOC' | 'FOK');
+    if (coercedTif !== tifSelect.value) {
+      tifSelect.value = coercedTif;
+    }
+    const fdayOpt = Array.from(orderTypeSelect.options).find((o) => o.value === 'FdayTrade');
+    if (fdayOpt) {
+      const blockFday = sessionSelect.value === 'Night';
+      fdayOpt.disabled = blockFday;
+      if (blockFday && orderTypeSelect.value === 'FdayTrade') {
+        orderTypeSelect.value = 'Auto';
+      }
+    }
+    submitBtn.classList.remove('owl-side-buy', 'owl-side-sell');
+    submitBtn.classList.add(selectedSide === 'BUY' ? 'owl-side-buy' : 'owl-side-sell');
     const qtyLabel = formGrid.querySelector('#oe-qty-label');
     const stockLotField = formGrid.querySelector('.owl-field--stock-only') as HTMLElement;
     const isStock = /^\d+$/.test(symbol);
@@ -929,8 +956,11 @@ export function mountChartTradingUi(
   async function submitOrder(): Promise<void> {
     orderMsg.textContent = '';
     orderMsg.className = 'owl-order-entry__msg owl-muted';
-    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value;
-    const tif = (formGrid.querySelector('#oe-tif') as HTMLSelectElement).value;
+    const type = (formGrid.querySelector('#oe-type') as HTMLSelectElement).value as
+      | 'LIMIT'
+      | 'MARKET'
+      | 'RANGE_MARKET';
+    const tif = (formGrid.querySelector('#oe-tif') as HTMLSelectElement).value as 'DAY' | 'IOC' | 'FOK';
     const sessionOverride = (formGrid.querySelector('#oe-session') as HTMLSelectElement).value;
     const futOptOrderType = (formGrid.querySelector('#oe-ordertype') as HTMLSelectElement).value;
     const stockLotKind = (formGrid.querySelector('#oe-stock-lot') as HTMLSelectElement)?.value;
@@ -948,9 +978,14 @@ export function mountChartTradingUi(
       orderMsg.textContent = '限價單請輸入價格';
       return;
     }
-    if (type === 'RANGE_MARKET' && tif === 'DAY') {
+    if (marketStyleOrderType(type) && tif === 'DAY') {
       orderMsg.className = 'owl-order-entry__msg owl-error';
-      orderMsg.textContent = '範圍市價不可使用 ROD';
+      orderMsg.textContent = '市價／範圍市價不可使用 ROD';
+      return;
+    }
+    if (sessionOverride === 'Night' && futOptOrderType === 'FdayTrade') {
+      orderMsg.className = 'owl-order-entry__msg owl-error';
+      orderMsg.textContent = '當沖委託不支援夜盤';
       return;
     }
     if (!isChartTradingArmed()) {
@@ -959,19 +994,32 @@ export function mountChartTradingUi(
       return;
     }
     try {
-      await orderFeed.place({
+      const body = buildChartPlaceOrderBody({
         symbol: ctx.getSymbol(),
         exchange: ctx.getExchange(),
+        accountId: ctx.getAccountId(),
         side: selectedSide,
-        type: (type === 'RANGE_MARKET' ? 'RANGE_MARKET' : type) as 'MARKET' | 'LIMIT' | 'RANGE_MARKET',
-        qty,
-        price: type === 'LIMIT' ? price : undefined,
-        product: 'NRML',
-        duration: tif === 'DAY' ? 'day' : tif === 'IOC' ? 'ioc' : 'fok',
-        mode: 'analyzer',
+        type,
+        timeInForce: tif,
         sessionOverride,
         futOptOrderType,
-        stockLotKind: /^\d+$/.test(ctx.getSymbol()) ? stockLotKind : undefined,
+        stockLotKind,
+        qty,
+        price,
+      });
+      await orderFeed.place({
+        symbol: body.symbol,
+        exchange: body.exchange,
+        side: body.side,
+        type: body.type,
+        qty: body.qty,
+        price: body.price,
+        product: body.product,
+        duration: body.timeInForce === 'DAY' ? 'day' : body.timeInForce === 'IOC' ? 'ioc' : 'fok',
+        mode: 'analyzer',
+        sessionOverride: body.sessionOverride,
+        futOptOrderType: body.futOptOrderType,
+        stockLotKind: body.stockLotKind,
       });
       orderMsg.className = 'owl-order-entry__msg owl-ok';
       orderMsg.textContent = '委託已送出';
@@ -1019,8 +1067,9 @@ export function mountChartTradingUi(
     selectedSide = 'SELL';
     syncOrderEntryUi();
   });
-  (formGrid.querySelector('#oe-type') as HTMLSelectElement).addEventListener('change', () => syncOrderEntryUi());
-  (formGrid.querySelector('#oe-stock-lot') as HTMLSelectElement)?.addEventListener('change', () => syncOrderEntryUi());
+  for (const id of ['#oe-type', '#oe-tif', '#oe-session', '#oe-ordertype', '#oe-stock-lot']) {
+    formGrid.querySelector(id)?.addEventListener('change', () => syncOrderEntryUi());
+  }
   submitBtn.addEventListener('click', () => void submitOrder());
 
   let dockDrag: { startX: number; startW: number } | undefined;
