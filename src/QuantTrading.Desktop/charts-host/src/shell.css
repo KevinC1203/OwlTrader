@@ -107,26 +107,230 @@ body,
 .owl-chart-dock {
   flex: none;
   max-width: 50vw;
+  background: #131722;
+  border-left: 1px solid #2a2e39;
 }
 
-.owl-chart-dock-rail {
+.owl-chart-dock__header {
+  padding: 8px 10px;
+  border-bottom: 1px solid #2a2e39;
+  background: #131722;
+}
+
+.owl-chart-dock__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.owl-chart-dock__close {
   flex: none;
   width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: #9ca3af;
+  border-color: transparent;
+  background: transparent;
+}
+
+.owl-chart-dock__close:hover {
+  color: #e2e8f0;
+  background: #1e293b;
+}
+
+.owl-chart-right-rail {
+  flex: none;
+  width: 44px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  border-left: 1px solid var(--oac-bd-soft, #2a3140);
-  background: var(--oac-panel, #171b23);
+  gap: 2px;
+  padding: 6px 0;
+  background: #131722;
+  border-left: 1px solid #2a2e39;
 }
 
-.owl-chart-dock-rail__btn {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  flex: 1;
-  min-height: 72px;
-  padding: 8px 4px;
+.owl-chart-right-rail__btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.owl-chart-right-rail__btn:hover {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.owl-chart-right-rail__btn:focus-visible {
+  outline: 2px solid #2962ff;
+  outline-offset: -2px;
+}
+
+.owl-chart-right-rail__btn[aria-selected='true'] {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.owl-chart-right-rail__btn[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: #2962ff;
+}
+
+.owl-chart-right-rail__icon {
+  display: block;
+  pointer-events: none;
+}
+
+/* OpenAlgo chart widget: single-row bottom range bar + top timeframe strip */
+#terminal .oac-widget.has-bottombar {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+#terminal .oac-widget.has-bottombar > .oac-statusline {
+  display: none;
+}
+
+#terminal .oac-bottombar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  background: #131722;
+  border-top: 1px solid #2a2e39;
+  color: #9ca3af;
   font-size: 11px;
-  letter-spacing: 0.04em;
+  overflow: hidden;
+}
+
+#terminal .oac-bottombar__group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#terminal .oac-bottombar__ranges {
+  flex: 0 1 auto;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#terminal .oac-bottombar__ranges::-webkit-scrollbar {
+  display: none;
+}
+
+#terminal .oac-bottombar__scale {
+  flex: none;
+  gap: 2px;
+}
+
+#terminal .oac-bottombar__spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+#terminal .oac-bottombar .oac-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: #2a2e39;
+  align-self: center;
+}
+
+#terminal .oac-bottombar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #9ca3af;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#terminal .oac-bottombar button:hover:not([aria-disabled='true']) {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+#terminal .oac-bottombar button[aria-pressed='true'] {
+  background: #1e293b;
+  color: #2962ff;
+}
+
+#terminal .oac-bottombar button[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#terminal .oac-bottombar__clock {
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+#terminal .oac-bottombar__clock > small {
+  color: #9ca3af;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+#terminal .oac-bottombar__status {
+  display: none;
+}
+
+#terminal .oac-topbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: #131722;
+  border-bottom: 1px solid #2a2e39;
+}
+
+#terminal .oac-topbar::-webkit-scrollbar {
+  display: none;
 }
 
 .owl-chart-bottom {
