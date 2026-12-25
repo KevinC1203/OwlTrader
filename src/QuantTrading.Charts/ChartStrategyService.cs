@@ -10,6 +10,7 @@ using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
 using QuantTrading.Strategy;
+using QuantTrading.TradingCalendar;
 
 public sealed class ChartStrategyService
 {
@@ -18,22 +19,50 @@ public sealed class ChartStrategyService
     private readonly ChartTradingService? _trading;
     private readonly StrategyCatalog _catalog;
     private readonly ParquetDataCatalog _dataCatalog;
+    private readonly SymbolSettingsStore? _symbolSettings;
 
     public ChartStrategyService(
         DesktopSettingsService settings,
         string repoRoot,
         IDataCatalog catalog,
         StrategyCatalog strategyCatalog,
-        ChartTradingService? trading = null)
+        ChartTradingService? trading = null,
+        SymbolSettingsStore? symbolSettings = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _repoRoot = repoRoot ?? throw new ArgumentNullException(nameof(repoRoot));
         _dataCatalog = catalog as ParquetDataCatalog ?? new ParquetDataCatalog(LoadCatalogOptions());
         _catalog = strategyCatalog;
         _trading = trading;
+        _symbolSettings = symbolSettings;
     }
 
     public const string DocumentName = "chart.strategies";
+
+    public BarHistoricalLoader CreateBarHistoricalLoader()
+    {
+        var holidays = TaifexHolidayConfig.LoadForRepository(_repoRoot);
+        return new BarHistoricalLoader(
+            _dataCatalog,
+            holidays,
+            _symbolSettings is null ? null : _symbolSettings.TryGet,
+            _symbolSettings?.CreateContinuousResolver());
+    }
+
+    public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>
+        SymbolSettingsExecutionHelper.ResolveBigPointValue(_symbolSettings, entry.InstrumentId, entry.PointValueTwd);
+
+    public string ResolveExecutionInstrumentId(ChartStrategyEntry entry)
+    {
+        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
+            ? entry.InstrumentId
+            : entry.ExecutionInstrumentId;
+        var resolved = SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(
+            _symbolSettings,
+            entry.InstrumentId,
+            DateTimeOffset.UtcNow);
+        return resolved ?? execSymbol;
+    }
 
     public object GetBootstrapPayload()
     {
@@ -162,12 +191,10 @@ public sealed class ChartStrategyService
             UtcNanoseconds end,
             CancellationToken cancellationToken)
     {
-        var loader = new BarHistoricalLoader(_dataCatalog);
+        var loader = CreateBarHistoricalLoader();
         var engine = new BarModeStrategyBacktestEngine(loader);
         var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
-        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
-            ? entry.InstrumentId
-            : entry.ExecutionInstrumentId;
+        var execSymbol = ResolveExecutionInstrumentId(entry);
         var data1Config = new BarDataSeriesConfig(entry.InstrumentId, entry.BarType, entry.Session);
         var seriesConfigs = new List<BarDataSeriesConfig> { data1Config };
         seriesConfigs.AddRange(reference);
@@ -184,6 +211,8 @@ public sealed class ChartStrategyService
         }
 
         var initialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture);
+        var pointValue = ResolvePointValueTwd(entry);
+
         var request = new BarModeBacktestRequest
         {
             Strategy = strategy,
@@ -197,7 +226,7 @@ public sealed class ChartStrategyService
             InitialCapital = initialCapital,
             CommissionPerUnit = entry.CommissionPerUnit,
             SlippagePerUnit = entry.SlippagePerUnit,
-            PointValueTwd = entry.PointValueTwd,
+            PointValueTwd = pointValue,
             DefaultOrderQuantity = entry.LotSize,
             InstrumentIdForFills = execSymbol,
         };
@@ -216,7 +245,7 @@ public sealed class ChartStrategyService
                 entry.StartDateTaipei,
                 entry.EndDateTaipei,
                 initialCapital,
-                entry.PointValueTwd,
+                pointValue,
                 entry.CommissionPerUnit,
                 entry.SlippagePerUnit,
                 generatedAt));

@@ -45,7 +45,7 @@ public sealed class ChartStrategyOptimizationService
         }
 
         var (start, end) = ResolveTimeRange(entry);
-        var loader = new BarHistoricalLoader(_dataCatalog);
+        var loader = _strategies.CreateBarHistoricalLoader();
         var seriesConfigs = new List<BarDataSeriesConfig> { new(entry.InstrumentId, entry.BarType, entry.Session) };
         seriesConfigs.AddRange(entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)));
 
@@ -61,7 +61,6 @@ public sealed class ChartStrategyOptimizationService
         }
 
         var initialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture);
-        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId) ? entry.InstrumentId : entry.ExecutionInstrumentId;
         var template = new BarModeBacktestRequest
         {
             Strategy = _catalog.Create(entry.StrategyId, baseline)
@@ -76,9 +75,9 @@ public sealed class ChartStrategyOptimizationService
             InitialCapital = initialCapital,
             CommissionPerUnit = entry.CommissionPerUnit,
             SlippagePerUnit = entry.SlippagePerUnit,
-            PointValueTwd = entry.PointValueTwd,
+            PointValueTwd = _strategies.ResolvePointValueTwd(entry),
             DefaultOrderQuantity = entry.LotSize,
-            InstrumentIdForFills = execSymbol,
+            InstrumentIdForFills = _strategies.ResolveExecutionInstrumentId(entry),
         };
 
         template.Strategy.MaxBarsBack = entry.MaxBarsBack;

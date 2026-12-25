@@ -14,11 +14,21 @@ public sealed class BarHistoricalLoader
 {
     private readonly IDataCatalog _catalog;
     private readonly TaifexHolidayCalendar? _holidays;
+    private readonly Func<string, SymbolDefinition?>? _symbolLookup;
+    private readonly ContinuousBarStitcher? _continuousStitcher;
 
-    public BarHistoricalLoader(IDataCatalog catalog, TradingCalendar.TaifexHolidayCalendar? holidays = null)
+    public BarHistoricalLoader(
+        IDataCatalog catalog,
+        TradingCalendar.TaifexHolidayCalendar? holidays = null,
+        Func<string, SymbolDefinition?>? symbolLookup = null,
+        SymbolContinuousContractResolver? continuousResolver = null)
     {
         _catalog = catalog;
         _holidays = holidays;
+        _symbolLookup = symbolLookup;
+        _continuousStitcher = continuousResolver is null
+            ? null
+            : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
     }
 
     public async Task<IReadOnlyList<Bar>> LoadAsync(
@@ -28,11 +38,52 @@ public sealed class BarHistoricalLoader
         int? maxBars,
         CancellationToken cancellationToken)
     {
-        if (!ChartBarInterval.TryParse(config.Interval, out _, out var minutes))
+        if (!ChartBarInterval.TryParse(config.Interval, out _, out var intervalMinutes))
         {
             throw new NotSupportedException($"Interval '{config.Interval}' is not supported.");
         }
 
+        var symbolDef = _symbolLookup?.Invoke(config.InstrumentId);
+        if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
+        {
+            var stitched = (await _continuousStitcher.LoadAsync(
+                symbolDef,
+                config,
+                startInclusive,
+                endExclusive,
+                maxBars,
+                (cfg, start, end, max, ct) => LoadOutrightAsync(
+                    cfg,
+                    null,
+                    start,
+                    end,
+                    max,
+                    intervalMinutes,
+                    ct),
+                cancellationToken).ConfigureAwait(false)).ToList();
+            if (!ChartBarInterval.IsWeekly(config.Interval)
+                && !string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
+            {
+                stitched = ApplySessionFilter(stitched, config, symbolDef);
+            }
+
+            return stitched;
+        }
+
+        return await LoadOutrightAsync(config, symbolDef, startInclusive, endExclusive, maxBars, intervalMinutes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<Bar>> LoadOutrightAsync(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        config = ResolveContinuousDataInstrument(config, symbolDef);
         List<Bar> raw;
         if (ChartBarInterval.IsWeekly(config.Interval))
         {
@@ -63,12 +114,12 @@ public sealed class BarHistoricalLoader
 
             if (ChartBarInterval.RequiresResample(config.Interval))
             {
-                raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
-                raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+                raw = BarResampler.Resample(raw, intervalMinutes, config.Session, _holidays).ToList();
+                raw = ApplySessionFilter(raw, config, symbolDef);
             }
             else
             {
-                raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+                raw = ApplySessionFilter(raw, config, symbolDef);
             }
         }
 
@@ -159,5 +210,59 @@ public sealed class BarHistoricalLoader
         }
 
         return bars;
+    }
+
+    private static BarDataSeriesConfig ResolveContinuousDataInstrument(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef)
+    {
+        if (symbolDef is not { IsContinuous: true, ContinuousConfig: { } continuous })
+        {
+            return config;
+        }
+
+        return config with { InstrumentId = continuous.RootSymbol };
+    }
+
+    private static List<Bar> ApplySessionFilter(
+        List<Bar> raw,
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef)
+    {
+        if (symbolDef is { Sessions.Count: > 0 })
+        {
+            var sessions = SelectSessionsForMode(symbolDef.Sessions, config.Session);
+            return CustomSessionFilter.FilterBars(raw, sessions, symbolDef.SessionTimeZone).ToList();
+        }
+
+        return TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+    }
+
+    private static IReadOnlyList<TradingSessionRule> SelectSessionsForMode(
+        IReadOnlyList<TradingSessionRule> sessions,
+        string sessionMode)
+    {
+        var mode = sessionMode.Trim().ToLowerInvariant();
+        if (mode is "all" or "both")
+        {
+            return sessions;
+        }
+
+        if (mode is "regular")
+        {
+            return sessions.Where(s => s.SessionEnd || string.Equals(s.Label, "日盤", StringComparison.Ordinal))
+                .DefaultIfEmpty(sessions.First())
+                .ToList();
+        }
+
+        if (mode is "afterhours" or "after_hours")
+        {
+            return sessions.Where(s => !s.SessionEnd || string.Equals(s.Label, "夜盤", StringComparison.Ordinal))
+                .Where(s => !s.SessionEnd)
+                .DefaultIfEmpty(sessions.Last())
+                .ToList();
+        }
+
+        return sessions;
     }
 }

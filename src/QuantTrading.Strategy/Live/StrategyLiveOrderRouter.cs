@@ -11,14 +11,17 @@ public sealed class StrategyLiveOrderRouter
     private readonly OrderSymbolMapper _symbolMapper;
     private readonly VirtualPositionManager _virtualPositions;
     private readonly Func<OrderRequest, CancellationToken, Task<StrategyOrderSubmitResult>> _submitOrder;
+    private readonly Func<string, DateOnly, string?>? _customContinuousResolver;
 
     public StrategyLiveOrderRouter(
         StrategyOrderRouterContext context,
         TaifexContractRollover rollover,
         VirtualPositionManager virtualPositions,
-        Func<OrderRequest, CancellationToken, Task<StrategyOrderSubmitResult>> submitOrder)
+        Func<OrderRequest, CancellationToken, Task<StrategyOrderSubmitResult>> submitOrder,
+        Func<string, DateOnly, string?>? customContinuousResolver = null)
     {
         _context = context;
+        _customContinuousResolver = customContinuousResolver;
         _continuousResolver = new ContinuousContractResolver(rollover, context.RolloverDaysBeforeSettlement);
         _symbolMapper = new OrderSymbolMapper(new OrderSymbolMapping(
             context.SignalInstrumentId,
@@ -51,11 +54,7 @@ public sealed class StrategyLiveOrderRouter
                 continue;
             }
 
-            var execSymbol = _context.ContinuousRolloverEnabled
-                ? _continuousResolver.ResolveContinuous(
-                    _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId),
-                    tradingDay).Value
-                : _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId);
+            var execSymbol = ResolveExecutionSymbol(tradingDay);
             var execQty = _symbolMapper.MapQuantity(Math.Abs(signalDelta));
             if (execQty <= 0)
             {
@@ -109,6 +108,23 @@ public sealed class StrategyLiveOrderRouter
         }
 
         return errors;
+    }
+
+    private string ResolveExecutionSymbol(DateOnly tradingDay)
+    {
+        if (_customContinuousResolver?.Invoke(_context.SignalInstrumentId, tradingDay) is { } custom)
+        {
+            return custom;
+        }
+
+        if (_context.ContinuousRolloverEnabled)
+        {
+            return _continuousResolver.ResolveContinuous(
+                _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId),
+                tradingDay).Value;
+        }
+
+        return _symbolMapper.MapExecutionSymbol(_context.SignalInstrumentId);
     }
 
     internal static int ComputeTargetSignalQuantity(StrategyOrderIntent intent, int currentSignalQty)

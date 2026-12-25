@@ -11,17 +11,24 @@ public sealed class ChartReadService
     private readonly BarHistoricalLoader _barLoader;
     private readonly Func<string, string, long, long, string?, CancellationToken, Task>? _ensureHistory;
     private readonly Func<string, IReadOnlyList<ChartSymbolEntry>>? _extraSearch;
+    private readonly Settings.SymbolSettingsStore? _symbolSettings;
 
     public ChartReadService(
         IDataCatalog catalog,
         ChartInstrumentRegistry instruments,
         Func<string, string, long, long, string?, CancellationToken, Task>? ensureHistory = null,
         Func<string, IReadOnlyList<ChartSymbolEntry>>? extraSearch = null,
-        TaifexHolidayCalendar? holidays = null)
+        TaifexHolidayCalendar? holidays = null,
+        Settings.SymbolSettingsStore? symbolSettings = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         _instruments = instruments ?? throw new ArgumentNullException(nameof(instruments));
-        _barLoader = new BarHistoricalLoader(catalog, holidays);
+        _symbolSettings = symbolSettings;
+        _barLoader = new BarHistoricalLoader(
+            catalog,
+            holidays,
+            symbolSettings is null ? null : symbolSettings.TryGet,
+            symbolSettings?.CreateContinuousResolver());
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }
@@ -141,20 +148,74 @@ public sealed class ChartReadService
             }
         }
 
-        return matches
-            .Select(e => (object)new
+        if (_symbolSettings is not null)
+        {
+            foreach (var sym in _symbolSettings.List())
             {
-                symbol = e.Symbol,
-                exchange = e.Exchange,
-                name = e.Name,
-                assetClass = e.AssetClass,
+                if (!string.IsNullOrWhiteSpace(query)
+                    && !sym.Symbol.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    && (sym.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) != true))
+                {
+                    continue;
+                }
+
+                if (matches.Any(e => string.Equals(e.Symbol, sym.Symbol, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                matches.Add(new ChartSymbolEntry(
+                    sym.Symbol,
+                    sym.Exchange,
+                    sym.DisplayName,
+                    sym.TickSize,
+                    sym.AssetClass.ToString().ToLowerInvariant()));
+            }
+        }
+
+        return matches
+            .Select(e =>
+            {
+                var active = ResolveActiveContractSummary(e.Symbol);
+                return (object)new
+                {
+                    symbol = e.Symbol,
+                    exchange = e.Exchange,
+                    name = e.Name,
+                    assetClass = e.AssetClass,
+                    isContinuous = active?.isContinuous ?? false,
+                    activeContract = active?.activeContract,
+                    rolloverHint = active?.rolloverHint,
+                };
             })
             .ToList();
     }
 
+    private (bool isContinuous, string? activeContract, string? rolloverHint)? ResolveActiveContractSummary(string symbol)
+    {
+        if (_symbolSettings?.TryGet(symbol) is not { IsContinuous: true } def)
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolution = _symbolSettings.CreateContinuousResolver()
+                .ResolveActiveContract(def, DateTimeOffset.UtcNow);
+            var hint = $"{resolution.RolloverTradingDay:yyyy-MM-dd} {resolution.RolloverTime:HH:mm}";
+            return (true, resolution.BrokerMarketDataSymbol ?? resolution.OutrightInstrumentId, hint);
+        }
+        catch (InvalidOperationException)
+        {
+            return (true, null, null);
+        }
+    }
+
     public object GetConfig(string defaultSymbol, string defaultExchange)
     {
-        var tick = _instruments.TryGetTickSize(defaultSymbol) ?? 1m;
+        var tick = _symbolSettings?.TryGet(defaultSymbol)?.TickSize
+            ?? _instruments.TryGetTickSize(defaultSymbol)
+            ?? 1m;
         return new
         {
             defaultSymbol,

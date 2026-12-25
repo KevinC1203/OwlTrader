@@ -1,0 +1,213 @@
+namespace QuantTrading.Backtest.BarHistorical;
+
+using QuantTrading.Abstractions;
+using QuantTrading.DataEngine;
+using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
+
+public sealed class ContinuousBarStitcher
+{
+    private readonly SymbolContinuousContractResolver _resolver;
+
+    public ContinuousBarStitcher(
+        IDataCatalog catalog,
+        SymbolContinuousContractResolver resolver,
+        TaifexHolidayCalendar? holidays = null)
+    {
+        _ = catalog;
+        _ = holidays;
+        _resolver = resolver;
+    }
+
+    public async Task<IReadOnlyList<Bar>> LoadAsync(
+        SymbolDefinition symbolDef,
+        BarDataSeriesConfig config,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        Func<BarDataSeriesConfig, UtcNanoseconds, UtcNanoseconds, int?, CancellationToken, Task<IReadOnlyList<Bar>>> loadOutright,
+        CancellationToken cancellationToken)
+    {
+        if (!symbolDef.IsContinuous || symbolDef.ContinuousConfig is null)
+        {
+            return await loadOutright(config, startInclusive, endExclusive, maxBars, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var segments = _resolver.GetSegmentsCoveringRange(symbolDef, startInclusive, endExclusive);
+        var root = symbolDef.ContinuousConfig.RootSymbol;
+        var mode = symbolDef.ContinuousConfig.BackAdjustmentMode;
+        var stitched = new List<Bar>();
+        var usedMonthly = false;
+
+        foreach (var segment in segments)
+        {
+            var segmentBars = await LoadSegmentBarsAsync(
+                    segment,
+                    root,
+                    config,
+                    loadOutright,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (segmentBars.Count > 0)
+            {
+                usedMonthly = true;
+            }
+
+            stitched.AddRange(SliceToSegment(segmentBars, segment, symbolDef.Symbol));
+        }
+
+        if (!usedMonthly)
+        {
+            var fallbackConfig = config with { InstrumentId = root };
+            stitched = (await loadOutright(
+                    fallbackConfig,
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    cancellationToken).ConfigureAwait(false)).ToList();
+        }
+        else
+        {
+            stitched = ApplyBackAdjustment(stitched, segments, mode);
+            stitched = stitched
+                .Where(b => b.StartTimestamp.Value < endExclusive.Value && b.EndTimestamp.Value > startInclusive.Value)
+                .OrderBy(b => b.EndTimestamp.Value)
+                .ToList();
+        }
+
+        if (maxBars is > 0 && stitched.Count > maxBars.Value)
+        {
+            stitched = stitched.Skip(stitched.Count - maxBars.Value).ToList();
+        }
+
+        return stitched;
+    }
+
+    private static async Task<List<Bar>> LoadSegmentBarsAsync(
+        ContinuousContractSegment segment,
+        string rootSymbol,
+        BarDataSeriesConfig config,
+        Func<BarDataSeriesConfig, UtcNanoseconds, UtcNanoseconds, int?, CancellationToken, Task<IReadOnlyList<Bar>>> loadOutright,
+        CancellationToken cancellationToken)
+    {
+        foreach (var candidate in CandidateInstrumentIds(segment, rootSymbol))
+        {
+            var segmentConfig = config with { InstrumentId = candidate };
+            var bars = (await loadOutright(
+                    segmentConfig,
+                    segment.SegmentStartInclusive,
+                    segment.SegmentEndExclusive,
+                    null,
+                    cancellationToken).ConfigureAwait(false)).ToList();
+            if (bars.Count > 0)
+            {
+                bars.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+                return bars;
+            }
+        }
+
+        return [];
+    }
+
+    internal static IEnumerable<string> CandidateInstrumentIds(ContinuousContractSegment segment, string rootSymbol)
+    {
+        if (!string.IsNullOrWhiteSpace(segment.BrokerSymbol))
+        {
+            yield return segment.BrokerSymbol;
+        }
+
+        yield return segment.CanonicalSymbol;
+        yield return $"{rootSymbol}-{segment.ExpiryYyyyMm}";
+        yield return $"{rootSymbol}{segment.ExpiryYyyyMm}";
+    }
+
+    private static List<Bar> SliceToSegment(
+        IReadOnlyList<Bar> bars,
+        ContinuousContractSegment segment,
+        string continuousSymbol)
+    {
+        return bars
+            .Where(b =>
+                b.StartTimestamp.Value < segment.SegmentEndExclusive.Value
+                && b.EndTimestamp.Value > segment.SegmentStartInclusive.Value)
+            .Select(b => b with
+            {
+                InstrumentId = new InstrumentId(continuousSymbol),
+                Source = $"{b.Source}|stitched:{segment.ExpiryYyyyMm}",
+            })
+            .ToList();
+    }
+
+    internal static List<Bar> ApplyBackAdjustment(
+        IReadOnlyList<Bar> chronological,
+        IReadOnlyList<ContinuousContractSegment> segments,
+        ContinuousBackAdjustmentMode mode)
+    {
+        if (mode == ContinuousBackAdjustmentMode.None || segments.Count <= 1 || chronological.Count == 0)
+        {
+            return chronological.ToList();
+        }
+
+        var result = chronological.ToList();
+        var boundaries = new List<(int OldIndex, int NewIndex)>();
+        for (var s = 1; s < segments.Count; s++)
+        {
+            var cut = segments[s].SegmentStartInclusive.Value;
+            var oldIndex = result.FindLastIndex(b => b.EndTimestamp.Value <= cut);
+            var newIndex = result.FindIndex(b => b.StartTimestamp.Value >= cut);
+            if (oldIndex >= 0 && newIndex >= 0 && oldIndex < newIndex)
+            {
+                boundaries.Add((oldIndex, newIndex));
+            }
+        }
+
+        if (boundaries.Count == 0)
+        {
+            return result;
+        }
+
+        for (var i = boundaries.Count - 1; i >= 0; i--)
+        {
+            var (oldIndex, newIndex) = boundaries[i];
+            var oldClose = result[oldIndex].Close.Value;
+            var newOpen = result[newIndex].Open.Value;
+            if (oldClose == 0m || newOpen == 0m)
+            {
+                continue;
+            }
+
+            if (mode == ContinuousBackAdjustmentMode.Difference)
+            {
+                var delta = newOpen - oldClose;
+                for (var j = 0; j <= oldIndex; j++)
+                {
+                    result[j] = ShiftBar(result[j], delta, 1m);
+                }
+            }
+            else if (mode == ContinuousBackAdjustmentMode.Ratio)
+            {
+                var ratio = newOpen / oldClose;
+                for (var j = 0; j <= oldIndex; j++)
+                {
+                    result[j] = ShiftBar(result[j], 0m, ratio);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static Bar ShiftBar(Bar bar, decimal diff, decimal ratio)
+    {
+        static Price P(decimal v) => new(v);
+        decimal Map(decimal price) => price * ratio + diff;
+        return bar with
+        {
+            Open = P(Map(bar.Open.Value)),
+            High = P(Map(bar.High.Value)),
+            Low = P(Map(bar.Low.Value)),
+            Close = P(Map(bar.Close.Value)),
+        };
+    }
+}

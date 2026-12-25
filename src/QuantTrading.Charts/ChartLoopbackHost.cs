@@ -32,6 +32,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly string _defaultSymbol;
     private readonly string _defaultExchange;
     private readonly DesktopHostServices? _desktop;
+    private readonly SymbolSettingsStore? _symbolSettings;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -42,7 +43,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         string webRoot,
         string defaultSymbol,
         string defaultExchange,
-        DesktopHostServices? desktop = null)
+        DesktopHostServices? desktop = null,
+        SymbolSettingsStore? symbolSettings = null)
     {
         _read = read;
         _trade = trade;
@@ -51,6 +53,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _defaultSymbol = defaultSymbol;
         _defaultExchange = defaultExchange;
         _desktop = desktop;
+        _symbolSettings = symbolSettings;
     }
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
@@ -84,6 +87,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         MapApi(app);
+        MapSymbolSettingsApi(app);
         MapDesktopApi(app);
         _app = app;
         BaseUri = new Uri($"http://127.0.0.1:{reservedPort}");
@@ -276,7 +280,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 try
                 {
-                    await marketData.SubscribeAsync(symbol, session, ct).ConfigureAwait(false);
+                    var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                        _symbolSettings,
+                        symbol,
+                        DateTimeOffset.UtcNow);
+                    await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException)
                 {
@@ -308,6 +316,104 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             finally
             {
                 outbound.Writer.TryComplete();
+            }
+        });
+    }
+
+    private void MapSymbolSettingsApi(WebApplication app)
+    {
+        if (_symbolSettings is null)
+        {
+            return;
+        }
+
+        var store = _symbolSettings;
+        app.MapGet("/api/symbols", () => WriteJson(SymbolSettingsApi.ListSymbols(store)));
+
+        app.MapGet("/api/symbols/{symbol}", (string symbol) =>
+        {
+            try
+            {
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        });
+
+        app.MapPost("/api/symbols", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
+                var def = SymbolSettingsApi.ParseAndValidate(dto);
+                if (store.TryGet(def.Symbol) is not null)
+                {
+                    return Results.Problem($"Symbol {def.Symbol} already exists.", statusCode: StatusCodes.Status409Conflict);
+                }
+
+                store.SaveCustom(def);
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPut("/api/symbols/{symbol}", async (string symbol, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
+                var def = SymbolSettingsApi.ParseAndValidate(dto);
+                if (!string.Equals(def.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Results.Problem("Symbol in body must match URL.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                if (store.TryGet(symbol) is { IsBuiltIn: true })
+                {
+                    return Results.Problem("Built-in symbols cannot be modified.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                store.SaveCustom(def);
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/symbols/{symbol}", (string symbol) =>
+        {
+            try
+            {
+                store.DeleteCustom(symbol);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/symbols/preview-rollover", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
+                return WriteJson(SymbolSettingsApi.PreviewRollover(store, dto));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
     }
@@ -581,10 +687,15 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             settings.Layout.RepoRoot,
             parquetCatalog,
             strategyCatalog,
-            _trade);
+            _trade,
+            _symbolSettings);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
         var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
-        var chartPortfolioBacktest = new ChartPortfolioBacktestService(strategyCatalog, parquetCatalog);
+        var chartPortfolioBacktest = new ChartPortfolioBacktestService(
+            strategyCatalog,
+            parquetCatalog,
+            _symbolSettings,
+            settings.Layout.RepoRoot);
         var optimizerPresets = new StrategyOptimizerPresetService(settings);
         ChartStrategyLiveService? chartStrategyLive = null;
         if (_desktop is not null)
@@ -595,7 +706,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 parquetCatalog,
                 chartStrategies,
                 settings.ResolveInstrumentsPath(),
-                Path.Combine(settings.Layout.RepoRoot, "docs", "config"));
+                Path.Combine(settings.Layout.RepoRoot, "config"),
+                _symbolSettings);
         }
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
@@ -1024,6 +1136,17 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest();
                 }
 
+                if (_symbolSettings?.TryGet(request.InstrumentId ?? string.Empty) is { IsContinuous: true } continuousDef)
+                {
+                    var summary = await ContinuousFuturesHistoryService.BackfillContinuousAsync(
+                        marketData,
+                        _symbolSettings.CreateContinuousResolver(),
+                        continuousDef,
+                        request,
+                        ct).ConfigureAwait(false);
+                    return WriteJson(summary);
+                }
+
                 var status = await marketData.BackfillAsync(request, ct).ConfigureAwait(false);
                 return WriteJson(status);
             }
@@ -1046,7 +1169,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest("instrumentId and session are required.");
                 }
 
-                await marketData.SubscribeAsync(body.InstrumentId, body.Session, ct).ConfigureAwait(false);
+                var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                    _symbolSettings,
+                    body.InstrumentId,
+                    DateTimeOffset.UtcNow);
+                await marketData.SubscribeAsync(body.InstrumentId, body.Session, brokerId, ct).ConfigureAwait(false);
                 return Results.Ok();
             }
             catch (Exception ex)

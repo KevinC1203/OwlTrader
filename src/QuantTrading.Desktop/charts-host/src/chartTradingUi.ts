@@ -4,6 +4,7 @@ import { OwlTraderOrderFeed } from './owlTraderOrderFeed';
 import type { ChartFillRow, ChartOrderRow, ChartPositionRow, TradingSnapshot } from './tradingSnapshot';
 import { emptyTradingSnapshot } from './tradingSnapshot';
 import { apiBase, getJson } from './settingsApi';
+import type { ActiveContractDto, SymbolDto } from './symbolSettingsPage';
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { mountStrategyListPanel } from './strategyListPanel';
 
@@ -139,9 +140,12 @@ export function mountChartTradingUi(
   row.className = 'owl-chart-row';
   const center = document.createElement('div');
   center.className = 'owl-chart-center';
+  const continuousBanner = document.createElement('div');
+  continuousBanner.className = 'owl-continuous-banner owl-hidden';
+  continuousBanner.setAttribute('aria-live', 'polite');
   chartContainer.parentElement?.insertBefore(row, chartContainer);
   row.append(center);
-  center.append(chartContainer);
+  center.append(continuousBanner, chartContainer);
 
   let dockOpen = readBool(DOCK_OPEN_KEY, true);
   let dockWidth = readNumber(DOCK_WIDTH_KEY, 280);
@@ -356,10 +360,36 @@ export function mountChartTradingUi(
     notifyChartResize();
   }
 
+  async function refreshContinuousBanner(): Promise<void> {
+    const symbol = ctx.getSymbol().trim();
+    if (!symbol) {
+      continuousBanner.classList.add('owl-hidden');
+      continuousBanner.textContent = '';
+      return;
+    }
+    try {
+      const detail = await getJson<SymbolDto>(`/api/symbols/${encodeURIComponent(symbol)}`);
+      const active: ActiveContractDto | null | undefined = detail.activeContract;
+      if (!active) {
+        continuousBanner.classList.add('owl-hidden');
+        continuousBanner.textContent = '';
+        return;
+      }
+      const contract =
+        active.outrightInstrumentId ?? active.canonicalContractId ?? active.brokerMarketDataSymbol ?? '';
+      continuousBanner.classList.remove('owl-hidden');
+      continuousBanner.textContent = `連續商品 · 目前契約 ${contract}（${active.expiryYyyyMm ?? ''}）`;
+    } catch {
+      continuousBanner.classList.add('owl-hidden');
+      continuousBanner.textContent = '';
+    }
+  }
+
   function syncOrderEntryUi(): void {
     const symbol = ctx.getSymbol();
     const exchange = ctx.getExchange();
     symbolLine.innerHTML = `<span class="owl-order-entry__sym">${escapeHtml(symbol)}</span><span class="owl-order-entry__ex">${escapeHtml(exchange)}</span>`;
+    void refreshContinuousBanner();
     buyBtn.setAttribute('aria-pressed', selectedSide === 'BUY' ? 'true' : 'false');
     sellBtn.setAttribute('aria-pressed', selectedSide === 'SELL' ? 'true' : 'false');
     const canTrade = runtimeActive && Boolean(ctx.getAccountId());
