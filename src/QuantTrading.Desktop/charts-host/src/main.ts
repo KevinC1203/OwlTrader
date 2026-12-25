@@ -18,6 +18,13 @@ import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 import { renderBacktestHub } from './backtestHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
+import {
+  chartLegendOffsetPx,
+  mergeDisplayNameHint,
+  mountChartSymbolDisplay,
+  resolveChartSymbolMeta,
+  type ChartSymbolDisplayHandle,
+} from './chartSymbolDisplay';
 
 type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
 
@@ -52,6 +59,8 @@ let selectedLocalIndex = 0;
 let remoteAssetClass: 'future' | 'option' | 'stock' = 'future';
 let chartSymbol = 'TX';
 let chartExchange = 'TAIFEX';
+let chartDisplayName = '';
+let chartSymbolDisplayUi: ChartSymbolDisplayHandle | undefined;
 const CHART_INTERVALS = ['1m', '3m', '5m', '15m', '30m', '1h', '1d', '1w'] as const;
 let chartInterval = '1m';
 let chartSession = 'regular';
@@ -712,8 +721,10 @@ function openSelectedChart(row?: LocalRow): void {
   chartInterval = '1m';
   chartSession = 'regular';
   applyChartSessionGlobal();
+  chartDisplayName = (row.name ?? '').trim();
   if (chartDestroy) chartDestroy();
   showPage('chart');
+  void refreshChartSymbolMeta(row.name);
 }
 
 function chartOrderQty(): number {
@@ -724,6 +735,15 @@ function chartOrderQty(): number {
 
 function applyChartSessionGlobal(): void {
   (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ = chartSession;
+}
+
+async function refreshChartSymbolMeta(displayNameHint?: string | null): Promise<void> {
+  const meta = await resolveChartSymbolMeta(chartSymbol, chartExchange);
+  chartSymbol = meta.symbol || chartSymbol;
+  chartExchange = meta.exchange || chartExchange;
+  chartDisplayName = mergeDisplayNameHint(meta.displayName, displayNameHint);
+  chartSymbolDisplayUi?.update();
+  chartTradingUi?.syncSymbolMeta();
 }
 
 async function importTemplate(): Promise<void> {
@@ -1082,6 +1102,7 @@ function syncChartFromStrategy(entry: ChartStrategyEntry | null): void {
   chartInterval = entry.barType || chartInterval;
   chartSession = entry.session === 'afterhours' ? 'afterhours' : entry.session === 'both' ? 'regular' : entry.session || chartSession;
   applyChartSessionGlobal();
+  void refreshChartSymbolMeta();
   if (!chartShellMounted || !chartWidgetReady) {
     return;
   }
@@ -1120,6 +1141,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   chartWidgetReady = false;
   chartWidgetTeardown?.();
   chartWidgetTeardown = undefined;
+  chartSymbolDisplayUi?.destroy();
+  chartSymbolDisplayUi = undefined;
   syncTradingSnapshot = undefined;
   chartStrategyMarkers = undefined;
 
@@ -1161,6 +1184,7 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     persist: 'owltrader',
     branding: false,
     statusline: false,
+    legendOffset: chartLegendOffsetPx(),
     onOrder: (request) => {
       const qty = chartOrderQty();
       if (request.type === 'MARKET') {
@@ -1183,15 +1207,23 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   });
 
   await widget.ready;
+  await refreshChartSymbolMeta();
+  chartSymbolDisplayUi = mountChartSymbolDisplay(widget.root, () => ({
+    symbol: chartSymbol,
+    displayName: chartDisplayName,
+    exchange: chartExchange,
+    interval: chartInterval,
+  }));
   detachIntervalSync = widget.on('interval', ({ interval }) => {
     if ((CHART_INTERVALS as readonly string[]).includes(interval)) {
       chartInterval = interval;
+      chartSymbolDisplayUi?.update();
     }
   });
   detachSymbolSync = widget.on('symbol', ({ symbol, exchange }) => {
     chartSymbol = symbol;
     if (exchange) chartExchange = exchange;
-    void chartTradingUi?.refreshSnapshot();
+    void refreshChartSymbolMeta().then(() => chartTradingUi?.refreshSnapshot());
   });
   const chart = widget.chart;
   chart.setTimezone('Asia/Taipei');
@@ -1237,8 +1269,11 @@ async function mountChart(): Promise<void> {
   }
 
   chartShellMounted = true;
+  await refreshChartSymbolMeta();
+
   chartTradingUi = mountChartTradingUi(workspace, container, {
     getSymbol: () => chartSymbol,
+    getDisplayName: () => chartDisplayName,
     getExchange: () => chartExchange,
     getAccountId: accountId,
     getTickSize: () => chartTickSize,

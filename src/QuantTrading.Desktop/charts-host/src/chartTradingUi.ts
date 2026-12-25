@@ -5,6 +5,7 @@ import type { ChartFillRow, ChartOrderRow, ChartPositionRow, TradingSnapshot } f
 import { emptyTradingSnapshot } from './tradingSnapshot';
 import { apiBase, getJson } from './settingsApi';
 import type { ActiveContractDto, SymbolDto } from './symbolSettingsPage';
+import { effectiveDisplayName } from './chartSymbolDisplay';
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { mountStrategyListPanel } from './strategyListPanel';
 import {
@@ -22,6 +23,7 @@ import type {
 
 export type ChartTradingContext = {
   getSymbol: () => string;
+  getDisplayName: () => string;
   getExchange: () => string;
   getAccountId: () => string | undefined;
   getTickSize: () => number;
@@ -32,6 +34,7 @@ export type ChartTradingContext = {
 
 export type ChartTradingUiHandle = {
   refreshSnapshot: () => Promise<void>;
+  syncSymbolMeta: () => void;
   setRuntimeActive: (active: boolean) => void;
   destroy: () => void;
 };
@@ -437,7 +440,13 @@ export function mountChartTradingUi(
   function syncOrderEntryUi(): void {
     const symbol = ctx.getSymbol();
     const exchange = ctx.getExchange();
-    symbolLine.innerHTML = `<span class="owl-order-entry__sym">${escapeHtml(symbol)}</span><span class="owl-order-entry__ex">${escapeHtml(exchange)}</span>`;
+    const displayName = effectiveDisplayName(symbol, ctx.getDisplayName());
+    const displayHtml = displayName
+      ? ` <span class="owl-order-entry__display-name">${escapeHtml(displayName)}</span>`
+      : '';
+    const dockTitle = displayName ? `${symbol} ${displayName}` : symbol;
+    symbolLine.innerHTML = `<span class="owl-order-entry__sym">${escapeHtml(symbol)}${displayHtml}</span><span class="owl-order-entry__ex">${escapeHtml(exchange)}</span>`;
+    symbolLine.title = dockTitle ? `${dockTitle} · ${exchange}` : exchange;
     void refreshContinuousBanner();
     buyBtn.setAttribute('aria-pressed', selectedSide === 'BUY' ? 'true' : 'false');
     sellBtn.setAttribute('aria-pressed', selectedSide === 'SELL' ? 'true' : 'false');
@@ -1061,6 +1070,9 @@ export function mountChartTradingUi(
 
   return {
     refreshSnapshot,
+    syncSymbolMeta: () => {
+      syncOrderEntryUi();
+    },
     setRuntimeActive: (active: boolean) => {
       runtimeActive = active;
       syncOrderEntryUi();
