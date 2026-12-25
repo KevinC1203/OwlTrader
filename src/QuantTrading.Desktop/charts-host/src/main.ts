@@ -1,5 +1,11 @@
 import { darkTheme, type SeriesMarkers } from 'openalgo-charts';
-import { createWidget, applyTokens, injectWidgetStyles, widgetTokens } from 'openalgo-charts/widget';
+import {
+  createWidget,
+  applyTokens,
+  injectWidgetStyles,
+  widgetTokens,
+  WIDGET_COMPONENT_CSS,
+} from 'openalgo-charts/widget';
 import 'openalgo-charts/indicators';
 import { OrderEngine } from 'openalgo-charts/trade';
 import type { TradingOrder, TradingPosition, TradingSyncPayload } from 'openalgo-charts';
@@ -1012,6 +1018,7 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     theme: 'dark',
     persist: 'owltrader',
     branding: false,
+    statusline: false,
     onOrder: (request) => {
       const qty = 1;
       if (request.type === 'MARKET') {
@@ -1098,7 +1105,7 @@ async function mountChart(): Promise<void> {
 async function bootstrap(): Promise<void> {
   const shell = document.getElementById('shell');
   if (!shell) throw new Error('Shell root not found');
-  injectWidgetStyles(document);
+  injectWidgetStyles(document, WIDGET_COMPONENT_CSS);
   applyTokens(shell, widgetTokens(darkTheme, 'dark'));
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));

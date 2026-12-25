@@ -86,8 +86,13 @@ type DockPanelDef = {
   id: DockPanelId;
   label: string;
   title: string;
+  iconSvg: string;
   render: (host: HTMLElement) => void;
 };
+
+const ICON_ORDER_ENTRY = `<svg class="owl-chart-right-rail__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><path d="M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2z"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>`;
+
+const ICON_STRATEGIES = `<svg class="owl-chart-right-rail__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/><circle cx="19" cy="17" r="3"/><path d="m21 19-1.5-1.5"/></svg>`;
 
 async function fetchTradingSnapshot(accountId: string | undefined): Promise<TradingSnapshot> {
   if (!accountId) return emptyTradingSnapshot();
@@ -146,16 +151,10 @@ export function mountChartTradingUi(
     features: { modify: () => false, bracket: () => false },
   });
 
-  const collapsedRail = document.createElement('div');
-  collapsedRail.className = 'owl-chart-dock-rail';
-  collapsedRail.hidden = dockOpen;
-  const expandBtn = document.createElement('button');
-  expandBtn.type = 'button';
-  expandBtn.className = 'oac-btn owl-chart-dock-rail__btn';
-  expandBtn.title = '展開側欄';
-  expandBtn.setAttribute('aria-label', '展開側欄');
-  expandBtn.textContent = '側欄';
-  collapsedRail.append(expandBtn);
+  const rightRail = document.createElement('nav');
+  rightRail.className = 'owl-chart-right-rail';
+  rightRail.setAttribute('role', 'tablist');
+  rightRail.setAttribute('aria-label', '圖表側欄');
 
   const dock = document.createElement('aside');
   dock.className = 'oac-panel-dock owl-chart-dock';
@@ -163,17 +162,16 @@ export function mountChartTradingUi(
   dock.style.width = `${dockWidth}px`;
 
   const dockHeader = document.createElement('div');
-  dockHeader.className = 'oac-panel-dock__header';
-  const dockTabs = document.createElement('div');
-  dockTabs.className = 'oac-panel-dock__tabs';
-  dockTabs.setAttribute('role', 'tablist');
+  dockHeader.className = 'oac-panel-dock__header owl-chart-dock__header';
+  const dockTitle = document.createElement('span');
+  dockTitle.className = 'owl-chart-dock__title';
   const dockClose = document.createElement('button');
   dockClose.type = 'button';
-  dockClose.className = 'oac-btn oac-panel-dock__close';
+  dockClose.className = 'oac-btn oac-panel-dock__close owl-chart-dock__close';
   dockClose.title = '收合側欄';
   dockClose.setAttribute('aria-label', '收合側欄');
   dockClose.textContent = '×';
-  dockHeader.append(dockTabs, dockClose);
+  dockHeader.append(dockTitle, dockClose);
 
   const dockBody = document.createElement('div');
   dockBody.className = 'oac-panel-dock__body';
@@ -183,7 +181,7 @@ export function mountChartTradingUi(
   dockResize.setAttribute('aria-orientation', 'vertical');
   dock.append(dockResize, dockHeader, dockBody);
 
-  row.append(collapsedRail, dock);
+  row.append(dock, rightRail);
 
   const bottom = document.createElement('section');
   bottom.className = 'owl-chart-bottom';
@@ -275,6 +273,7 @@ export function mountChartTradingUi(
       id: 'order',
       label: '下單匣',
       title: '下單匣',
+      iconSvg: ICON_ORDER_ENTRY,
       render: (host) => {
         host.replaceChildren(orderPanelHost);
       },
@@ -283,26 +282,35 @@ export function mountChartTradingUi(
       id: 'strategies',
       label: '策略列表',
       title: '策略列表',
+      iconSvg: ICON_STRATEGIES,
       render: (host) => {
         host.replaceChildren(strategyPanelHost);
       },
     },
   ];
 
-  function renderDockTabs(): void {
-    dockTabs.replaceChildren(
+  function renderRightRail(): void {
+    rightRail.replaceChildren(
       ...dockPanels.map((panel) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'oac-btn';
+        btn.className = 'owl-chart-right-rail__btn';
         btn.dataset.panel = panel.id;
         btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-pressed', panel.id === activeDockPanel ? 'true' : 'false');
-        btn.textContent = panel.label;
+        btn.title = panel.title;
+        btn.setAttribute('aria-label', panel.title);
+        const isActive = dockOpen && activeDockPanel === panel.id;
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        btn.innerHTML = panel.iconSvg;
         btn.addEventListener('click', () => {
+          if (dockOpen && activeDockPanel === panel.id) {
+            setDockOpen(false);
+            return;
+          }
           activeDockPanel = panel.id;
+          setDockOpen(true);
           renderDockBody();
-          renderDockTabs();
+          renderRightRail();
         });
         return btn;
       }),
@@ -311,6 +319,7 @@ export function mountChartTradingUi(
 
   function renderDockBody(): void {
     const panel = dockPanels.find((p) => p.id === activeDockPanel) ?? dockPanels[0];
+    dockTitle.textContent = panel?.title ?? '';
     dockBody.replaceChildren();
     const host = document.createElement('div');
     host.className = 'owl-dock-panel-host';
@@ -322,8 +331,8 @@ export function mountChartTradingUi(
   function setDockOpen(open: boolean): void {
     dockOpen = open;
     dock.hidden = !open;
-    collapsedRail.hidden = open;
     writeBool(DOCK_OPEN_KEY, open);
+    renderRightRail();
     notifyChartResize();
   }
 
@@ -556,8 +565,21 @@ export function mountChartTradingUi(
     ctx.onSnapshotChange?.(snapshot);
   }
 
-  expandBtn.addEventListener('click', () => setDockOpen(true));
   dockClose.addEventListener('click', () => setDockOpen(false));
+
+  const onDockKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || !dockOpen) return;
+    const target = ev.target;
+    if (
+      target instanceof HTMLInputElement
+      || target instanceof HTMLTextAreaElement
+      || target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+    setDockOpen(false);
+  };
+  document.addEventListener('keydown', onDockKeyDown);
   bottomToggle.addEventListener('click', () => setBottomOpen(!bottomOpen));
   buyBtn.addEventListener('click', () => {
     selectedSide = 'BUY';
@@ -608,7 +630,7 @@ export function mountChartTradingUi(
     bottomDrag = undefined;
   });
 
-  renderDockTabs();
+  renderRightRail();
   renderDockBody();
   renderBottomTabs();
   renderBottomBody();
@@ -629,6 +651,7 @@ export function mountChartTradingUi(
     destroy: () => {
       globalThis.clearInterval(poll);
       resizeObs.disconnect();
+      document.removeEventListener('keydown', onDockKeyDown);
       strategyPanel.destroy();
       row.replaceWith(chartContainer);
     },
