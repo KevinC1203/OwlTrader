@@ -28,7 +28,10 @@ public sealed class BarResamplerSessionCloseTests
     }
 
     [Theory]
+    [InlineData(5, 4, 55)]
     [InlineData(15, 4, 45)]
+    [InlineData(30, 4, 30)]
+    [InlineData(60, 4, 0)]
     public void REQ_SymbolSettings_AC22_Resample_Includes0500CloseInFinalNightBucket(
         int intervalMinutes,
         int expectedLastHour,

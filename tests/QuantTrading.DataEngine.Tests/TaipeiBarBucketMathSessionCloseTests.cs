@@ -7,8 +7,14 @@ public sealed class TaipeiBarBucketMathSessionCloseTests
     private static readonly TimeZoneInfo Taipei = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
 
     [Theory]
+    [InlineData(13, 45, "regular", 5, 13, 40)]
     [InlineData(13, 45, "regular", 15, 13, 30)]
+    [InlineData(13, 45, "regular", 30, 13, 15)]
+    [InlineData(13, 45, "regular", 60, 12, 45)]
+    [InlineData(5, 0, "afterhours", 5, 4, 55)]
     [InlineData(5, 0, "afterhours", 15, 4, 45)]
+    [InlineData(5, 0, "afterhours", 30, 4, 30)]
+    [InlineData(5, 0, "afterhours", 60, 4, 0)]
     public void REQ_SymbolSettings_AC23_BucketMath_FoldsCloseMinuteIntoPriorBucket(
         int hour,
         int minute,

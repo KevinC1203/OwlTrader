@@ -31,7 +31,7 @@ describe('symbolSettingsPage', () => {
         { instrumentId: 'TXFA7', session: 'afterhours', succeeded: true },
       ],
     });
-    expect(message).toContain('2 個合約');
+    expect(message).toContain('2 個月份合約');
     expect(message).toContain('4/4 盤別區段');
     expect(message).not.toContain('4/4 月份合約');
   });

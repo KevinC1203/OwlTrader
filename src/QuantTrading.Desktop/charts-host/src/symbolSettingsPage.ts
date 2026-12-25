@@ -26,7 +26,7 @@ export function formatContinuousBackfillSummaryMessage(summary: {
     Object.keys(bySession).length > 1
       ? `（日盤 ${bySession.regular ?? 0}、夜盤 ${bySession.afterhours ?? 0} 盤別區段成功）`
       : '';
-  return `完成：${contracts} 個合約（${ok}/${total} 盤別區段）已回補，合成約 ${stitched} 根 K 線${sessionNote}`;
+  return `完成：${contracts} 個月份合約（${ok}/${total} 盤別區段）已回補，合成約 ${stitched} 根 K 線${sessionNote}`;
 }
 
 export const CONTINUOUS_BACKFILL_SESSION_OPTIONS = [
