@@ -6,14 +6,25 @@ export function intervalToSeconds(interval: string): number {
   switch (key) {
     case '1m':
       return 60;
+    case '3m':
+      return 180;
     case '5m':
       return 300;
     case '15m':
       return 900;
+    case '30m':
+      return 1800;
     case '1h':
+    case '60m':
       return 3600;
+    case '2h':
+      return 7200;
+    case '4h':
+      return 14_400;
     case '1d':
       return 86_400;
+    case '1w':
+      return 7 * 86_400;
     default:
       return 60;
   }

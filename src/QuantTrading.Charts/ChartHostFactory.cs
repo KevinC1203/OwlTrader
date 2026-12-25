@@ -4,6 +4,7 @@ using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.TradingCalendar;
 
 public static class ChartHostFactory
 {
@@ -72,6 +73,10 @@ public static class ChartHostFactory
         var instrumentsPath = instrumentsConfigPath
             ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
         var registry = ChartInstrumentRegistry.LoadFromFile(instrumentsPath);
+        var holidayPath = Path.Combine(repoRoot, "docs", "config", "taifex-holidays-2026.json");
+        var holidays = File.Exists(holidayPath)
+            ? TaifexHolidayCalendar.LoadFromFile(holidayPath)
+            : null;
         var marketData = desktop?.MarketData;
         var read = new ChartReadService(
             catalog,
@@ -82,7 +87,8 @@ public static class ChartHostFactory
                     marketData.EnsureHistoryAsync(symbol, interval, from, to, session, ct),
             marketData is null
                 ? null
-                : query => SearchLocalCatalog(marketData, query));
+                : query => SearchLocalCatalog(marketData, query),
+            holidays);
         var trade = new ChartTradingService(
             trading,
             registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX")
@@ -106,7 +112,8 @@ public static class ChartHostFactory
         };
         var liveHub = new ChartLiveBarHub(
             trading.TryGetActiveKernel,
-            marketData is null ? null : marketData.GetLastBar);
+            marketData is null ? null : marketData.GetLastBar,
+            holidays);
         var defaultSymbol = registry.Search(string.Empty).FirstOrDefault()?.Symbol ?? "TX";
         var defaultExchange = registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX";
         return new ChartLoopbackHost(

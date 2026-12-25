@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts;
 
+using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 
@@ -20,13 +21,23 @@ public static class ChartBarMapper
     public static UtcNanoseconds UtcSecondsToNanoseconds(long utcSeconds) =>
         new(utcSeconds * 1_000_000_000L);
 
-    public static BarType IntervalToBarType(string interval) =>
-        interval.Trim().ToLowerInvariant() switch
+    public static bool TryParseInterval(string interval, out string normalized) =>
+        ChartBarInterval.TryParse(interval, out normalized, out _);
+
+    public static BarType IntervalToBarType(string interval)
+    {
+        if (!ChartBarInterval.TryParse(interval, out var normalized, out _))
         {
-            "1m" or "5m" or "15m" or "30m" or "60m" or "1h" => BarAggregation.OneMinute,
-            "1d" => BarAggregation.OneDay,
-            _ => throw new NotSupportedException($"Interval '{interval}' is not supported yet."),
-        };
+            throw new NotSupportedException($"Interval '{interval}' is not supported.");
+        }
+
+        if (ChartBarInterval.IsWeekly(normalized))
+        {
+            return new BarType("1w");
+        }
+
+        return ChartBarInterval.ToStorageBarType(normalized);
+    }
 }
 
 public sealed record ChartBarDto(

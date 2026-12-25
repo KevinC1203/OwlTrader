@@ -1,6 +1,7 @@
 namespace QuantTrading.Backtest.BarHistorical;
 
 using QuantTrading.Abstractions;
+using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
 
@@ -32,29 +33,40 @@ public sealed class BarHistoricalLoader
             throw new NotSupportedException($"Interval '{config.Interval}' is not supported.");
         }
 
-        var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
-        var query = new BarQuery
+        List<Bar> raw;
+        if (ChartBarInterval.IsWeekly(config.Interval))
         {
-            InstrumentId = new InstrumentId(config.InstrumentId),
-            BarType = storageType,
-            StartInclusive = startInclusive,
-            EndExclusive = endExclusive,
-        };
+            raw = await LoadWeeklyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
+            var query = new BarQuery
+            {
+                InstrumentId = new InstrumentId(config.InstrumentId),
+                BarType = storageType,
+                StartInclusive = startInclusive,
+                EndExclusive = endExclusive,
+            };
 
-        var raw = new List<Bar>();
-        await foreach (var bar in _catalog.ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
-        {
-            raw.Add(bar);
+            raw = [];
+            await foreach (var bar in _catalog.ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
+            {
+                raw.Add(bar);
+            }
+
+            raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
         }
 
-        raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
-
-        if (ChartBarInterval.RequiresResample(config.Interval))
+        if (!ChartBarInterval.IsWeekly(config.Interval) && ChartBarInterval.RequiresResample(config.Interval))
         {
             raw = BarResampler.Resample(raw, minutes, config.Session, _holidays).ToList();
+            raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
         }
-
-        raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+        else
+        {
+            raw = TaipeiSessionBarFilter.Filter(raw, config.Session).ToList();
+        }
 
         if (maxBars is > 0 && raw.Count > maxBars.Value)
         {
@@ -62,5 +74,56 @@ public sealed class BarHistoricalLoader
         }
 
         return raw;
+    }
+
+    private async Task<List<Bar>> LoadWeeklyAsync(
+        BarDataSeriesConfig config,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var dailyQuery = new BarQuery
+        {
+            InstrumentId = new InstrumentId(config.InstrumentId),
+            BarType = BarAggregation.OneDay,
+            StartInclusive = startInclusive,
+            EndExclusive = endExclusive,
+        };
+
+        var daily = new List<Bar>();
+        await foreach (var bar in _catalog.ReadBarsAsync(dailyQuery, cancellationToken).ConfigureAwait(false))
+        {
+            daily.Add(bar);
+        }
+
+        if (daily.Count == 0)
+        {
+            var minuteQuery = new BarQuery
+            {
+                InstrumentId = new InstrumentId(config.InstrumentId),
+                BarType = BarAggregation.OneMinute,
+                StartInclusive = startInclusive,
+                EndExclusive = endExclusive,
+            };
+
+            var oneMinute = new List<Bar>();
+            await foreach (var bar in _catalog.ReadBarsAsync(minuteQuery, cancellationToken).ConfigureAwait(false))
+            {
+                oneMinute.Add(bar);
+            }
+
+            oneMinute.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+            daily = BarResampler.Resample(oneMinute, 24 * 60, config.Session, _holidays).ToList();
+        }
+        else
+        {
+            daily.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+            daily = TaipeiSessionBarFilter.Filter(daily, config.Session).ToList();
+        }
+
+        var weekly = BarWeeklyResampler.Aggregate(daily);
+        return weekly
+            .Where(b => b.StartTimestamp.Value < endExclusive.Value && b.EndTimestamp.Value > startInclusive.Value)
+            .ToList();
     }
 }

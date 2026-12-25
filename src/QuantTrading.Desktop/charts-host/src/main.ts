@@ -16,6 +16,7 @@ import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
+import { renderBacktestHub } from './backtestHubPage';
 
 type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'system';
 
@@ -50,8 +51,11 @@ let selectedLocalIndex = 0;
 let remoteAssetClass: 'future' | 'option' | 'stock' = 'future';
 let chartSymbol = 'TX';
 let chartExchange = 'TAIFEX';
+const CHART_INTERVALS = ['1m', '3m', '5m', '15m', '30m', '1h', '1d', '1w'] as const;
 let chartInterval = '1m';
 let chartSession = 'regular';
+let selectedBrokerIndex = 0;
+let selectedAccountIndex = 0;
 let chartStrategyMarkers: SeriesMarkers | undefined;
 let pendingStrategyTradePoints: TradePointDto[] | null = null;
 let chartWidgetReady = false;
@@ -113,8 +117,22 @@ async function renderLogin(): Promise<void> {
     const brokers = JSON.parse(await getText('/api/settings/brokers')) as BrokerDoc;
     const accounts = JSON.parse(await getText('/api/settings/accounts')) as AccountDoc;
     const manifest = await getJson<Manifest>('/api/settings/manifest');
-    const broker = brokers.brokers[0] ?? {};
-    const account = accounts.accounts[0] ?? {};
+    if (selectedBrokerIndex >= brokers.brokers.length) selectedBrokerIndex = 0;
+    if (selectedAccountIndex >= accounts.accounts.length) selectedAccountIndex = 0;
+    const broker = brokers.brokers[selectedBrokerIndex] ?? {};
+    const account = accounts.accounts[selectedAccountIndex] ?? {};
+    const brokerSelect = brokers.brokers
+      .map(
+        (b, i) =>
+          `<option value="${i}" ${i === selectedBrokerIndex ? 'selected' : ''}>${escapeAttr(String(b.clientId ?? b.adapter ?? `broker-${i + 1}`))}</option>`,
+      )
+      .join('');
+    const accountSelect = accounts.accounts
+      .map(
+        (a, i) =>
+          `<option value="${i}" ${i === selectedAccountIndex ? 'selected' : ''}>${escapeAttr(String(a.displayName ?? a.accountId ?? `account-${i + 1}`))}</option>`,
+      )
+      .join('');
     const fubon = (broker.fubonAccount as Record<string, unknown> | undefined) ?? {};
     const fubonLoginMode = normalizeFubonUiLoginMode(fubon.loginMode);
     const connectionRef = String(broker.connectionRef ?? '');
@@ -123,6 +141,21 @@ async function renderLogin(): Promise<void> {
       : {};
     root.innerHTML = `
       <div class="owl-panel">
+        <div class="owl-card">
+          <h2>券商與帳號</h2>
+          <div class="owl-grid">
+            <label class="owl-field"><span>Broker</span>
+              <select id="login-broker-select">${brokerSelect}</select>
+            </label>
+            <label class="owl-field"><span>帳號</span>
+              <select id="login-account-select">${accountSelect}</select>
+            </label>
+          </div>
+          <div class="owl-actions">
+            <button type="button" class="oac-btn" id="btn-add-broker">新增 Broker</button>
+            <button type="button" class="oac-btn" id="btn-add-account">新增帳號</button>
+          </div>
+        </div>
         <div class="owl-card">
           <h2>Broker</h2>
           <div class="owl-grid">
@@ -179,6 +212,33 @@ async function renderLogin(): Promise<void> {
           <div id="login-msg" class="${manifest.liveReady ? 'owl-ok' : 'owl-error'}">${manifest.liveReady ? 'Live 閘門通過' : manifest.liveErrors.join('\n')}</div>
         </div>
       </div>`;
+    const persistLoginFormToDocs = (): void => {
+      const bi = Number(inputValue('login-broker-select'));
+      const ai = Number(inputValue('login-account-select'));
+      if (Number.isFinite(bi)) selectedBrokerIndex = bi;
+      if (Number.isFinite(ai)) selectedAccountIndex = ai;
+      saveLogin(brokers, accounts, { persistRemote: false });
+    };
+    document.getElementById('login-broker-select')?.addEventListener('change', () => {
+      persistLoginFormToDocs();
+      void renderLogin();
+    });
+    document.getElementById('login-account-select')?.addEventListener('change', () => {
+      persistLoginFormToDocs();
+      void renderLogin();
+    });
+    document.getElementById('btn-add-broker')?.addEventListener('click', () => {
+      persistLoginFormToDocs();
+      brokers.brokers.push({ clientId: `broker-${brokers.brokers.length + 1}` });
+      selectedBrokerIndex = brokers.brokers.length - 1;
+      void renderLogin();
+    });
+    document.getElementById('btn-add-account')?.addEventListener('click', () => {
+      persistLoginFormToDocs();
+      accounts.accounts.push({ accountId: `acct-${accounts.accounts.length + 1}` });
+      selectedAccountIndex = accounts.accounts.length - 1;
+      void renderLogin();
+    });
     document.getElementById('fubon-mode')?.addEventListener('change', () => syncFubonLoginFieldVisibility());
     syncFubonLoginFieldVisibility();
     document.getElementById('btn-browse-cert')?.addEventListener('click', () => void browseCert());
@@ -203,10 +263,19 @@ async function browseCert(): Promise<void> {
   }
 }
 
-async function saveLogin(brokers: BrokerDoc, accounts: AccountDoc): Promise<void> {
+async function saveLogin(
+  brokers: BrokerDoc,
+  accounts: AccountDoc,
+  options?: { persistRemote?: boolean },
+): Promise<void> {
+  const persistRemote = options?.persistRemote !== false;
   const msg = document.getElementById('login-msg');
   try {
-    const broker = { ...(brokers.brokers[0] ?? {}) };
+    const bi = Number(inputValue('login-broker-select'));
+    const ai = Number(inputValue('login-account-select'));
+    if (Number.isFinite(bi)) selectedBrokerIndex = bi;
+    if (Number.isFinite(ai)) selectedAccountIndex = ai;
+    const broker = { ...(brokers.brokers[selectedBrokerIndex] ?? {}) };
     broker.clientId = inputValue('broker-clientId') || null;
     broker.adapter = inputValue('broker-adapter') || null;
     broker.venue = inputValue('broker-venue') || null;
@@ -224,15 +293,22 @@ async function saveLogin(brokers: BrokerDoc, accounts: AccountDoc): Promise<void
       accountName: inputValue('fubon-accountName') || null,
       accountType: inputValue('fubon-accountType') || null,
     };
-    brokers.brokers[0] = broker;
-    const account = { ...(accounts.accounts[0] ?? {}) };
+    if (!brokers.brokers[selectedBrokerIndex]) {
+      brokers.brokers[selectedBrokerIndex] = broker;
+    } else {
+      brokers.brokers[selectedBrokerIndex] = broker;
+    }
+    const account = { ...(accounts.accounts[selectedAccountIndex] ?? {}) };
     account.accountId = inputValue('acct-accountId') || null;
     account.displayName = inputValue('acct-displayName') || null;
     account.executionClientId = inputValue('acct-executionClientId') || null;
     account.dataClientId = inputValue('acct-dataClientId') || null;
     account.riskLimitsRef = inputValue('acct-riskLimitsRef') || null;
     account.liveTradingEnabled = checked('acct-live');
-    accounts.accounts[0] = account;
+    accounts.accounts[selectedAccountIndex] = account;
+    if (!persistRemote) {
+      return;
+    }
     await putText('/api/settings/brokers', JSON.stringify(brokers, null, 2));
     await putText('/api/settings/accounts', JSON.stringify(accounts, null, 2));
     const connectionRef = String(broker.connectionRef ?? '');
@@ -330,85 +406,7 @@ async function stopRuntime(): Promise<void> {
 async function renderBacktest(): Promise<void> {
   const root = document.getElementById('page-backtest');
   if (!root) return;
-  try {
-    const profile = JSON.parse(await getText('/api/settings/backtest.profile')) as Record<string, unknown>;
-    const params = (profile.strategyParameters as Record<string, string> | undefined) ?? {};
-    const instruments = Array.isArray(profile.instruments) ? (profile.instruments as string[]).join(',') : 'TX';
-    root.innerHTML = `
-      <div class="owl-panel">
-        <div class="owl-card">
-          <h2>回測設定</h2>
-          <div class="owl-grid">
-            <label class="owl-field"><span>策略</span>
-              <select id="bt-strategy">
-                <option value="limit-on-first-trade">limit-on-first-trade</option>
-                <option value="noop">noop</option>
-              </select>
-            </label>
-            ${field('limit 參數', 'bt-limit', params.limit ?? '20000')}
-            ${field('商品（逗號分隔）', 'bt-instruments', instruments)}
-            ${field('BarTypes', 'bt-bars', Array.isArray(profile.barTypes) ? (profile.barTypes as string[]).join(',') : '1m')}
-            ${field('開始日期（台北）', 'bt-start', profile.startDateTaipei, 'date')}
-            ${field('結束日期（台北）', 'bt-end', profile.endDateTaipei, 'date')}
-            ${field('初始資金', 'bt-capital', profile.initialCapital)}
-            ${field('幣別', 'bt-ccy', profile.accountCurrency)}
-            ${field('Fee model', 'bt-fee', profile.feeModelConfiguration)}
-            ${field('Slippage model', 'bt-slip', profile.slippageModelConfiguration)}
-            ${field('Fill model', 'bt-fill', profile.fillModelConfiguration)}
-            ${field('dataManifestVersion', 'bt-manifest', profile.dataManifestVersion)}
-            ${field('randomSeed（可空）', 'bt-seed', profile.randomSeed ?? '')}
-          </div>
-          <div class="owl-actions">
-            <button type="button" class="oac-btn" id="btn-save-bt">儲存</button>
-            <button type="button" class="oac-btn" id="btn-run-bt">執行回測</button>
-          </div>
-          <pre id="bt-result" class="owl-muted"></pre>
-        </div>
-      </div>`;
-    const strategy = document.getElementById('bt-strategy') as HTMLSelectElement | null;
-    if (strategy) strategy.value = String(profile.strategyId ?? 'limit-on-first-trade');
-    document.getElementById('btn-save-bt')?.addEventListener('click', () => void saveBacktest());
-    document.getElementById('btn-run-bt')?.addEventListener('click', () => void runBacktest());
-  } catch (err) {
-    root.innerHTML = `<div class="owl-panel"><div class="owl-error">${String(err)}</div></div>`;
-  }
-}
-
-function collectBacktestProfile(): Record<string, unknown> {
-  const seedRaw = inputValue('bt-seed');
-  return {
-    strategyId: inputValue('bt-strategy'),
-    strategyParameters: { limit: inputValue('bt-limit') },
-    instruments: inputValue('bt-instruments').split(',').map((s) => s.trim()).filter(Boolean),
-    barTypes: inputValue('bt-bars').split(',').map((s) => s.trim()).filter(Boolean),
-    startDateTaipei: inputValue('bt-start'),
-    endDateTaipei: inputValue('bt-end'),
-    initialCapital: inputValue('bt-capital'),
-    accountCurrency: inputValue('bt-ccy'),
-    feeModelConfiguration: inputValue('bt-fee'),
-    slippageModelConfiguration: inputValue('bt-slip'),
-    fillModelConfiguration: inputValue('bt-fill'),
-    dataManifestVersion: inputValue('bt-manifest'),
-    randomSeed: seedRaw ? Number(seedRaw) : null,
-  };
-}
-
-async function saveBacktest(): Promise<void> {
-  await putText('/api/settings/backtest.profile', JSON.stringify(collectBacktestProfile(), null, 2));
-  setStatus('回測設定已儲存');
-}
-
-async function runBacktest(): Promise<void> {
-  const resultEl = document.getElementById('bt-result');
-  try {
-    await saveBacktest();
-    const result = await sendJson<Record<string, unknown>>('/api/backtest/run', 'POST', collectBacktestProfile());
-    if (resultEl) resultEl.textContent = JSON.stringify(result, null, 2);
-    setStatus('回測完成');
-  } catch (err) {
-    if (resultEl) resultEl.textContent = String(err);
-    setStatus(String(err));
-  }
+  await renderBacktestHub(root, setStatus);
 }
 
 type DirectoryRow = {
@@ -710,12 +708,22 @@ function openSelectedChart(row?: LocalRow): void {
   showPage('chart');
 }
 
+function chartOrderQty(): number {
+  const raw = (document.getElementById('oe-qty') as HTMLInputElement | null)?.value;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
+}
+
 function applyChartToolbar(): void {
   const symbol = document.getElementById('chart-symbol') as HTMLInputElement | null;
   const interval = document.getElementById('chart-interval') as HTMLSelectElement | null;
   const session = document.getElementById('chart-session') as HTMLSelectElement | null;
   if (symbol) symbol.value = chartSymbol;
-  if (interval) interval.value = chartInterval;
+  if (interval) {
+    if ([...interval.options].some((o) => o.value === chartInterval)) {
+      interval.value = chartInterval;
+    }
+  }
   if (session) session.value = chartSession;
   (globalThis as { __OWL_CHART_SESSION__?: string }).__OWL_CHART_SESSION__ = chartSession;
 }
@@ -781,20 +789,44 @@ async function renderSystem(): Promise<void> {
     const manifest = await getJson<Manifest>('/api/settings/manifest');
     const status = await getJson<Record<string, unknown>>('/api/runtime/status');
     const profiles = await getJson<{ profiles: Array<{ profileId: string }> }>('/api/catalog/import-profiles');
+    const runtimeDoc = JSON.parse(runtime) as Record<string, unknown>;
+    const catalogDoc = JSON.parse(catalog) as Record<string, unknown>;
+    const riskDoc = JSON.parse(risk) as Record<string, unknown>;
     root.innerHTML = `
       <div class="owl-panel">
         <div class="owl-card">
           <h2>系統設定</h2>
           <div class="owl-muted">本機目錄：${manifest.rootDirectory}</div>
           <div class="owl-muted">Runtime：${String(status.statusText ?? '')} · active=${String(status.runtimeActive)}</div>
-          <label class="owl-field"><span>runtime.json</span><textarea id="sys-runtime">${escapeAttr(runtime)}</textarea></label>
-          <label class="owl-field"><span>catalog.json</span><textarea id="sys-catalog">${escapeAttr(catalog)}</textarea></label>
+          <div class="owl-sys-tabs">
+            <button type="button" class="oac-btn owl-sys-tab" data-sys-tab="form" aria-pressed="true">結構化表單</button>
+            <button type="button" class="oac-btn owl-sys-tab" data-sys-tab="json" aria-pressed="false">進階 JSON 檢視</button>
+          </div>
+          <div id="sys-form-panel" class="owl-sys-form">
+            <div class="owl-grid">
+              ${field('資料目錄 (catalog.rootDirectory)', 'sys-data-dir', catalogDoc.rootDirectory)}
+              ${field('商品設定路徑', 'sys-instruments-path', catalogDoc.instrumentsConfigPath)}
+              ${field('最大日損 TWD (risk.maxDailyLossTwd)', 'sys-max-daily-loss', riskDoc.maxDailyLossTwd)}
+              ${field('單筆最大口數 (maxOrderLots)', 'sys-max-order', riskDoc.maxOrderLots)}
+              ${field('最大淨部位口數 (maxNetPositionLots)', 'sys-max-net', riskDoc.maxNetPositionLots)}
+              <label class="owl-field"><span>預設圖表盤別</span>
+                <select id="sys-default-session">
+                  <option value="regular">日盤</option>
+                  <option value="afterhours">夜盤</option>
+                  <option value="both">全盤</option>
+                </select>
+              </label>
+              ${field('Bar 時間戳慣例', 'sys-bar-ts', runtimeDoc.barTimestampConvention)}
+            </div>
+          </div>
+          <div id="sys-json-panel" class="owl-hidden">
+            <label class="owl-field"><span>runtime.json</span><textarea id="sys-runtime">${escapeAttr(runtime)}</textarea></label>
+            <label class="owl-field"><span>catalog.json</span><textarea id="sys-catalog">${escapeAttr(catalog)}</textarea></label>
+            <label class="owl-field"><span>risk.limits.json</span><textarea id="sys-risk">${escapeAttr(risk)}</textarea></label>
+            <label class="owl-field"><span>execution-reconciliation.json</span><textarea id="sys-recon">${escapeAttr(recon)}</textarea></label>
+          </div>
           <div class="owl-actions">
             <button type="button" class="oac-btn" id="btn-browse-catalog">瀏覽 data 目錄</button>
-          </div>
-          <label class="owl-field"><span>risk.limits.json</span><textarea id="sys-risk">${escapeAttr(risk)}</textarea></label>
-          <label class="owl-field"><span>execution-reconciliation.json</span><textarea id="sys-recon">${escapeAttr(recon)}</textarea></label>
-          <div class="owl-actions">
             <button type="button" class="oac-btn" id="btn-save-sys">儲存系統設定</button>
             <button type="button" class="oac-btn" id="btn-sample-live">使用 sample 啟動 Fubon Live</button>
             <button type="button" class="oac-btn" id="btn-local-live">使用本機設定啟動 Live</button>
@@ -819,6 +851,18 @@ async function renderSystem(): Promise<void> {
           <pre id="imp-result" class="owl-muted"></pre>
         </div>
       </div>`;
+    const sessionSelect = document.getElementById('sys-default-session') as HTMLSelectElement | null;
+    if (sessionSelect) sessionSelect.value = chartSession;
+    document.querySelectorAll<HTMLButtonElement>('.owl-sys-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.sysTab ?? 'form';
+        document.querySelectorAll<HTMLButtonElement>('.owl-sys-tab').forEach((b) => {
+          b.setAttribute('aria-pressed', b.dataset.sysTab === tab ? 'true' : 'false');
+        });
+        document.getElementById('sys-form-panel')?.classList.toggle('owl-hidden', tab !== 'form');
+        document.getElementById('sys-json-panel')?.classList.toggle('owl-hidden', tab !== 'json');
+      });
+    });
     document.getElementById('btn-save-sys')?.addEventListener('click', () => void saveSystem());
     document.getElementById('btn-browse-catalog')?.addEventListener('click', () => void browseCatalogDir());
     document.getElementById('btn-sample-live')?.addEventListener('click', () => void startLive(true));
@@ -835,9 +879,20 @@ async function renderSystem(): Promise<void> {
 async function saveSystem(): Promise<void> {
   const msg = document.getElementById('system-msg');
   try {
-    await putText('/api/settings/runtime', inputValue('sys-runtime'));
-    await putText('/api/settings/catalog', inputValue('sys-catalog'));
-    await putText('/api/settings/risk', inputValue('sys-risk'));
+    const runtimeDoc = JSON.parse(inputValue('sys-runtime') || '{}') as Record<string, unknown>;
+    const catalogDoc = JSON.parse(inputValue('sys-catalog') || '{}') as Record<string, unknown>;
+    const riskDoc = JSON.parse(inputValue('sys-risk') || '{}') as Record<string, unknown>;
+    runtimeDoc.barTimestampConvention = inputValue('sys-bar-ts') || runtimeDoc.barTimestampConvention;
+    catalogDoc.rootDirectory = inputValue('sys-data-dir') || catalogDoc.rootDirectory;
+    catalogDoc.instrumentsConfigPath = inputValue('sys-instruments-path') || catalogDoc.instrumentsConfigPath;
+    riskDoc.maxDailyLossTwd = numberOrNull(inputValue('sys-max-daily-loss')) ?? riskDoc.maxDailyLossTwd;
+    riskDoc.maxOrderLots = numberOrNull(inputValue('sys-max-order')) ?? riskDoc.maxOrderLots;
+    riskDoc.maxNetPositionLots = numberOrNull(inputValue('sys-max-net')) ?? riskDoc.maxNetPositionLots;
+    chartSession = inputValue('sys-default-session') || chartSession;
+    applyChartToolbar();
+    await putText('/api/settings/runtime', JSON.stringify(runtimeDoc, null, 2));
+    await putText('/api/settings/catalog', JSON.stringify(catalogDoc, null, 2));
+    await putText('/api/settings/risk', JSON.stringify(riskDoc, null, 2));
     await putText('/api/settings/reconciliation', inputValue('sys-recon'));
     if (msg) {
       msg.className = 'owl-ok';
@@ -1009,18 +1064,20 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
     },
   });
 
+  let detachIntervalSync: (() => void) | undefined;
   const widget = createWidget(container, {
     feed,
     symbol: chartSymbol,
     exchange: chartExchange,
     interval: chartInterval,
+    intervals: [...CHART_INTERVALS],
     timezone: 'Asia/Taipei',
     theme: 'dark',
     persist: 'owltrader',
     branding: false,
     statusline: false,
     onOrder: (request) => {
-      const qty = 1;
+      const qty = chartOrderQty();
       if (request.type === 'MARKET') {
         void engine.placeMarket(chartSymbol, request.side, qty, { exchange: chartExchange, product: 'NRML' });
         return;
@@ -1041,6 +1098,12 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   });
 
   await widget.ready;
+  detachIntervalSync = widget.on('interval', ({ interval }) => {
+    if ((CHART_INTERVALS as readonly string[]).includes(interval)) {
+      chartInterval = interval;
+      applyChartToolbar();
+    }
+  });
   const chart = widget.chart;
   chart.setTimezone('Asia/Taipei');
   chartStrategyMarkers = chart.primarySeries()?.createMarkers(() => chart.primaryBars()) ?? undefined;
@@ -1056,6 +1119,8 @@ async function mountChartWidget(container: HTMLElement): Promise<void> {
   await chartTradingUi?.refreshSnapshot();
 
   chartWidgetTeardown = () => {
+    detachIntervalSync?.();
+    detachIntervalSync = undefined;
     syncTradingSnapshot = undefined;
     chartStrategyMarkers = undefined;
     chartWidgetReady = false;
