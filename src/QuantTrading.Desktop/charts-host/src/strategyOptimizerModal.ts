@@ -1,4 +1,4 @@
-import { sendJson } from './settingsApi';
+import { getJson, sendJson } from './settingsApi';
 import type { ChartStrategyDocument, ChartStrategyEntry, RegisteredStrategy } from './strategyListPanel';
 import { findParamValue } from './strategySettingsModal';
 import {
@@ -33,6 +33,24 @@ type OptimizeResultRow = {
   maxDrawdown: number;
   sharpeRatio: number;
   returnOverMaxDrawdown: number;
+};
+
+type OptimizerPresetParamRange = {
+  paramName: string;
+  enabled: boolean;
+  min: number;
+  max: number;
+  step: number;
+};
+
+type OptimizerParameterPreset = {
+  presetName: string;
+  strategyName: string;
+  ranges: OptimizerPresetParamRange[];
+};
+
+type OptimizerPresetStore = {
+  presets: OptimizerParameterPreset[];
 };
 
 type WalkForwardPayload = {
@@ -76,6 +94,8 @@ export function mountStrategyOptimizerModal(
   let evaluatedCombinations = 0;
   let totalCombinations = 0;
   let statusMsg = '';
+  let allPresets: OptimizerParameterPreset[] = [];
+  let selectedPresetName = '';
 
   const overlay = document.createElement('div');
   overlay.className = 'owl-modal owl-strategy-modal owl-optimizer-modal';
@@ -129,6 +149,109 @@ export function mountStrategyOptimizerModal(
       const idx = Number(el.dataset.optStep);
       if (paramRows[idx]) paramRows[idx].step = Number(el.value);
     });
+  }
+
+  function presetsForActiveStrategy(): OptimizerParameterPreset[] {
+    if (!activeEntry) return [];
+    const id = activeEntry.strategyId;
+    const display = activeEntry.displayName ?? '';
+    return allPresets.filter(
+      (p) =>
+        p.strategyName === id ||
+        (display.length > 0 && p.strategyName === display) ||
+        p.strategyName.localeCompare(id, undefined, { sensitivity: 'accent' }) === 0,
+    );
+  }
+
+  async function loadOptimizerPresets(): Promise<void> {
+    try {
+      const store = await getJson<OptimizerPresetStore>('/api/strategies/optimizer/presets');
+      allPresets = store.presets ?? [];
+      const matches = presetsForActiveStrategy();
+      if (selectedPresetName && !matches.some((p) => p.presetName === selectedPresetName)) {
+        selectedPresetName = '';
+      }
+    } catch (err) {
+      statusMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function applyPreset(preset: OptimizerParameterPreset): void {
+    for (const range of preset.ranges) {
+      const row = paramRows.find((r) => r.name === range.paramName);
+      if (!row) continue;
+      row.enabled = range.enabled;
+      row.start = Number(range.min);
+      row.end = Number(range.max);
+      row.step = Number(range.step);
+    }
+    selectedPresetName = preset.presetName;
+    render();
+  }
+
+  async function savePresetFromRows(): Promise<void> {
+    if (!activeEntry) return;
+    syncParamRowsFromInputs();
+    const name = globalThis.prompt('預設檔名稱');
+    if (!name?.trim()) return;
+    try {
+      await sendJson<OptimizerPresetStore>('/api/strategies/optimizer/presets', 'POST', {
+        presetName: name.trim(),
+        strategyName: activeEntry.strategyId,
+        ranges: paramRows.map((r) => ({
+          paramName: r.name,
+          enabled: r.enabled,
+          min: r.start,
+          max: r.end,
+          step: r.step,
+        })),
+      });
+      selectedPresetName = name.trim();
+      await loadOptimizerPresets();
+      statusMsg = `已儲存預設檔「${name.trim()}」`;
+      render();
+    } catch (err) {
+      statusMsg = err instanceof Error ? err.message : String(err);
+      render();
+    }
+  }
+
+  async function deleteSelectedPreset(): Promise<void> {
+    if (!selectedPresetName) return;
+    if (!globalThis.confirm(`刪除預設檔「${selectedPresetName}」？`)) return;
+    try {
+      await sendJson<OptimizerPresetStore>(
+        `/api/strategies/optimizer/presets/${encodeURIComponent(selectedPresetName)}`,
+        'DELETE',
+      );
+      selectedPresetName = '';
+      await loadOptimizerPresets();
+      statusMsg = '已刪除預設檔';
+      render();
+    } catch (err) {
+      statusMsg = err instanceof Error ? err.message : String(err);
+      render();
+    }
+  }
+
+  function renderPresetBar(): string {
+    const matches = presetsForActiveStrategy();
+    const options = matches
+      .map(
+        (p) =>
+          `<option value="${escapeHtml(p.presetName)}" ${p.presetName === selectedPresetName ? 'selected' : ''}>${escapeHtml(p.presetName)}</option>`,
+      )
+      .join('');
+    return `<section class="owl-optimizer-preset-bar">
+      <span class="owl-optimizer-preset-bar__title">參數預設檔</span>
+      <select class="owl-modal__input owl-optimizer-preset-select" data-preset-select>
+        <option value="">— 選擇預設檔 —</option>
+        ${options}
+      </select>
+      <button type="button" class="oac-btn oac-btn--secondary oac-btn--compact" data-preset-apply ${selectedPresetName ? '' : 'disabled'}>套用</button>
+      <button type="button" class="oac-btn oac-btn--secondary oac-btn--compact" data-preset-save>儲存預設</button>
+      <button type="button" class="oac-btn oac-btn--ghost oac-btn--compact" data-preset-delete ${selectedPresetName ? '' : 'disabled'}>刪除</button>
+    </section>`;
   }
 
   function refreshOptimizerCounts(): void {
@@ -225,6 +348,7 @@ export function mountStrategyOptimizerModal(
           <h2 class="owl-modal__title">策略最佳化 · ${escapeHtml(activeEntry.displayName ?? activeEntry.strategyId)}</h2>
           <button type="button" class="owl-modal__close oac-btn oac-btn--ghost" data-close>×</button>
         </header>
+        ${renderPresetBar()}
         <section class="owl-optimizer-method">
           <label class="owl-check"><input type="radio" name="opt-method" value="exhaustive" ${method === 'exhaustive' ? 'checked' : ''}/> 窮舉（Exhaustive）</label>
           <label class="owl-check"><input type="radio" name="opt-method" value="genetic" ${method === 'genetic' ? 'checked' : ''}/> 基因演算法（Genetic）</label>
@@ -401,6 +525,16 @@ export function mountStrategyOptimizerModal(
     }
 
     overlay.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
+    overlay.querySelector<HTMLSelectElement>('[data-preset-select]')?.addEventListener('change', (ev) => {
+      selectedPresetName = (ev.target as HTMLSelectElement).value;
+      render();
+    });
+    overlay.querySelector('[data-preset-apply]')?.addEventListener('click', () => {
+      const preset = presetsForActiveStrategy().find((p) => p.presetName === selectedPresetName);
+      if (preset) applyPreset(preset);
+    });
+    overlay.querySelector('[data-preset-save]')?.addEventListener('click', () => void savePresetFromRows());
+    overlay.querySelector('[data-preset-delete]')?.addEventListener('click', () => void deleteSelectedPreset());
     overlay.querySelector('[data-run]')?.addEventListener('click', () => void runOptimization());
     overlay.querySelector('[data-open-opt-report]')?.addEventListener('click', () => {
       if (!activeEntry || !lastOptimizationCache || !options.onOpenOptimizationReport) return;
@@ -441,8 +575,10 @@ export function mountStrategyOptimizerModal(
     walkForward = null;
     statusMsg = '';
     elapsedMs = 0;
+    selectedPresetName = '';
     rebuildParamRows();
     render();
+    void loadOptimizerPresets().then(() => render());
   }
 
   function close(): void {

@@ -98,18 +98,64 @@ public sealed class BarModeStrategyBacktestEngine
         var position = 0;
         decimal entryPrice = 0m;
         var fillIndex = 0;
+        var pendingNextBar = new List<(StrategyOrderIntent Intent, int Qty)>();
 
         for (var i = 0; i < data1.Count; i++)
         {
+            var bar = data1[i];
+            var slip = request.SlippagePerUnit / request.PointValueTwd;
+
+            foreach (var pending in pendingNextBar)
+            {
+                ApplyIntentFill(
+                    pending.Intent,
+                    pending.Qty,
+                    bar,
+                    slip,
+                    request,
+                    ref position,
+                    ref entryPrice,
+                    ref realized,
+                    ref fees,
+                    ref fillIndex,
+                    fills);
+            }
+
+            pendingNextBar.Clear();
+
             request.Strategy.RunBarClose(i);
             foreach (var intent in request.Strategy.DrainOrderIntents())
             {
                 var qty = intent.Quantity > 0 ? intent.Quantity : request.DefaultOrderQuantity;
+                if (intent.ActivatesNextBar)
+                {
+                    pendingNextBar.Add((intent, qty));
+                    continue;
+                }
+
+                if (intent.ExecutionStyle != StrategyOrderExecutionStyle.MarketAtBarClose)
+                {
+                    ApplyIntentFill(
+                        intent,
+                        qty,
+                        bar,
+                        slip,
+                        request,
+                        ref position,
+                        ref entryPrice,
+                        ref realized,
+                        ref fees,
+                        ref fillIndex,
+                        fills);
+                    continue;
+                }
+
                 var barFills = ExecuteIntent(
                     intent,
                     qty,
-                    data1[i],
+                    bar,
                     request,
+                    fillPriceOverride: null,
                     ref position,
                     ref entryPrice,
                     ref realized,
@@ -141,11 +187,52 @@ public sealed class BarModeStrategyBacktestEngine
         };
     }
 
+    private static void ApplyIntentFill(
+        StrategyOrderIntent intent,
+        int qty,
+        Bar bar,
+        decimal slip,
+        BarModeBacktestRequest request,
+        ref int position,
+        ref decimal entryPrice,
+        ref decimal realized,
+        ref decimal fees,
+        ref int fillIndex,
+        List<Fill> fills)
+    {
+        if (!BarModeIntrabarFillMatcher.TryFill(intent, bar, slip, out var fillPrice))
+        {
+            return;
+        }
+
+        var barFills = ExecuteIntent(
+            intent,
+            qty,
+            bar,
+            request,
+            fillPriceOverride: fillPrice,
+            ref position,
+            ref entryPrice,
+            ref realized,
+            ref fees,
+            ref fillIndex);
+        foreach (var fill in barFills)
+        {
+            fills.Add(fill);
+        }
+
+        if (barFills.Count > 0)
+        {
+            request.Strategy.ApplyVirtualFill(intent.Kind, qty, barFills[^1].Price.Value);
+        }
+    }
+
     internal static IReadOnlyList<Fill> ExecuteIntent(
         StrategyOrderIntent intent,
         int qty,
         Bar bar,
         BarModeBacktestRequest request,
+        decimal? fillPriceOverride,
         ref int position,
         ref decimal entryPrice,
         ref decimal realized,
@@ -161,21 +248,22 @@ public sealed class BarModeStrategyBacktestEngine
                 if (position < 0)
                 {
                     var cover = Math.Abs(position);
-                    var price = bar.Close.Value + slip;
+                    var price = fillPriceOverride ?? bar.Close.Value + slip;
                     realized += (entryPrice - price) * cover * request.PointValueTwd;
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, cover, slip, "cover-short");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, cover, price, "cover-short");
                     position = 0;
                     entryPrice = 0m;
                 }
 
                 if (qty > 0)
                 {
+                    var price = fillPriceOverride ?? bar.Close.Value + slip;
                     if (position == 0)
                     {
-                        entryPrice = bar.Close.Value + slip;
+                        entryPrice = price;
                     }
 
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, qty, slip, "open-long");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, qty, price, "open-long");
                     position += qty;
                 }
 
@@ -184,21 +272,22 @@ public sealed class BarModeStrategyBacktestEngine
                 if (position > 0)
                 {
                     var closeLong = position;
-                    var price = bar.Close.Value - slip;
+                    var price = fillPriceOverride ?? bar.Close.Value - slip;
                     realized += (price - entryPrice) * closeLong * request.PointValueTwd;
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, closeLong, slip, "close-long");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, closeLong, price, "close-long");
                     position = 0;
                     entryPrice = 0m;
                 }
 
                 if (qty > 0)
                 {
+                    var price = fillPriceOverride ?? bar.Close.Value - slip;
                     if (position == 0)
                     {
-                        entryPrice = bar.Close.Value - slip;
+                        entryPrice = price;
                     }
 
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, qty, slip, "open-short");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, qty, price, "open-short");
                     position -= qty;
                 }
 
@@ -211,9 +300,9 @@ public sealed class BarModeStrategyBacktestEngine
                 }
 
                 {
-                    var price = bar.Close.Value - slip;
+                    var price = fillPriceOverride ?? bar.Close.Value - slip;
                     realized += (price - entryPrice) * longQty * request.PointValueTwd;
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, longQty, slip, "exit-long");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Sell, longQty, price, "exit-long");
                     position -= longQty;
                     if (position == 0)
                     {
@@ -230,9 +319,9 @@ public sealed class BarModeStrategyBacktestEngine
                 }
 
                 {
-                    var price = bar.Close.Value + slip;
+                    var price = fillPriceOverride ?? bar.Close.Value + slip;
                     realized += (entryPrice - price) * shortQty * request.PointValueTwd;
-                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, shortQty, slip, "exit-short");
+                    AddFillLeg(ref fills, ref fees, ref fillIndex, intent, bar, request, OrderSide.Buy, shortQty, price, "exit-short");
                     position += shortQty;
                     if (position == 0)
                     {
@@ -255,7 +344,7 @@ public sealed class BarModeStrategyBacktestEngine
         BarModeBacktestRequest request,
         OrderSide side,
         int executedQty,
-        decimal slip,
+        decimal fillPrice,
         string legTag)
     {
         if (executedQty <= 0)
@@ -263,7 +352,6 @@ public sealed class BarModeStrategyBacktestEngine
             return;
         }
 
-        var price = side == OrderSide.Buy ? bar.Close.Value + slip : bar.Close.Value - slip;
         var commission = request.CommissionPerUnit * executedQty;
         fees += commission;
         fills.Add(new Fill
@@ -271,7 +359,7 @@ public sealed class BarModeStrategyBacktestEngine
             FillId = new FillId($"bar-{fillIndex}-{intent.Kind}-{legTag}"),
             OrderId = new OrderId($"bar-order-{fillIndex}-{legTag}"),
             InstrumentId = new InstrumentId(request.InstrumentIdForFills),
-            Price = new Price(price),
+            Price = new Price(fillPrice),
             Quantity = new Quantity(executedQty),
             Side = side,
             Commission = new Money(commission),

@@ -193,6 +193,7 @@ public sealed class BacktestPerformanceReportCalculatorTests
                 qty,
                 bar,
                 request,
+                fillPriceOverride: null,
                 ref pos,
                 ref entry,
                 ref realized,

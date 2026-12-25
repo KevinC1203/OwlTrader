@@ -39,6 +39,8 @@ public sealed class DesktopConfigLayout
 
     public string ChartStrategiesPath => Path.Combine(RootDirectory, "chart.strategies.json");
 
+    public string ChartOptimizerPresetsPath => Path.Combine(RootDirectory, "chart.strategy-optimizer-presets.json");
+
     public string HolidayCalendarPath => Path.Combine(RepoRoot, "docs", "config", "taifex-holidays-2026.json");
 
     public string RepoInstrumentsPath => Path.Combine(RepoRoot, "docs", "config", InstrumentsFileName);
@@ -62,6 +64,7 @@ public sealed class DesktopConfigLayout
         "instruments" => InstrumentsOverlayPath,
         "backtest.profile" => BacktestProfilePath,
         "chart.strategies" => ChartStrategiesPath,
+        "chart.strategy-optimizer-presets" => ChartOptimizerPresetsPath,
         _ => throw new ArgumentOutOfRangeException(nameof(document), document, "Unknown settings document."),
     };
 

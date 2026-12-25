@@ -47,6 +47,7 @@ public sealed class DesktopSettingsService
                 "instruments",
                 "backtest.profile",
                 "chart.strategies",
+                "chart.strategy-optimizer-presets",
             },
             liveReady = liveErrors.Count == 0,
             liveErrors,
@@ -177,6 +178,7 @@ public sealed class DesktopSettingsService
             case "accounts":
             case "backtest.profile":
             case "chart.strategies":
+            case "chart.strategy-optimizer-presets":
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(document), document, "Unknown settings document.");

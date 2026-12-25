@@ -3,6 +3,7 @@ import { formatBacktestRanAtTaipei } from './chartStrategyMarkers';
 import { mountStrategySettingsModal } from './strategySettingsModal';
 import { mountStrategyOptimizerModal } from './strategyOptimizerModal';
 import { mountStrategyBacktestReportModal } from './strategyBacktestReportModal';
+import { mountStrategyPortfolioReportModal } from './strategyPortfolioReportModal';
 import { mountStrategyOptimizationReportModal } from './strategyOptimizationReportModal';
 import { mountStrategyScriptModal } from './strategyScriptModal';
 import type { BacktestPerformanceReport } from './strategyReportFormat';
@@ -170,6 +171,8 @@ export function mountStrategyListPanel(
     onRunBacktest: async (entry) => runBacktest(entry),
   });
 
+  const portfolioReportModal = mountStrategyPortfolioReportModal(document.body);
+
   const optimizationReportModal = mountStrategyOptimizationReportModal(document.body, {
     onApplyParameters: async (entry, parameters) => {
       const idx = strategyDoc.entries.findIndex((e) => e.id === entry.id);
@@ -327,6 +330,7 @@ export function mountStrategyListPanel(
       <button type="button" class="oac-btn" data-act="script">撰寫策略</button>
       <button type="button" class="oac-btn" data-act="backtest">執行回測</button>
       <button type="button" class="oac-btn" data-act="backtest-report">回測報表</button>
+      <button type="button" class="oac-btn" data-act="portfolio-report">投資組合報告</button>
       <button type="button" class="oac-btn" data-act="optimization-report">最佳化報表</button>
       <button type="button" class="oac-btn" data-act="delete">刪除</button>
     </div>`;
@@ -362,6 +366,17 @@ export function mountStrategyListPanel(
       const entry = strategyDoc.entries.find((e) => e.id === selectedId);
       if (entry) void backtestReportModal.open(entry, lastBacktestReport);
     });
+    root.querySelector('[data-act="portfolio-report"]')?.addEventListener('click', () => {
+      const selected = selectedId ? strategyDoc.entries.filter((e) => e.id === selectedId) : [];
+      const legs = selected.length > 0 ? selected : strategyDoc.entries;
+      if (legs.length === 0) {
+        statusKind = 'error';
+        statusMsg = '請先新增至少一個策略項目。';
+        render();
+        return;
+      }
+      portfolioReportModal.open(legs);
+    });
     root.querySelector('[data-act="optimization-report"]')?.addEventListener('click', () => {
       const entry = strategyDoc.entries.find((e) => e.id === selectedId);
       if (entry) void optimizationReportModal.open(entry);
@@ -391,6 +406,7 @@ export function mountStrategyListPanel(
       modal.destroy();
       optimizerModal.destroy();
       backtestReportModal.destroy();
+      portfolioReportModal.destroy();
       optimizationReportModal.destroy();
       scriptModal.destroy();
       root.remove();

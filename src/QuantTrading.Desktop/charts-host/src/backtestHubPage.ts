@@ -1,5 +1,6 @@
 import { getJson, getText, putText, sendJson } from './settingsApi';
 import { mountStrategyBacktestReportModal } from './strategyBacktestReportModal';
+import { mountStrategyPortfolioReportModal } from './strategyPortfolioReportModal';
 import type { ChartStrategyEntry, ChartStrategyDocument, RegisteredStrategy } from './strategyListPanel';
 
 type Bootstrap = {
@@ -78,6 +79,7 @@ export async function renderBacktestHub(root: HTMLElement, setStatus: (msg: stri
           <div class="owl-actions">
             <button type="button" class="oac-btn" id="hub-run">執行 Bar 回測</button>
             <button type="button" class="oac-btn" id="hub-report">開啟績效報告</button>
+            <button type="button" class="oac-btn" id="hub-portfolio-report">投資組合報告</button>
             <button type="button" class="oac-btn" id="hub-save-profile">同步至 backtest.profile</button>
           </div>
           <pre id="hub-result" class="owl-muted"></pre>
@@ -92,6 +94,7 @@ export async function renderBacktestHub(root: HTMLElement, setStatus: (msg: stri
       </div>`;
 
     const reportModal = mountStrategyBacktestReportModal(root);
+    const portfolioModal = mountStrategyPortfolioReportModal(root);
 
     const inputValue = (id: string): string =>
       (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value ?? '';
@@ -182,6 +185,15 @@ export async function renderBacktestHub(root: HTMLElement, setStatus: (msg: stri
         (e) => e.strategyId === entry.strategyId && e.instrumentId === entry.instrumentId,
       );
       await reportModal.open(saved ?? entry);
+    });
+
+    document.getElementById('hub-portfolio-report')?.addEventListener('click', () => {
+      const legs = bootstrap.document.entries ?? [];
+      if (legs.length === 0) {
+        setStatus('策略文件中尚無項目；請先在圖表策略面板新增策略。');
+        return;
+      }
+      portfolioModal.open(legs);
     });
 
     document.getElementById('hub-legacy-run')?.addEventListener('click', async () => {
