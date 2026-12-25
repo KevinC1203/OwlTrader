@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using FubonNeo.Sdk;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.Domain;
@@ -14,18 +13,29 @@ public sealed class FubonNeoFillCodecTests
     [Fact]
     public void REQ002_M4_ParsesFilledTime_NotClockFallback()
     {
-        var data = (FutOptFilledData)RuntimeHelpers.GetUninitializedObject(typeof(FutOptFilledData));
-        data.date = "2026/12/10";
-        data.filledTime = "09:01:02";
-        data.symbol = "FITX";
-        data.expiryDate = "202612";
-        data.filledLot = 1;
-        data.filledPrice = 100;
-        data.buySell = BsAction.Buy;
-        data.branchNo = "1";
-        data.account = "2";
-        data.orderNo = "3";
-        data.filledNo = "4";
+        var data = new FutOptFilledData(
+            date: "2026/12/10",
+            branchNo: "1",
+            account: "2",
+            orderNo: "3",
+            seqNo: null,
+            symbol: "FITX",
+            buySell: BsAction.Buy,
+            filledNo: "4",
+            filledAvgPrice: 100,
+            filledLot: 1,
+            filledPrice: 100,
+            orderType: FutOptOrderType.Auto,
+            filledTime: "09:01:02",
+            expiryDate: "202612",
+            strikePrice: null,
+            callPut: null,
+            symbolLeg2: null,
+            expiryDateLeg2: null,
+            strikePriceLeg2: null,
+            callPutLeg2: null,
+            buySellLeg2: null,
+            userDef: "M1");
 
         var specs = TaifexInstrumentSpecificationSource.LoadFromFile(InstrumentsPath);
         var fill = FubonNeoFillCodec.ToDomainFill(

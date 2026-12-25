@@ -10,6 +10,6 @@ public sealed class CompactClientOrderIdGeneratorTests
         var id = CompactClientOrderIdGenerator.Next('C');
         Assert.True(id.Value.Length <= 10);
         Assert.True(id.Value.All(char.IsAsciiLetterOrDigit));
-        Assert.StartsWith('C', id.Value);
+        Assert.StartsWith("C", id.Value);
     }
 }
