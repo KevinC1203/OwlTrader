@@ -56,7 +56,36 @@ public sealed class PositionReconciliationSpreadTests
         var result = PositionReconciliationService.Evaluate(local, broker, []);
         Assert.False(result.IsAligned);
         Assert.True(result.HaltTrading);
-        Assert.Contains("Spread leg mismatch", result.Reason, StringComparison.Ordinal);
+        Assert.NotNull(result.Reason);
+        Assert.Single(result.SpreadReports);
+        Assert.False(result.SpreadReports[0].IsMatched);
+    }
+
+    [Fact]
+    public void REQ003_spread_plus_outright_same_contract_reconciles_against_net()
+    {
+        var local = new Dictionary<InstrumentId, decimal>
+        {
+            [Near] = 2,
+            [Far] = -1,
+        };
+        var broker = new List<BrokerPositionLine>
+        {
+            new(
+                SpreadKey,
+                0,
+                IsSpread: true,
+                SpreadLegs:
+                [
+                    new BrokerSpreadLeg(Near, 1),
+                    new BrokerSpreadLeg(Far, -1),
+                ]),
+            new(Near, 1, false),
+        };
+
+        var result = PositionReconciliationService.Evaluate(local, broker, []);
+        Assert.True(result.IsAligned);
+        Assert.False(result.HaltTrading);
     }
 
     [Fact]

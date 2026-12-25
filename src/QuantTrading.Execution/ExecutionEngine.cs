@@ -237,13 +237,14 @@ public sealed class ExecutionEngine : IExecutionEngine
         }
 
         var now = _clock();
-        if (!OrderModificationValidator.TryValidate(order, command.Modification, out var code, out var reason))
+        var modification = OrderModificationValidator.Normalize(order, command.Modification);
+        if (!OrderModificationValidator.TryValidate(order, modification, out var code, out var reason))
         {
             EmitEvent(order, OrderEventKind.UpdateRejected, now, $"{code}:{reason}");
             return;
         }
 
-        var riskProbe = OrderModificationValidator.ToRiskProbeRequest(order, command.Modification);
+        var riskProbe = OrderModificationValidator.ToRiskProbeRequest(order, modification);
         var risk = _riskEngine.ValidateOrder(riskProbe);
         if (!risk.IsAccepted)
         {
@@ -263,7 +264,7 @@ public sealed class ExecutionEngine : IExecutionEngine
             return;
         }
 
-        DispatchOutboundModify(command.OrderId, clientId, command.Modification);
+        DispatchOutboundModify(command.OrderId, clientId, modification);
     }
 
     public OrderTransitionResult ApplyModifySucceeded(OrderId orderId, OrderModification modification)

@@ -368,6 +368,12 @@ public sealed class TradingApplicationService : ITradingApplicationService
             return ManualTradingResult.Reject("ACCOUNT_MISMATCH", "Order does not belong to the requested account.");
         }
 
+        modification = OrderModificationValidator.Normalize(existing, modification);
+        if (!OrderModificationValidator.TryValidate(existing, modification, out var code, out var reason))
+        {
+            return ManualTradingResult.Reject(code, reason);
+        }
+
         kernel.Post(new ModifyOrderCommand
         {
             OrderId = orderId,

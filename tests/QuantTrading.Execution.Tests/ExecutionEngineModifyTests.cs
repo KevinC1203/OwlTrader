@@ -101,6 +101,82 @@ public sealed class ExecutionEngineModifyTests
     }
 
     [Fact]
+    public void REQ013_AC06_Stock_order_routes_when_account_allows_stock()
+    {
+        var cache = new TradingCache();
+        var catalog = StockOptionCatalog([AssetClass.Stock]);
+        var client = new RecordingExecutionClient();
+        var risk = new RiskEngine(cache, new RiskLimits { MaxNetPosition = 5000, MaxOrderQuantity = 5000 }, static () => new UtcNanoseconds(1));
+        var engine = new ExecutionEngine(
+            cache,
+            risk,
+            static () => new UtcNanoseconds(1),
+            executionClient: client,
+            accountCatalog: catalog,
+            requireAccountIdOnOrders: true);
+
+        engine.SubmitOrder(new SubmitOrderCommand
+        {
+            Request = new OrderRequest
+            {
+                InstrumentId = new InstrumentId("2330"),
+                Side = OrderSide.Buy,
+                OrderType = OrderType.Limit,
+                Quantity = new Quantity(1000),
+                LimitPrice = new Price(500),
+                StrategyId = new StrategyId("s1"),
+                AccountId = Acc,
+                ClientOrderId = new ClientOrderId("stk0002"),
+            },
+            CorrelationId = Guid.NewGuid(),
+            CommandTimestampNs = 1,
+        });
+
+        var order = cache.GetAllOrders().Single();
+        Assert.Equal(OrderStatus.PendingSubmit, order.Status);
+        Assert.Single(client.Submits);
+        Assert.Equal("2330", client.Submits[0].InstrumentId.Value);
+    }
+
+    [Fact]
+    public void REQ013_AC07_Option_order_routes_when_account_allows_option()
+    {
+        var cache = new TradingCache();
+        var catalog = StockOptionCatalog([AssetClass.Future, AssetClass.Option]);
+        var client = new RecordingExecutionClient();
+        var risk = new RiskEngine(cache, new RiskLimits { MaxNetPosition = 100, MaxOrderQuantity = 100 }, static () => new UtcNanoseconds(1));
+        var engine = new ExecutionEngine(
+            cache,
+            risk,
+            static () => new UtcNanoseconds(1),
+            executionClient: client,
+            accountCatalog: catalog,
+            requireAccountIdOnOrders: true);
+
+        engine.SubmitOrder(new SubmitOrderCommand
+        {
+            Request = new OrderRequest
+            {
+                InstrumentId = new InstrumentId("TXO-202612-18000-C"),
+                Side = OrderSide.Buy,
+                OrderType = OrderType.Limit,
+                Quantity = new Quantity(1),
+                LimitPrice = new Price(50),
+                StrategyId = new StrategyId("s1"),
+                AccountId = Acc,
+                ClientOrderId = new ClientOrderId("opt0001"),
+            },
+            CorrelationId = Guid.NewGuid(),
+            CommandTimestampNs = 1,
+        });
+
+        var order = cache.GetAllOrders().Single();
+        Assert.Equal(OrderStatus.PendingSubmit, order.Status);
+        Assert.Single(client.Submits);
+        Assert.StartsWith("TXO", client.Submits[0].InstrumentId.Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void REQ013_AC05_Stock_routing_rejects_mismatched_account()
     {
         var cache = new TradingCache();
@@ -224,6 +300,20 @@ public sealed class ExecutionEngineModifyTests
         public Task QueryPositionsAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task QueryAccountAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
+
+    private static AccountBindingCatalog StockOptionCatalog(IReadOnlyList<AssetClass> allowed) =>
+        new(
+        [
+            new TradingAccountBinding
+            {
+                AccountId = Acc,
+                DisplayName = "Multi",
+                ExecutionClientId = new BrokerClientId("fubon"),
+                DataClientId = new BrokerClientId("fubon"),
+                AllowedAssetClasses = allowed,
+            },
+        ],
+        []);
 
     private sealed class InMemoryRoutingBook : IOrderExecutionRoutingBook
     {

@@ -281,43 +281,54 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private void ModifyFutOpt(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
     {
         var brokerResult = handle.FutOpt!;
-        FutOptOrderResponse? lastResponse = null;
-        if (modification.NewLimitPrice is { } newPrice)
-        {
-            var priceString = newPrice.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var modifyObj = _sdk.FutOpt.MakeModifyPriceObj(brokerResult, priceString, null);
-            lastResponse = _sdk.FutOpt.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
-            if (lastResponse.data is not null)
-            {
-                _book.RememberFutOpt(orderId, new ClientOrderId(lastResponse.data.userDef ?? string.Empty), lastResponse.data);
-            }
-        }
+        var wantsPrice = modification.NewLimitPrice is not null;
+        var wantsQty = modification.NewQuantity is not null;
+        if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
+                wantsPrice,
+                () =>
+                {
+                    var priceString = modification.NewLimitPrice!.Value.Value.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    var modifyObj = _sdk.FutOpt.MakeModifyPriceObj(brokerResult, priceString, null);
+                    var response = _sdk.FutOpt.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberFutOpt(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
 
-        if (modification.NewQuantity is { } newQty)
-        {
-            var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, (long)newQty.Value);
-            lastResponse = _sdk.FutOpt.ModifyLot(_sdk.Account, modifyLot, unblock: false);
-            if (lastResponse.data is not null)
-            {
-                _book.RememberFutOpt(orderId, new ClientOrderId(lastResponse.data.userDef ?? string.Empty), lastResponse.data);
-            }
-        }
+                    return response;
+                },
+                wantsQty,
+                () =>
+                {
+                    var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
+                    var response = _sdk.FutOpt.ModifyLot(_sdk.Account, modifyLot, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberFutOpt(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
 
-        if (lastResponse is null)
+                    return response;
+                },
+                static response => response.isSuccess && response.data is not null,
+                out var lastResponse,
+                out var failureMessage))
         {
-            _postIngress(new BrokerModifyFailedIngress(orderId, "No modification fields were applied."));
-            return;
-        }
-
-        if (!lastResponse.isSuccess || lastResponse.data is null)
-        {
-            _postIngress(new BrokerModifyFailedIngress(orderId, lastResponse.message));
+            _postIngress(new BrokerModifyFailedIngress(
+                orderId,
+                lastResponse is null ? failureMessage : lastResponse.message ?? failureMessage));
             return;
         }
 
         _postIngress(new BrokerModifySucceededIngress(orderId, modification));
         _publisher.PublishStatus(
-            lastResponse.data.status ?? 0,
+            lastResponse!.data!.status ?? 0,
             orderId,
             OrderStatus.PendingUpdate,
             lastResponse.data.filledLot ?? 0,
@@ -327,37 +338,48 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private void ModifyStock(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
     {
         var brokerResult = handle.Stock!;
-        OrderResponse? lastResponse = null;
-        if (modification.NewLimitPrice is { } newPrice)
-        {
-            var priceString = newPrice.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var modifyObj = _sdk.Stock.MakeModifyPriceObj(brokerResult, priceString, null);
-            lastResponse = _sdk.Stock.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
-            if (lastResponse.data is not null)
-            {
-                _book.RememberStock(orderId, new ClientOrderId(lastResponse.data.userDef ?? string.Empty), lastResponse.data);
-            }
-        }
+        var wantsPrice = modification.NewLimitPrice is not null;
+        var wantsQty = modification.NewQuantity is not null;
+        if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
+                wantsPrice,
+                () =>
+                {
+                    var priceString = modification.NewLimitPrice!.Value.Value.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    var modifyObj = _sdk.Stock.MakeModifyPriceObj(brokerResult, priceString, null);
+                    var response = _sdk.Stock.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberStock(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
 
-        if (modification.NewQuantity is { } newQty)
-        {
-            var modifyQty = _sdk.Stock.MakeModifyQuantityObj(brokerResult, (long)newQty.Value);
-            lastResponse = _sdk.Stock.ModifyQuantity(_sdk.Account, modifyQty, unblock: false);
-            if (lastResponse.data is not null)
-            {
-                _book.RememberStock(orderId, new ClientOrderId(lastResponse.data.userDef ?? string.Empty), lastResponse.data);
-            }
-        }
+                    return response;
+                },
+                wantsQty,
+                () =>
+                {
+                    var modifyQty = _sdk.Stock.MakeModifyQuantityObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
+                    var response = _sdk.Stock.ModifyQuantity(_sdk.Account, modifyQty, unblock: false);
+                    if (response.data is not null)
+                    {
+                        _book.RememberStock(
+                            orderId,
+                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            response.data);
+                    }
 
-        if (lastResponse is null)
+                    return response;
+                },
+                static response => response.isSuccess && response.data is not null,
+                out var lastResponse,
+                out var failureMessage))
         {
-            _postIngress(new BrokerModifyFailedIngress(orderId, "No modification fields were applied."));
-            return;
-        }
-
-        if (!lastResponse.isSuccess || lastResponse.data is null)
-        {
-            _postIngress(new BrokerModifyFailedIngress(orderId, lastResponse.message));
+            _postIngress(new BrokerModifyFailedIngress(
+                orderId,
+                lastResponse is null ? failureMessage : lastResponse.message ?? failureMessage));
             return;
         }
 

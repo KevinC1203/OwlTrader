@@ -49,30 +49,19 @@ public static class PositionReconciliationService
         ArgumentNullException.ThrowIfNull(brokerLines);
         ArgumentNullException.ThrowIfNull(inFlightOrders);
 
+        var brokerNet = AggregateSignedLots(brokerLines);
         var spreadReports = new List<SpreadLegReconciliationReport>();
         foreach (var line in brokerLines)
         {
             if (line.IsSpread && line.SpreadLegs is { Count: > 0 } legs)
             {
-                var detail = DescribeSpreadLegs(legs, localSignedLotsByInstrument);
+                var detail = DescribeSpreadLegs(legs, localSignedLotsByInstrument, brokerNet);
                 var matched = legs.All(leg =>
                     localSignedLotsByInstrument.TryGetValue(leg.InstrumentId, out var local)
-                    && local == leg.SignedLots);
+                    && local == brokerNet.GetValueOrDefault(leg.InstrumentId));
                 spreadReports.Add(new SpreadLegReconciliationReport(line.InstrumentId, matched, detail));
             }
         }
-
-        var spreadMismatchEarly = spreadReports.FirstOrDefault(r => !r.IsMatched);
-        if (spreadMismatchEarly is not null)
-        {
-            return new(
-                false,
-                true,
-                $"Spread leg mismatch for {spreadMismatchEarly.SpreadKey.Value}: {spreadMismatchEarly.Detail}",
-                spreadReports);
-        }
-
-        var brokerNet = AggregateSignedLots(brokerLines);
         var instruments = localSignedLotsByInstrument.Keys
             .Concat(brokerNet.Keys)
             .Distinct()
@@ -104,12 +93,14 @@ public static class PositionReconciliationService
 
     private static string DescribeSpreadLegs(
         IReadOnlyList<BrokerSpreadLeg> legs,
-        IReadOnlyDictionary<InstrumentId, decimal> localSignedLotsByInstrument)
+        IReadOnlyDictionary<InstrumentId, decimal> localSignedLotsByInstrument,
+        IReadOnlyDictionary<InstrumentId, decimal> brokerNetByInstrument)
     {
         var parts = legs.Select(leg =>
         {
             localSignedLotsByInstrument.TryGetValue(leg.InstrumentId, out var local);
-            return $"{leg.InstrumentId.Value}: broker {leg.SignedLots}, local {local}";
+            brokerNetByInstrument.TryGetValue(leg.InstrumentId, out var brokerNet);
+            return $"{leg.InstrumentId.Value}: broker net {brokerNet}, spread leg {leg.SignedLots}, local {local}";
         });
         return string.Join("; ", parts);
     }

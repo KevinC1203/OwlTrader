@@ -513,6 +513,8 @@ export function mountChartTradingUi(
     const unit = quantityUnitLabel(row.symbol);
     modifyBackdrop = document.createElement('div');
     modifyBackdrop.className = 'owl-modify-backdrop';
+    modifyBackdrop.dataset.originalQty = String(row.qty);
+    modifyBackdrop.dataset.originalPrice = row.price !== undefined ? String(row.price) : '';
     modifyBackdrop.innerHTML = `
       <div class="owl-modify-dialog" role="dialog" aria-label="改單">
         <header class="owl-modify-dialog__header">
@@ -549,14 +551,28 @@ export function mountChartTradingUi(
     const msg = backdrop.querySelector('.owl-modify-dialog__msg') as HTMLElement;
     const priceRaw = (backdrop.querySelector('#owl-mod-price') as HTMLInputElement).value;
     const qtyRaw = (backdrop.querySelector('#owl-mod-qty') as HTMLInputElement).value;
-    const price = priceRaw ? Number(priceRaw) : undefined;
-    const quantity = qtyRaw ? Number(qtyRaw) : undefined;
+    const originalQty = Number(backdrop.dataset.originalQty ?? '');
+    const originalPriceRaw = backdrop.dataset.originalPrice ?? '';
+    const originalPrice = originalPriceRaw ? Number(originalPriceRaw) : undefined;
+    const parsedPrice = priceRaw ? Number(priceRaw) : undefined;
+    const parsedQty = qtyRaw ? Number(qtyRaw) : undefined;
+    const price =
+      parsedPrice !== undefined && parsedPrice !== originalPrice ? parsedPrice : undefined;
+    const quantity =
+      parsedQty !== undefined && Number.isFinite(originalQty) && parsedQty !== originalQty
+        ? parsedQty
+        : undefined;
     if (price === undefined && quantity === undefined) {
       msg.className = 'owl-modify-dialog__msg owl-error';
       msg.textContent = '請輸入新價格或新數量';
       return;
     }
-  try {
+    if (price !== undefined && price <= 0) {
+      msg.className = 'owl-modify-dialog__msg owl-error';
+      msg.textContent = '限價必須大於 0';
+      return;
+    }
+    try {
       await orderFeed.modify(orderId, { price, quantity });
       msg.className = 'owl-modify-dialog__msg owl-ok';
       msg.textContent = '改單已送出';
@@ -762,24 +778,6 @@ function injectDockStyles(): void {
     PANEL_DOCK_CSS +
     `
 .owl-order-actions { display: flex; gap: 4px; flex-wrap: wrap; }
-.owl-modify-backdrop {
-  position: fixed; inset: 0; z-index: 10000;
-  display: grid; place-items: center;
-  background: rgba(0,0,0,.55);
-}
-.owl-modify-dialog {
-  width: min(360px, 92vw);
-  background: #14171c; color: #e8eaed;
-  border: 1px solid #2a2f38; border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0,0,0,.45);
-  padding: 14px 16px 12px;
-}
-.owl-modify-dialog__header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.owl-modify-dialog__close { font-size: 1.25rem; line-height: 1; padding: 0 6px; }
-.owl-modify-dialog__body { display: grid; gap: 8px; }
-.owl-modify-dialog__footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.owl-modify-dialog__hint { margin: 0; font-size: 12px; }
-.owl-modify-dialog__msg { margin: 8px 0 0; min-height: 1.2em; font-size: 13px; }
 `;
   document.head.append(style);
 }
