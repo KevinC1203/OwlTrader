@@ -1069,11 +1069,11 @@ body,
 }
 
 .owl-side-buy {
-  color: var(--oac-buy, var(--oac-up, #26a69a));
+  color: var(--oac-buy, #26a69a);
 }
 
 .owl-side-sell {
-  color: var(--oac-sell, var(--oac-down, #ef5350));
+  color: var(--oac-sell, #ef5350);
 }
 
 .owl-btn-compact {
@@ -1130,16 +1130,33 @@ body,
   gap: 6px;
 }
 
-.owl-order-entry__side[aria-pressed='true'].owl-side-buy {
-  background: color-mix(in srgb, var(--oac-buy, var(--oac-up, #26a69a)) 22%, var(--oac-elev, #222833));
-  border-color: var(--oac-buy, var(--oac-up, #26a69a));
-  color: var(--oac-buy, var(--oac-up, #26a69a));
+/* Beat OpenAlgo `.oac-widget .oac-btn[aria-pressed="true"]` (injected after shell.css). */
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-buy,
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-buy {
+  color: var(--oac-buy, #26a69a);
+  border-color: var(--oac-bd, #343b48);
+  background: var(--oac-elev, #222833);
 }
 
-.owl-order-entry__side[aria-pressed='true'].owl-side-sell {
-  background: color-mix(in srgb, var(--oac-sell, var(--oac-down, #ef5350)) 22%, var(--oac-elev, #222833));
-  border-color: var(--oac-sell, var(--oac-down, #ef5350));
-  color: var(--oac-sell, var(--oac-down, #ef5350));
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-sell,
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-sell {
+  color: var(--oac-sell, #ef5350);
+  border-color: var(--oac-bd, #343b48);
+  background: var(--oac-elev, #222833);
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-buy[aria-pressed='true'],
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-buy[aria-pressed='true'] {
+  color: #fff;
+  border-color: var(--oac-buy, #26a69a);
+  background: var(--oac-buy, #26a69a);
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-sell[aria-pressed='true'],
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-sell[aria-pressed='true'] {
+  color: #fff;
+  border-color: var(--oac-sell, #ef5350);
+  background: var(--oac-sell, #ef5350);
 }
 
 .owl-order-entry__grid {
@@ -1167,24 +1184,26 @@ body,
   border-width: 1px;
 }
 
-.owl-order-entry__submit.owl-side-buy {
-  background: var(--oac-buy, var(--oac-up, #26a69a));
-  border-color: var(--oac-buy, var(--oac-up, #26a69a));
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled),
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled) {
+  background: var(--oac-buy, #26a69a);
+  border-color: var(--oac-buy, #26a69a);
   color: #fff;
 }
 
-.owl-order-entry__submit.owl-side-sell {
-  background: var(--oac-sell, var(--oac-down, #ef5350));
-  border-color: var(--oac-sell, var(--oac-down, #ef5350));
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled),
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled) {
+  background: var(--oac-sell, #ef5350);
+  border-color: var(--oac-sell, #ef5350);
   color: #fff;
 }
 
-.owl-order-entry__submit.owl-side-buy:hover:not(:disabled) {
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled):hover,
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled):hover,
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled):hover,
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled):hover {
   filter: brightness(1.06);
-}
-
-.owl-order-entry__submit.owl-side-sell:hover:not(:disabled) {
-  filter: brightness(1.06);
+  color: #fff;
 }
 
 .owl-order-entry__disabled {

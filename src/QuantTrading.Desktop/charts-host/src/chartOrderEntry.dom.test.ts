@@ -4,10 +4,24 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { darkTheme } from 'openalgo-charts';
+import { injectWidgetStyles, WIDGET_COMPONENT_CSS, applyTokens, widgetTokens } from 'openalgo-charts/widget';
 import { CHART_BUY_SELL_COLORS } from './chartOrderEntryModel';
 import { mountChartTradingUi } from './chartTradingUi';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function expectCssColor(actual: string, hex: string): void {
+  const normalized = actual.trim().toLowerCase();
+  expect([hex.toLowerCase(), hexRgb(hex).toLowerCase()]).toContain(normalized);
+}
+
+function hexRgb(hex: string): string {
+  const h = hex.replace('#', '');
+  const r = Number.parseInt(h.slice(0, 2), 16);
+  const g = Number.parseInt(h.slice(2, 4), 16);
+  const b = Number.parseInt(h.slice(4, 6), 16);
+  return `rgb(${r}, ${g}, ${b})`;
+}
 
 vi.mock('./strategyListPanel', () => ({
   mountStrategyListPanel: () => ({ destroy: () => {} }),
@@ -55,8 +69,57 @@ describe('chartOrderEntry DOM', () => {
     const css = readFileSync(resolve(__dirname, 'shell.css'), 'utf8');
     expect(css).toContain('var(--oac-buy');
     expect(css).toContain('var(--oac-sell');
+    expect(css).toContain('#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-buy[aria-pressed');
+    expect(css).toContain('#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled)');
     expect(CHART_BUY_SELL_COLORS.buy).toBe(darkTheme.buy);
     expect(CHART_BUY_SELL_COLORS.sell).toBe(darkTheme.sell);
+  });
+
+  it('REQ011_AC12_OrderEntry_BuySellColors_BeatInjectedWidgetCss', async () => {
+    const shellCss = readFileSync(resolve(__dirname, 'shell.css'), 'utf8');
+    const shell = document.createElement('div');
+    shell.id = 'shell';
+    shell.className = 'oac-widget owl-shell';
+    document.body.append(shell);
+
+    const shellStyle = document.createElement('style');
+    shellStyle.textContent = shellCss;
+    document.head.append(shellStyle);
+    injectWidgetStyles(document, WIDGET_COMPONENT_CSS);
+    applyTokens(shell, widgetTokens(darkTheme, 'dark'));
+
+    const workspace = document.createElement('div');
+    const chartHost = document.createElement('div');
+    shell.append(workspace);
+    workspace.append(chartHost);
+
+    const handle = mountChartTradingUi(workspace, chartHost, {
+      getSymbol: () => 'TX-202612',
+      getDisplayName: () => '',
+      getExchange: () => 'TAIFEX',
+      getAccountId: () => 'acct-1',
+      getTickSize: () => 1,
+    });
+
+    await handle.refreshSnapshot();
+    await vi.waitFor(() => document.querySelector('.owl-order-entry__side.owl-side-buy'));
+
+    const buyBtn = document.querySelector('.owl-order-entry__side.owl-side-buy') as HTMLButtonElement;
+    const sellBtn = document.querySelector('.owl-order-entry__side.owl-side-sell') as HTMLButtonElement;
+    const submit = document.querySelector('.owl-order-entry__submit') as HTMLButtonElement;
+
+    buyBtn.click();
+    expectCssColor(getComputedStyle(buyBtn).backgroundColor, darkTheme.buy);
+    expectCssColor(getComputedStyle(submit).backgroundColor, darkTheme.buy);
+    expect(['#ffffff', '#fff', 'rgb(255, 255, 255)']).toContain(getComputedStyle(submit).color.toLowerCase());
+
+    sellBtn.click();
+    expectCssColor(getComputedStyle(sellBtn).backgroundColor, darkTheme.sell);
+    expectCssColor(getComputedStyle(submit).backgroundColor, darkTheme.sell);
+
+    handle.destroy();
+    shell.remove();
+    shellStyle.remove();
   });
 
   it('REQ011_AC09_OrderEntry_UsesSelectsForTypeTifSessionAndOrderType', async () => {

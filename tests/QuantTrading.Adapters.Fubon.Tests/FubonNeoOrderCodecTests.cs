@@ -1,4 +1,5 @@
 using FubonNeo.Sdk;
+using QuantTrading.Abstractions;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
@@ -41,6 +42,21 @@ public sealed class FubonNeoOrderCodecTests
         Assert.Equal("Auto", order.Tags[FubonOrderTags.SessionOverride]);
         Assert.Equal(DomainTimeInForce.Day, order.TimeInForce);
         Assert.Equal(new Price(21000m), order.LimitPrice);
+
+        var specs = new BrokerSymbolOnlySpecs("TXF202612");
+        var futOpt = new FutOptFunctions(IntPtr.Zero);
+        var broker = FubonNeoOrderCodec.ToFutOptOrder(
+            order,
+            futOpt,
+            specs,
+            () => new DateTime(2026, 12, 10, 10, 0, 0));
+
+        Assert.Equal(BsAction.Buy, broker.buySell);
+        Assert.Equal(FutOptPriceType.Limit, broker.priceType);
+        Assert.Equal(FubonNeo.Sdk.TimeInForce.Rod, broker.timeInForce);
+        Assert.Equal(FutOptOrderType.Close, broker.orderType);
+        Assert.Equal("21000", broker.price);
+        Assert.Equal("Mchart0001", broker.userDef);
     }
 
     [Fact]
@@ -100,5 +116,20 @@ public sealed class FubonNeoOrderCodecTests
         }
 
         return tags;
+    }
+
+    private sealed class BrokerSymbolOnlySpecs : IInstrumentSpecificationSource
+    {
+        private readonly string _symbol;
+
+        public BrokerSymbolOnlySpecs(string symbol) => _symbol = symbol;
+
+        public InstrumentSpecificationValidation ValidateOrder(
+            OrderRequest request,
+            TradingSessionKind sessionKind,
+            bool requireVerifiedProducts) =>
+            InstrumentSpecificationValidation.Accept();
+
+        public string? TryGetBrokerOrderSymbol(InstrumentId instrumentId) => _symbol;
     }
 }
