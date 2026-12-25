@@ -132,10 +132,7 @@ public sealed class BarModeIntrabarFillTests
                 return;
             }
 
-            if (BarsSinceEntry == 0)
-            {
-                SetStopLoss(StopPoints);
-            }
+            SetStopLoss(StopPoints);
         }
     }
 
