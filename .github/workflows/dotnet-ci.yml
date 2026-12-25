@@ -68,12 +68,7 @@ jobs:
           npm run build
 
       - name: Prepare Fubon Neo SDK feed
-        run: |
-          mkdir -p packages/nuget
-          if [ ! -f packages/nuget/FubonNeo.2.5.0.nupkg ]; then
-            curl -fsSL -o /tmp/FubonNeo.zip "https://www.fbs.com.tw/TradeAPI_SDK/fubon_binary/FubonNeo.2.5.0.nupkg.zip"
-            unzip -j /tmp/FubonNeo.zip -d packages/nuget
-          fi
+        run: bash scripts/ci/prepare-fubon-nuget-feed.sh
 
       - name: Restore
         run: dotnet restore QuantTrading.sln
@@ -116,12 +111,7 @@ jobs:
           npm run build
 
       - name: Prepare Fubon Neo SDK feed
-        run: |
-          mkdir -p packages/nuget
-          if [ ! -f packages/nuget/FubonNeo.2.5.0.nupkg ]; then
-            curl -fsSL -o /tmp/FubonNeo.zip "https://www.fbs.com.tw/TradeAPI_SDK/fubon_binary/FubonNeo.2.5.0.nupkg.zip"
-            unzip -j /tmp/FubonNeo.zip -d packages/nuget
-          fi
+        run: bash scripts/ci/prepare-fubon-nuget-feed.sh
 
       - name: Restore
         run: dotnet restore QuantTrading.sln

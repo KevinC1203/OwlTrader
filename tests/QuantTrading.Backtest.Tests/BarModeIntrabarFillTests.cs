@@ -21,7 +21,7 @@ public sealed class BarModeIntrabarFillTests
             StrategyOrderExecutionStyle.Stop,
             102m,
             ActivatesNextBar: false);
-        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slip: 0.25m, out var price));
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
         Assert.Equal(102.25m, price);
     }
 
@@ -36,7 +36,7 @@ public sealed class BarModeIntrabarFillTests
             bar.EndTimestamp,
             StrategyOrderExecutionStyle.Stop,
             102m);
-        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slip: 0.25m, out var price));
+        Assert.True(BarModeIntrabarFillMatcher.TryFill(intent, bar, slippagePricePoints: 0.25m, out var price));
         Assert.Equal(103.25m, price);
     }
 
