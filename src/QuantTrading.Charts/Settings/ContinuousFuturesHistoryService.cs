@@ -101,7 +101,7 @@ public static class ContinuousFuturesHistoryService
 
         var rangeStart = TaipeiMidnightNs(DateOnly.Parse(request.FromTaipei));
         var rangeEnd = TaipeiMidnightNs(DateOnly.Parse(request.ToTaipei).AddDays(1));
-        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd);
+        var segments = resolver.GetSegmentsCoveringRange(symbol, rangeStart, rangeEnd, request.Session);
         var results = new List<ContinuousBackfillSegmentResult>();
         var totalRows = 0;
         var succeeded = 0;

@@ -34,7 +34,11 @@ public sealed class ContinuousBarStitcher
                 .ConfigureAwait(false);
         }
 
-        var segments = _resolver.GetSegmentsCoveringRange(symbolDef, startInclusive, endExclusive);
+        var segments = _resolver.GetSegmentsCoveringRange(
+            symbolDef,
+            startInclusive,
+            endExclusive,
+            config.Session);
         var root = symbolDef.ContinuousConfig.RootSymbol;
         var mode = symbolDef.ContinuousConfig.BackAdjustmentMode;
         var stitched = new List<Bar>();

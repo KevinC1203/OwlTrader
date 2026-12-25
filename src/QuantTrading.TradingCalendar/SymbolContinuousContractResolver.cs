@@ -47,7 +47,8 @@ public sealed class SymbolContinuousContractResolver
     public IReadOnlyList<ContinuousContractSegment> GetSegmentsCoveringRange(
         SymbolDefinition symbol,
         UtcNanoseconds rangeStartInclusive,
-        UtcNanoseconds rangeEndExclusive)
+        UtcNanoseconds rangeEndExclusive,
+        string? stitchSession = null)
     {
         if (!symbol.IsContinuous || symbol.ContinuousConfig is null)
         {
@@ -65,8 +66,8 @@ public sealed class SymbolContinuousContractResolver
             var row = contracts[i];
             var prevRollover = i == 0
                 ? new UtcNanoseconds(0)
-                : RolloverToUtcNanoseconds(contracts[i - 1], config, tz);
-            var thisRollover = RolloverToUtcNanoseconds(row, config, tz);
+                : StitchHandoffUtc(symbol, contracts[i - 1], stitchSession);
+            var thisRollover = StitchHandoffUtc(symbol, row, stitchSession);
             var segmentStart = MaxUtc(prevRollover, rangeStartInclusive);
             var segmentEnd = MinUtc(thisRollover, rangeEndExclusive);
             if (segmentStart.Value >= segmentEnd.Value)
@@ -319,6 +320,28 @@ public sealed class SymbolContinuousContractResolver
         var dto = DateTimeOffset.FromUnixTimeMilliseconds(utc.Value / 1_000_000L);
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(dto, tz).DateTime).Year;
     }
+
+    private UtcNanoseconds StitchHandoffUtc(
+        SymbolDefinition symbol,
+        ContractScheduleRow outgoingContract,
+        string? stitchSession)
+    {
+        var config = symbol.ContinuousConfig!;
+        if (IsTaifexStitchHandoff(symbol))
+        {
+            var session = string.IsNullOrWhiteSpace(stitchSession) ? "both" : stitchSession;
+            return TaifexContinuousRolloverHandoff.ComputeStitchHandoffUtc(
+                outgoingContract.RolloverTradingDay,
+                symbol,
+                session,
+                _holidays);
+        }
+
+        return RolloverToUtcNanoseconds(outgoingContract, config, ResolveTimeZone(symbol.SessionTimeZone));
+    }
+
+    private static bool IsTaifexStitchHandoff(SymbolDefinition symbol) =>
+        string.Equals(symbol.Exchange, "TAIFEX", StringComparison.OrdinalIgnoreCase);
 
     private static UtcNanoseconds RolloverToUtcNanoseconds(
         ContractScheduleRow contract,
