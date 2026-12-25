@@ -20,6 +20,12 @@ public static class TaipeiSessionBarFilter
 
     private static bool MatchesSession(Bar bar, string mode)
     {
+        if (string.Equals(bar.BarType.Value, "1d", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(bar.BarType.Value, "1w", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         var local = TimeZoneInfo.ConvertTimeFromUtc(
             DateTimeOffset.FromUnixTimeSeconds(bar.StartTimestamp.Value / 1_000_000_000L).UtcDateTime,
             Taipei);

@@ -38,4 +38,20 @@ public sealed class ChartBarMapperTests
     {
         Assert.Equal("1d", ChartBarMapper.IntervalToBarType("1d").Value);
     }
+
+    [Fact]
+    public void REQ_Wave1_AC04_IntervalToBarType_SupportsWeeklyWithoutThrow()
+    {
+        Assert.Equal("1w", ChartBarMapper.IntervalToBarType("1w").Value);
+    }
+
+    [Theory]
+    [InlineData("5m")]
+    [InlineData("15m")]
+    [InlineData("1h")]
+    public void REQ_Wave1_AC05_TryParseInterval_AcceptsChartIntervals(string interval)
+    {
+        Assert.True(ChartBarMapper.TryParseInterval(interval, out var normalized));
+        Assert.Equal(interval, normalized);
+    }
 }

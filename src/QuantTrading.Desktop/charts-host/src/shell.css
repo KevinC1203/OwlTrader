@@ -64,6 +64,20 @@ body,
   display: none !important;
 }
 
+.owl-sys-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.owl-sys-tab[aria-pressed='true'] {
+  border-color: var(--oac-accent, #7aa2f7);
+}
+
+.owl-backtest-hub .owl-legacy-backtest {
+  margin-top: 1rem;
+}
+
 .owl-chart-toolbar {
   display: flex;
   gap: 12px;

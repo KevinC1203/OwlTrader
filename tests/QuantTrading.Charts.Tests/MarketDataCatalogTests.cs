@@ -119,6 +119,41 @@ public sealed class MarketDataCatalogTests
     }
 
     [Fact]
+    public async Task REQ_Wave1_LiveClosedMinuteBars_AreReadableFromParquet()
+    {
+        await using var harness = await Harness.CreateAsync();
+        harness.Catalog.Adopt(Future());
+        await harness.Service.SubscribeAsync("TXFA6", "regular", CancellationToken.None);
+        var day = DateOnly.Parse(harness.TradingDay);
+        var minuteOne = TaipeiLocalToNs(day.ToDateTime(new TimeOnly(9, 0)));
+        var minuteTwo = minuteOne + 60_000_000_000L;
+        harness.Gateway.PublishTrade(CreateTrade("TXFA6", minuteOne, 21000m));
+        harness.Gateway.PublishTrade(CreateTrade("TXFA6", minuteTwo, 21001m));
+        await Task.Delay(1_500);
+        var catalog = new ParquetDataCatalog(new DataCatalogOptions
+        {
+            RootDirectory = harness.CatalogRoot,
+            InstrumentsConfigPath = harness.InstrumentsPath,
+        });
+        var bars = new List<Bar>();
+        await foreach (var bar in catalog.ReadBarsAsync(
+            new BarQuery
+            {
+                InstrumentId = new InstrumentId("TXFA6"),
+                BarType = new BarType("1m"),
+                StartInclusive = new UtcNanoseconds(minuteOne),
+                EndExclusive = new UtcNanoseconds(minuteTwo + 60_000_000_000L),
+            },
+            CancellationToken.None))
+        {
+            bars.Add(bar);
+        }
+
+        Assert.NotEmpty(bars);
+        Assert.All(bars, b => Assert.True(b.IsClosed));
+    }
+
+    [Fact]
     public async Task REQ013_StockOrder_IsDeniedUntilApproved()
     {
         var trade = new ChartTradingService(new ThrowingTrading(), "TAIFEX")
@@ -290,6 +325,23 @@ public sealed class MarketDataCatalogTests
 
             throw new InvalidOperationException("Repository root not found.");
         }
+    }
+
+    private static TradeTick CreateTrade(string instrumentId, long eventNs, decimal price) =>
+        new()
+        {
+            InstrumentId = new InstrumentId(instrumentId),
+            Price = new Price(price),
+            Quantity = new Quantity(1m),
+            EventTimestamp = new UtcNanoseconds(eventNs),
+            ReceiveTimestamp = new UtcNanoseconds(eventNs),
+        };
+
+    private static long TaipeiLocalToNs(DateTime taipeiUnspecified)
+    {
+        var taipei = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Taipei Standard Time" : "Asia/Taipei");
+        var utc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(taipeiUnspecified, DateTimeKind.Unspecified), taipei);
+        return new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000L;
     }
 
     private sealed class ThrowingTrading : ITradingApplicationService

@@ -19,6 +19,7 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, LiveInstrumentState> _live = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<TradeTick> _pendingTicks = [];
+    private readonly List<Bar> _pendingClosedBars = [];
     private BackfillStatus _backfill = BackfillStatus.Idle;
     private Timer? _flushTimer;
 
@@ -55,12 +56,12 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     public async Task StartQuoteSessionAsync(FubonNeoConnectionOptions options, CancellationToken cancellationToken)
     {
         await _gateway.ConnectAsync(options, cancellationToken).ConfigureAwait(false);
-        _flushTimer ??= new Timer(_ => _ = FlushPendingTicksAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        _flushTimer ??= new Timer(_ => _ = FlushPendingAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     public async Task StopQuoteSessionAsync(CancellationToken cancellationToken)
     {
-        await FlushPendingTicksAsync().ConfigureAwait(false);
+        await FlushPendingAsync().ConfigureAwait(false);
         await _gateway.DisconnectAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -178,7 +179,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             return;
         }
 
-        var kind = string.Equals(interval, "1d", StringComparison.OrdinalIgnoreCase) ? "1d" : "1m";
+        var normalized = interval.Trim().ToLowerInvariant();
+        var kind = normalized is "1d" or "1w" ? "1d" : "1m";
         await BackfillAsync(
             new BackfillRequest
             {
@@ -214,7 +216,7 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _flushTimer?.Dispose();
-        await FlushPendingTicksAsync().ConfigureAwait(false);
+        await FlushPendingAsync().ConfigureAwait(false);
         await _gateway.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -363,38 +365,59 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 _live[trade.InstrumentId.Value] = state;
             }
 
-            state.LastMinute = ApplyMinute(state.LastMinute, trade);
-            state.LastDaily = ApplyDaily(state.LastDaily, trade);
+            if (TryRollMinute(state.LastMinute, trade, out var nextMinute, out var closedMinute))
+            {
+                _pendingClosedBars.Add(closedMinute);
+            }
+
+            state.LastMinute = nextMinute;
+            if (TryRollDaily(state.LastDaily, trade, out var nextDaily, out var closedDaily))
+            {
+                _pendingClosedBars.Add(closedDaily);
+            }
+
+            state.LastDaily = nextDaily;
             _pendingTicks.Add(trade);
             if (_pendingTicks.Count >= 50)
             {
-                var snapshot = _pendingTicks.ToList();
+                var tickSnapshot = _pendingTicks.ToList();
                 _pendingTicks.Clear();
-                _ = FlushTicksAsync(snapshot);
+                var barSnapshot = _pendingClosedBars.ToList();
+                _pendingClosedBars.Clear();
+                _ = FlushLiveAsync(tickSnapshot, barSnapshot);
             }
         }
     }
 
-    private Bar ApplyMinute(Bar? forming, TradeTick trade)
+    private static bool TryRollMinute(Bar? forming, TradeTick trade, out Bar next, out Bar closed)
     {
+        closed = null!;
         var start = trade.EventTimestamp.Value / 60_000_000_000L * 60_000_000_000L;
         var end = start + 60_000_000_000L;
         if (forming is null || forming.StartTimestamp.Value != start)
         {
-            return NewBar(trade, "1m", start, end);
+            if (forming is not null)
+            {
+                closed = forming with { IsClosed = true };
+            }
+
+            next = NewBar(trade, "1m", start, end);
+            return forming is not null;
         }
 
-        return forming with
+        next = forming with
         {
             High = new Price(Math.Max(forming.High.Value, trade.Price.Value)),
             Low = new Price(Math.Min(forming.Low.Value, trade.Price.Value)),
             Close = trade.Price,
             Volume = new Quantity(forming.Volume.Value + trade.Quantity.Value),
         };
+        return false;
     }
 
-    private Bar ApplyDaily(Bar? forming, TradeTick trade)
+    private bool TryRollDaily(Bar? forming, TradeTick trade, out Bar next, out Bar closed)
     {
+        closed = null!;
         var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
             DateTimeOffset.FromUnixTimeMilliseconds(trade.EventTimestamp.Value / 1_000_000L),
             Taipei).DateTime);
@@ -402,16 +425,23 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         var end = TaipeiMidnightNs(NextTradingDay(day));
         if (forming is null || forming.StartTimestamp.Value != start.Value)
         {
-            return NewBar(trade, "1d", start.Value, end.Value);
+            if (forming is not null)
+            {
+                closed = forming with { IsClosed = true };
+            }
+
+            next = NewBar(trade, "1d", start.Value, end.Value);
+            return forming is not null;
         }
 
-        return forming with
+        next = forming with
         {
             High = new Price(Math.Max(forming.High.Value, trade.Price.Value)),
             Low = new Price(Math.Min(forming.Low.Value, trade.Price.Value)),
             Close = trade.Price,
             Volume = new Quantity(forming.Volume.Value + trade.Quantity.Value),
         };
+        return false;
     }
 
     private static Bar NewBar(TradeTick trade, string barType, long start, long end) =>
@@ -430,21 +460,56 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             Source = "fubon-live",
         };
 
-    private async Task FlushPendingTicksAsync()
+    private async Task FlushPendingAsync()
     {
-        List<TradeTick> snapshot;
+        List<TradeTick> tickSnapshot;
+        List<Bar> barSnapshot;
         lock (_gate)
         {
-            if (_pendingTicks.Count == 0)
+            if (_pendingTicks.Count == 0 && _pendingClosedBars.Count == 0)
             {
                 return;
             }
 
-            snapshot = _pendingTicks.ToList();
+            tickSnapshot = _pendingTicks.ToList();
             _pendingTicks.Clear();
+            barSnapshot = _pendingClosedBars.ToList();
+            _pendingClosedBars.Clear();
         }
 
-        await FlushTicksAsync(snapshot).ConfigureAwait(false);
+        await FlushLiveAsync(tickSnapshot, barSnapshot).ConfigureAwait(false);
+    }
+
+    private async Task FlushLiveAsync(IReadOnlyList<TradeTick> ticks, IReadOnlyList<Bar> bars)
+    {
+        if (ticks.Count > 0)
+        {
+            await FlushTicksAsync(ticks).ConfigureAwait(false);
+        }
+
+        if (bars.Count > 0)
+        {
+            await FlushClosedBarsAsync(bars).ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushClosedBarsAsync(IReadOnlyList<Bar> bars)
+    {
+        foreach (var group in bars.GroupBy(b => (b.InstrumentId.Value, b.BarType.Value)))
+        {
+            var closed = group.Where(b => b.IsClosed).ToList();
+            if (closed.Count == 0)
+            {
+                continue;
+            }
+
+            await _catalog.MergeBarsAsync(
+                closed,
+                new InstrumentId(group.Key.Item1),
+                new BarType(group.Key.Item2),
+                "fubon-live",
+                CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private async Task FlushTicksAsync(IReadOnlyList<TradeTick> ticks)

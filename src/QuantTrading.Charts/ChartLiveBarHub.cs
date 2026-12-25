@@ -3,22 +3,29 @@ namespace QuantTrading.Charts;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
+using QuantTrading.Backtest.BarHistorical;
+using QuantTrading.DataEngine;
+using QuantTrading.TradingCalendar;
 
 public sealed class ChartLiveBarHub : IAsyncDisposable
 {
     private readonly Func<QuantTrading.Abstractions.ITradingKernel?> _kernelAccessor;
     private readonly Func<QuantTrading.Domain.InstrumentId, QuantTrading.Domain.BarType, QuantTrading.Domain.Bar?>? _quoteBars;
+    private readonly TaifexHolidayCalendar? _holidays;
     private readonly ConcurrentDictionary<string, ChannelWriter<byte[]>> _subscribers = new();
     private readonly ConcurrentDictionary<string, string> _lastSerialized = new();
+    private readonly ConcurrentDictionary<string, ChartLiveBarCoalescer.LiveIntervalBucket?> _liveBuckets = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _pumpTask;
 
     public ChartLiveBarHub(
         Func<QuantTrading.Abstractions.ITradingKernel?> kernelAccessor,
-        Func<QuantTrading.Domain.InstrumentId, QuantTrading.Domain.BarType, QuantTrading.Domain.Bar?>? quoteBars = null)
+        Func<QuantTrading.Domain.InstrumentId, QuantTrading.Domain.BarType, QuantTrading.Domain.Bar?>? quoteBars = null,
+        TaifexHolidayCalendar? holidays = null)
     {
         _kernelAccessor = kernelAccessor;
         _quoteBars = quoteBars;
+        _holidays = holidays;
     }
 
     public void Start() =>
@@ -37,6 +44,7 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
         {
             _subscribers.TryRemove(key, out _);
             _lastSerialized.TryRemove(key, out _);
+            _liveBuckets.TryRemove(key, out _);
             channel.Writer.TryComplete();
         });
 
@@ -70,19 +78,26 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
 
                         var symbol = parts[0];
                         var interval = parts[2];
-                        QuantTrading.Domain.BarType barType;
-                        try
-                        {
-                            barType = ChartBarMapper.IntervalToBarType(interval);
-                        }
-                        catch
+                        if (!ChartBarMapper.TryParseInterval(interval, out _))
                         {
                             continue;
                         }
 
                         var instrumentId = new QuantTrading.Domain.InstrumentId(symbol);
-                        var bar = kernel?.MarketData.GetLastBar(instrumentId, barType)
-                            ?? _quoteBars?.Invoke(instrumentId, barType);
+                        var minuteBar = kernel?.MarketData.GetLastBar(instrumentId, BarAggregation.OneMinute)
+                            ?? _quoteBars?.Invoke(instrumentId, BarAggregation.OneMinute);
+                        var dailyBar = kernel?.MarketData.GetLastBar(instrumentId, BarAggregation.OneDay)
+                            ?? _quoteBars?.Invoke(instrumentId, BarAggregation.OneDay);
+                        var session = "both";
+                        _liveBuckets.TryGetValue(key, out var bucketState);
+                        var bar = ChartLiveBarCoalescer.SelectLiveBar(
+                            minuteBar,
+                            dailyBar,
+                            interval,
+                            session,
+                            _holidays,
+                            ref bucketState);
+                        _liveBuckets[key] = bucketState;
                         if (bar is null)
                         {
                             continue;
@@ -118,7 +133,7 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
     }
 
     private static string SubscriptionKey(string symbol, string exchange, string interval) =>
-        $"{symbol.ToUpperInvariant()}|{exchange.ToUpperInvariant()}|{interval}";
+        $"{symbol.ToUpperInvariant()}|{exchange.ToUpperInvariant()}|{interval.Trim().ToLowerInvariant()}";
 
     private static object SerializeBar(ChartBarDto dto) =>
         new
@@ -152,6 +167,7 @@ public sealed class ChartLiveBarHub : IAsyncDisposable
 
         _subscribers.Clear();
         _lastSerialized.Clear();
+        _liveBuckets.Clear();
         _cts.Dispose();
     }
 
