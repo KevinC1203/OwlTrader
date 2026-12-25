@@ -1,5 +1,7 @@
 import { getJson, sendJson } from './settingsApi';
 
+export const TEMPLATE_PLACEHOLDER_ID = '';
+
 export const TEMPLATE_EMA_CROSS_MINIMAL = `public sealed class EmaCrossMinimal : StrategyBase
 {
     [Param] public int Fast { get; set; } = 9;
@@ -13,8 +15,8 @@ export const TEMPLATE_EMA_CROSS_MINIMAL = `public sealed class EmaCrossMinimal :
         if (Data1.Count < Slow + 2) return;
         var fast = EMA(Close, Fast);
         var slow = EMA(Close, Slow);
-        if (CrossOver(fast, slow)) { Buy(OrderQty); ExitAll(); }
-        else if (CrossUnder(fast, slow)) { SellShort(OrderQty); ExitAll(); }
+        if (CrossOver(fast, slow)) { Buy(OrderQty); ExitShort(); }
+        else if (CrossUnder(fast, slow)) { SellShort(OrderQty); ExitLong(); }
     }
 }
 `;
@@ -34,16 +36,16 @@ public sealed class TxTrendAtrStrategy : StrategyBase
 
     protected override void OnBarUpdate()
     {
-        if (FastEmaLength >= SlowEmaLength || Data1.Count < SlowEmaLength + 2) return;
+        if (FastEmaLength >= SlowEmaLength || Data1.Count < System.Math.Max(SlowEmaLength, AtrLength) + 2) return;
         var fast = EMA(Close, FastEmaLength);
         var slow = EMA(Close, SlowEmaLength);
         var atr = ATR(AtrLength);
+        if (atr > 0) { SetStopLoss(StopLossAtr * atr); SetProfitTarget(TakeProfitAtr * atr); }
         if (MarketPosition != 0)
         {
-            if (atr > 0) { SetStopLoss(StopLossAtr * atr); SetProfitTarget(TakeProfitAtr * atr); }
             if (BarsSinceEntry >= MaxHoldBars) { ExitAll("time-exit"); return; }
             if (MarketPosition > 0 && CrossUnder(fast, slow)) SellShort(OrderQty, "reversal");
-            if (MarketPosition < 0 && CrossOver(fast, slow)) Buy(OrderQty, "reversal");
+            else if (MarketPosition < 0 && CrossOver(fast, slow)) Buy(OrderQty, "reversal");
             return;
         }
         if (atr <= 0) return;
@@ -53,12 +55,39 @@ public sealed class TxTrendAtrStrategy : StrategyBase
 }
 `;
 
-export const STRATEGY_SCRIPT_TEMPLATES: Array<{ id: string; label: string; source: string }> = [
-  { id: 'ema-cross', label: '均線交叉（極簡版）', source: TEMPLATE_EMA_CROSS_MINIMAL },
-  { id: 'tx-trend-atr', label: '台指期趨勢 ATR 停損停利（精簡版）', source: TEMPLATE_TX_TREND_ATR },
+export const STRATEGY_SCRIPT_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  source: string;
+  suggestedFileName: string;
+}> = [
+  { id: 'ema-cross', label: '均線交叉（極簡版）', source: TEMPLATE_EMA_CROSS_MINIMAL, suggestedFileName: 'EmaCrossStrategy.cs' },
+  {
+    id: 'tx-trend-atr',
+    label: '台指期趨勢 ATR 停損停利（精簡版）',
+    source: TEMPLATE_TX_TREND_ATR,
+    suggestedFileName: 'TxTrendAtrSimple.cs',
+  },
 ];
 
-export const STRATEGY_BASE_STARTER = TEMPLATE_EMA_CROSS_MINIMAL;
+export const STRATEGY_BASE_STARTER = '';
+
+export function suggestUniqueScriptFileName(baseName: string, existingScripts: readonly string[]): string {
+  const normalized = existingScripts.map((s) => s.toLowerCase());
+  if (!normalized.includes(baseName.toLowerCase())) {
+    return baseName;
+  }
+
+  const stem = baseName.replace(/\.cs$/i, '');
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${stem}${i}.cs`;
+    if (!normalized.includes(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+
+  return `${stem}-${Date.now()}.cs`;
+}
 
 export type StrategyScriptModalOptions = {
   onCatalogRefresh: () => Promise<void>;
@@ -76,8 +105,8 @@ export function mountStrategyScriptModal(
   let scripts: string[] = [];
   let selectedFile = '';
   let fileName = 'MyStrategy.cs';
-  let source = STRATEGY_BASE_STARTER;
-  let selectedTemplateId = STRATEGY_SCRIPT_TEMPLATES[0]?.id ?? '';
+  let source = '';
+  let selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
   let diagnostics: Array<{ line: number; column: number; message: string; severity?: string }> = [];
   let compileOk = false;
   let hasCompiled = false;
@@ -108,7 +137,7 @@ export function mountStrategyScriptModal(
     compileOk = false;
     hasCompiled = false;
     discovered = [];
-    selectedTemplateId = '';
+    selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
   }
 
   function resetCompileState(): void {
@@ -136,10 +165,23 @@ export function mountStrategyScriptModal(
   }
 
   function renderTemplateOptions(): string {
-    return STRATEGY_SCRIPT_TEMPLATES.map(
+    const placeholder = `<option value="" ${selectedTemplateId === TEMPLATE_PLACEHOLDER_ID ? 'selected' : ''}>選擇範本（建立新檔案）…</option>`;
+    const items = STRATEGY_SCRIPT_TEMPLATES.map(
       (t) =>
         `<option value="${escapeHtml(t.id)}" ${t.id === selectedTemplateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`,
     ).join('');
+    return placeholder + items;
+  }
+
+  function applyTemplate(id: string): void {
+    const tpl = STRATEGY_SCRIPT_TEMPLATES.find((t) => t.id === id);
+    if (!tpl) return;
+    selectedTemplateId = id;
+    selectedFile = '';
+    source = tpl.source;
+    fileName = suggestUniqueScriptFileName(tpl.suggestedFileName, scripts);
+    resetCompileState();
+    render();
   }
 
   function render(): void {
@@ -237,19 +279,19 @@ export function mountStrategyScriptModal(
     overlay.querySelector('[data-new]')?.addEventListener('click', () => {
       fileName = 'MyStrategy.cs';
       selectedFile = '';
-      selectedTemplateId = STRATEGY_SCRIPT_TEMPLATES[0]?.id ?? '';
-      source = STRATEGY_BASE_STARTER;
+      selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
+      source = '';
       resetCompileState();
       render();
     });
     overlay.querySelector('[data-template]')?.addEventListener('change', (ev) => {
       const id = (ev.target as HTMLSelectElement).value;
-      const tpl = STRATEGY_SCRIPT_TEMPLATES.find((t) => t.id === id);
-      if (!tpl) return;
-      selectedTemplateId = id;
-      source = tpl.source;
-      resetCompileState();
-      render();
+      if (!id) {
+        selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
+        return;
+      }
+
+      applyTemplate(id);
     });
     overlay.querySelector('[data-delete]')?.addEventListener('click', () => {
       if (!selectedFile || !globalThis.confirm(`刪除 ${selectedFile}？`)) return;
@@ -258,9 +300,9 @@ export function mountStrategyScriptModal(
         selectedFile = scripts[0] ?? '';
         if (selectedFile) await loadScript(selectedFile);
         else {
-          source = STRATEGY_BASE_STARTER;
+          source = '';
           fileName = 'MyStrategy.cs';
-          selectedTemplateId = STRATEGY_SCRIPT_TEMPLATES[0]?.id ?? '';
+          selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
         }
         await options.onCatalogRefresh();
         render();
@@ -280,7 +322,7 @@ export function mountStrategyScriptModal(
       fileName = file.name.endsWith('.cs') ? file.name : `${file.name}.cs`;
       source = text;
       selectedFile = '';
-      selectedTemplateId = '';
+      selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
       resetCompileState();
       input.value = '';
       render();

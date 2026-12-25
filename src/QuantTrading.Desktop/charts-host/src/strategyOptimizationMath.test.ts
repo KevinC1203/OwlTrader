@@ -8,8 +8,11 @@ import {
 
 describe('strategyOptimizationMath', () => {
   it('defaultOptimizationRange uses UI defaults when strategy has no min/max/step', () => {
+    const one = defaultOptimizationRange('1', 'Int32', null, null, null);
+    expect(one).toEqual({ start: 1, end: 5, step: 1 });
     const ui = defaultOptimizationRange('9', 'Int32', null, null, null);
     expect(ui.step).toBe(1);
+    expect(ui.start).toBeGreaterThanOrEqual(1);
     expect(ui.start).toBeLessThan(9);
     expect(ui.end).toBeGreaterThan(9);
     const legacy = defaultOptimizationRange('9', 'Int32', 3, 50, 1);

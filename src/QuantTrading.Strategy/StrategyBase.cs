@@ -18,6 +18,7 @@ public abstract class StrategyBase : IStrategy
     private double _trailingStopPoints;
     private double _peakFavorablePrice;
     private double _troughFavorablePrice;
+    private bool _restoredPositionPending;
 
     public string StrategyId => ResolveStrategyId(GetType());
 
@@ -35,9 +36,14 @@ public abstract class StrategyBase : IStrategy
     {
         get
         {
-            if (_marketPosition == 0 || _entryBarIndex < 0)
+            if (_marketPosition == 0)
             {
                 return 0;
+            }
+
+            if (_entryBarIndex < 0)
+            {
+                return Math.Max(1, Data1.CurrentBar - _entryBarIndex);
             }
 
             return Math.Max(0, Data1.CurrentBar - _entryBarIndex);
@@ -91,6 +97,7 @@ public abstract class StrategyBase : IStrategy
         }
 
         _dataSeries[0].SetCurrentIndex(data1Index);
+        TryApplyRestoredEntryTracking();
         var primaryEnd = _dataSeries[0].BarAtIndex(data1Index).EndTimestamp;
         for (var i = 1; i < _dataSeries.Length; i++)
         {
@@ -186,7 +193,7 @@ public abstract class StrategyBase : IStrategy
 
     protected void SetStopLoss(double points, string? label = "stop-loss")
     {
-        if (points <= 0 || _marketPosition == 0)
+        if (points <= 0)
         {
             return;
         }
@@ -197,7 +204,7 @@ public abstract class StrategyBase : IStrategy
 
     protected void SetProfitTarget(double points, string? label = "take-profit")
     {
-        if (points <= 0 || _marketPosition == 0)
+        if (points <= 0)
         {
             return;
         }
@@ -208,7 +215,7 @@ public abstract class StrategyBase : IStrategy
 
     protected void SetTrailingStop(double points, string? label = "trailing-stop")
     {
-        if (points <= 0 || _marketPosition == 0)
+        if (points <= 0)
         {
             return;
         }
@@ -264,6 +271,7 @@ public abstract class StrategyBase : IStrategy
         _trailingStopPoints = 0;
         _peakFavorablePrice = 0;
         _troughFavorablePrice = 0;
+        _restoredPositionPending = false;
     }
 
     protected abstract void OnBarUpdate();
@@ -338,7 +346,16 @@ public abstract class StrategyBase : IStrategy
             < 0 => -1,
             _ => 0,
         };
-        _entryPrice = netQuantity == 0 ? 0m : avgEntryPrice;
+        if (netQuantity == 0)
+        {
+            _entryPrice = 0m;
+            OnFlat();
+            return;
+        }
+
+        _entryPrice = avgEntryPrice;
+        _restoredPositionPending = true;
+        TryApplyRestoredEntryTracking();
     }
 
     internal void ApplyVirtualFill(StrategyOrderActionKind kind, int quantity, decimal fillPrice)
@@ -476,6 +493,20 @@ public abstract class StrategyBase : IStrategy
         _trailingStopPoints = 0;
         _peakFavorablePrice = 0;
         _troughFavorablePrice = 0;
+        _restoredPositionPending = false;
+    }
+
+    private void TryApplyRestoredEntryTracking()
+    {
+        if (!_restoredPositionPending || _marketPosition == 0 || _dataSeries.Length == 0 || Data1.Count == 0)
+        {
+            return;
+        }
+
+        _entryBarIndex = Data1.CurrentBar - 1;
+        _peakFavorablePrice = (double)Data1.High(0);
+        _troughFavorablePrice = (double)Data1.Low(0);
+        _restoredPositionPending = false;
     }
 
     private void EvaluateManagedExits()

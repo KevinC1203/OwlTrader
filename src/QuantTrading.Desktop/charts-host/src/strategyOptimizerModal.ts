@@ -96,14 +96,14 @@ export function mountStrategyOptimizerModal(
     const strat = options.registered.find((s) => s.id === activeEntry!.strategyId);
     paramRows = (strat?.parameters ?? [])
       .filter((p) => p.kind === 'Int32' || p.kind === 'Decimal' || p.kind === 'Double')
-      .map((p) => {
+      .map((p, idx) => {
         const current = findParamValue(activeEntry!.strategyParameters, p.name) ?? p.defaultValue ?? '0';
         const range = defaultOptimizationRange(current, p.kind, p.min, p.max, p.step);
         return {
           name: p.name,
           displayName: p.displayName,
           current,
-          enabled: true,
+          enabled: idx < 2,
           start: range.start,
           end: range.end,
           step: range.step,

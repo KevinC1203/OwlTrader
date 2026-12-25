@@ -2,17 +2,11 @@
 public sealed class TxTrendAtrStrategy : StrategyBase
 {
     [Param("快 EMA 週期")] public int FastEmaLength { get; set; } = 9;
-
     [Param("慢 EMA 週期")] public int SlowEmaLength { get; set; } = 26;
-
     [Param("ATR 週期")] public int AtrLength { get; set; } = 14;
-
     [Param("停損 ATR 倍數")] public double StopLossAtr { get; set; } = 1.5;
-
     [Param("停利 ATR 倍數")] public double TakeProfitAtr { get; set; } = 3.0;
-
     [Param("最大持有 K 數")] public int MaxHoldBars { get; set; } = 48;
-
     [Param("下單口數")] public int OrderQty { get; set; } = 1;
 
     public override int MaxBarsBack =>
@@ -20,13 +14,7 @@ public sealed class TxTrendAtrStrategy : StrategyBase
 
     protected override void OnBarUpdate()
     {
-        if (FastEmaLength >= SlowEmaLength)
-        {
-            return;
-        }
-
-        var minBars = System.Math.Max(SlowEmaLength, AtrLength) + 2;
-        if (Data1.Count < minBars)
+        if (FastEmaLength >= SlowEmaLength || Data1.Count < System.Math.Max(SlowEmaLength, AtrLength) + 2)
         {
             return;
         }
@@ -34,16 +22,14 @@ public sealed class TxTrendAtrStrategy : StrategyBase
         var fast = EMA(Close, FastEmaLength);
         var slow = EMA(Close, SlowEmaLength);
         var atr = ATR(AtrLength);
-        var atrReady = atr > 0d;
+        if (atr > 0)
+        {
+            SetStopLoss(StopLossAtr * atr);
+            SetProfitTarget(TakeProfitAtr * atr);
+        }
 
         if (MarketPosition != 0)
         {
-            if (atrReady)
-            {
-                SetStopLoss(StopLossAtr * atr);
-                SetProfitTarget(TakeProfitAtr * atr);
-            }
-
             if (BarsSinceEntry >= MaxHoldBars)
             {
                 ExitAll("time-exit");
@@ -62,7 +48,7 @@ public sealed class TxTrendAtrStrategy : StrategyBase
             return;
         }
 
-        if (!atrReady)
+        if (atr <= 0)
         {
             return;
         }

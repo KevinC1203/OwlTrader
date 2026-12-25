@@ -126,7 +126,8 @@ public sealed class RoslynStrategyLoader
 
         using var ms = new MemoryStream();
         var emit = compilation.Emit(ms);
-        foreach (var diag in compilation.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+        var minSeverity = emit.Success ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error;
+        foreach (var diag in compilation.GetDiagnostics().Where(d => d.Severity >= minSeverity))
         {
             if (IsImplicitGlobalUsingsDiagnostic(diag))
             {
@@ -142,24 +143,10 @@ public sealed class RoslynStrategyLoader
                 diag.Severity.ToString()));
         }
 
+        diagnostics = DeduplicateDiagnostics(diagnostics);
+
         if (!emit.Success)
         {
-            foreach (var diag in compilation.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Error))
-            {
-                if (IsImplicitGlobalUsingsDiagnostic(diag))
-                {
-                    continue;
-                }
-
-                var line = diag.Location.GetLineSpan();
-                diagnostics.Add(new RoslynCompileDiagnostic(
-                    Path.GetFileName(absolutePath),
-                    line.StartLinePosition.Line + 1,
-                    line.StartLinePosition.Character + 1,
-                    diag.GetMessage(),
-                    diag.Severity.ToString()));
-            }
-
             return new RoslynStrategyLoadResult(false, diagnostics, []);
         }
 
@@ -260,28 +247,32 @@ public sealed class RoslynStrategyLoader
 
     private static SyntaxTree[] BuildSyntaxTrees(string absolutePath, string source)
     {
-        var trees = new List<SyntaxTree>();
-        var needsStrategyNs = !source.Contains("using QuantTrading.Strategy", StringComparison.Ordinal);
-        var needsSystem = !source.Contains("using System", StringComparison.Ordinal);
-        if (needsStrategyNs || needsSystem)
+        var globalPath = absolutePath + ".__globals__.cs";
+        var globals = """
+            global using System;
+            global using QuantTrading.Strategy;
+            """;
+        return
+        [
+            CSharpSyntaxTree.ParseText(globals, path: globalPath),
+            CSharpSyntaxTree.ParseText(SourceText.From(source), path: absolutePath),
+        ];
+    }
+
+    private static List<RoslynCompileDiagnostic> DeduplicateDiagnostics(List<RoslynCompileDiagnostic> diagnostics)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var unique = new List<RoslynCompileDiagnostic>(diagnostics.Count);
+        foreach (var diag in diagnostics)
         {
-            var globals = new List<string>();
-            if (needsSystem)
+            var key = $"{diag.Line}:{diag.Column}:{diag.Severity}:{diag.Message}";
+            if (seen.Add(key))
             {
-                globals.Add("global using System;");
+                unique.Add(diag);
             }
-
-            if (needsStrategyNs)
-            {
-                globals.Add("global using QuantTrading.Strategy;");
-            }
-
-            var globalPath = absolutePath + ".__globals__.cs";
-            trees.Add(CSharpSyntaxTree.ParseText(string.Join('\n', globals), path: globalPath));
         }
 
-        trees.Add(CSharpSyntaxTree.ParseText(SourceText.From(source), path: absolutePath));
-        return trees.ToArray();
+        return unique;
     }
 
     private static bool IsImplicitGlobalUsingsDiagnostic(Diagnostic diagnostic) =>

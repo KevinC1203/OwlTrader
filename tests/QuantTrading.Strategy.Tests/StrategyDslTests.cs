@@ -37,10 +37,35 @@ public sealed class StrategyDslTests
     }
 
     [Fact]
+    public void REQ_Dsl_AC03b_RestoredPosition_EnablesManagedExitsAndBarsSinceEntry()
+    {
+        var bars = BuildStoppableLongBars();
+        var probe = new ManagedExitProbeStrategy { ArmBeforeEntry = true };
+        probe.MaxBarsBack = 5;
+        probe.ConfigureBarSeries([bars]);
+        for (var i = 0; i < bars.Length - 1; i++)
+        {
+            probe.RunBarClose(i);
+        }
+
+        probe.RestoreSignalPosition(1, 108m);
+        var labels = new List<string>();
+        var last = bars.Length - 1;
+        probe.RunBarClose(last);
+        Assert.True(probe.BarsSinceEntry >= 1);
+        foreach (var intent in probe.DrainIntents(labels))
+        {
+            probe.ApplyVirtualFill(intent.Kind, intent.Quantity, bars[last].Close.Value);
+        }
+
+        Assert.Contains(labels, l => l == "stop-loss");
+    }
+
+    [Fact]
     public void REQ_Dsl_AC03_BarsSinceEntryAndManagedStops()
     {
         var bars = BuildStoppableLongBars();
-        var probe = new ManagedExitProbeStrategy();
+        var probe = new ManagedExitProbeStrategy { ArmBeforeEntry = true };
         probe.MaxBarsBack = 5;
         probe.ConfigureBarSeries([bars]);
         var labels = new List<string>();
@@ -206,6 +231,8 @@ public sealed class StrategyDslTests
 
     private sealed class ManagedExitProbeStrategy : StrategyBase
     {
+        public bool ArmBeforeEntry { get; init; }
+
         public int MaxBarsSinceEntry { get; private set; }
 
         public IReadOnlyList<StrategyOrderIntent> DrainIntents(ICollection<string> labels)
@@ -224,6 +251,11 @@ public sealed class StrategyDslTests
 
         protected override void OnBarUpdate()
         {
+            if (ArmBeforeEntry)
+            {
+                SetStopLoss(5);
+            }
+
             if (MarketPosition == 0 && Data1.Count >= 9)
             {
                 Buy(1);
@@ -232,7 +264,6 @@ public sealed class StrategyDslTests
 
             if (MarketPosition != 0)
             {
-                SetStopLoss(5);
                 MaxBarsSinceEntry = Math.Max(MaxBarsSinceEntry, BarsSinceEntry);
             }
         }

@@ -24,14 +24,19 @@ export function defaultOptimizationRange(
 
   if (kind === 'Int32' && Number.isFinite(num)) {
     const span = Math.max(4, Math.round(Math.abs(num) * 0.5));
-    return { start: Math.round(num - span), end: Math.round(num + span), step: 1 };
+    const rawStart = Math.round(num - span);
+    const start = num > 0 ? Math.max(1, rawStart) : rawStart;
+    const end = Math.round(num + span);
+    return { start, end: Math.max(start, end), step: 1 };
   }
 
   if ((kind === 'Double' || kind === 'Decimal') && Number.isFinite(num)) {
     const mag = Math.max(0.25, Math.abs(num) * 0.5);
     const stepVal = Math.abs(num) >= 5 ? 0.5 : Math.abs(num) >= 1 ? 0.25 : 0.1;
+    const rawStart = num - mag;
+    const start = num > 0 ? Math.max(stepVal, Number(rawStart.toFixed(4))) : Number(rawStart.toFixed(4));
     return {
-      start: Number((num - mag).toFixed(4)),
+      start,
       end: Number((num + mag * 2).toFixed(4)),
       step: stepVal,
     };
