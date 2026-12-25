@@ -32,11 +32,35 @@ public static class ChartHostFactory
         var secrets = secretStore ?? DesktopSecretStoreFactory.CreateDefault();
         var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot);
         var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot);
+        var riskAlerts = new DesktopRiskAlertService(trading, settings);
+        IFubonQuoteGateway gateway = quoteGateway ?? new FubonNeoQuoteGateway(
+            symbols =>
+            {
+                var kernel = trading.TryGetActiveKernel();
+                if (kernel?.DataEngine is QuantTrading.DataEngine.DataEngine dataEngine)
+                {
+                    foreach (var symbol in symbols)
+                    {
+                        dataEngine.NotifyMarketDataReconnect(new QuantTrading.Domain.InstrumentId(symbol));
+                    }
+                }
+            },
+            circuitReason =>
+            {
+                riskAlerts.EnsureWired();
+                try
+                {
+                    riskAlerts.TripKillSwitch($"Quote reconnect circuit open: {circuitReason}");
+                }
+                catch
+                {
+                }
+            });
         var marketData = new MarketDataCatalogApplicationService(
             catalogOptions,
             layout.InstrumentsCatalogPath,
-            layout.HolidayCalendarPath,
-            quoteGateway ?? new FubonNeoQuoteGateway(),
+            Path.Combine(repoRoot, "docs", "config"),
+            gateway,
             () => trading.IsRuntimeActive);
         var desktop = new DesktopHostServices
         {
@@ -45,6 +69,7 @@ public static class ChartHostFactory
             Secrets = secrets,
             FileDialog = fileDialog,
             MarketData = marketData,
+            RiskAlerts = riskAlerts,
         };
         return CreateCore(
             trading,
@@ -73,10 +98,7 @@ public static class ChartHostFactory
         var instrumentsPath = instrumentsConfigPath
             ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
         var registry = ChartInstrumentRegistry.LoadFromFile(instrumentsPath);
-        var holidayPath = Path.Combine(repoRoot, "docs", "config", "taifex-holidays-2026.json");
-        var holidays = File.Exists(holidayPath)
-            ? TaifexHolidayCalendar.LoadFromFile(holidayPath)
-            : null;
+        var holidays = TaifexHolidayConfig.LoadForRepository(repoRoot);
         var marketData = desktop?.MarketData;
         var read = new ChartReadService(
             catalog,

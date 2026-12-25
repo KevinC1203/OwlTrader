@@ -33,13 +33,15 @@ public sealed class ChartStrategyLiveService : IDisposable
         ParquetDataCatalog dataCatalog,
         ChartStrategyService strategies,
         string instrumentsConfigPath,
-        string holidayCalendarPath)
+        string holidayConfigPath)
     {
         _trading = trading;
         _catalog = catalog;
         _dataCatalog = dataCatalog;
         _strategies = strategies;
-        _holidays = TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath);
+        _holidays = Directory.Exists(holidayConfigPath)
+            ? TaifexHolidayCalendar.LoadFromDirectory(holidayConfigPath)
+            : TaifexHolidayCalendar.LoadFromFile(holidayConfigPath);
         _rollover = TaifexContractRollover.Load(instrumentsConfigPath, _holidays);
     }
 
@@ -159,7 +161,7 @@ public sealed class ChartStrategyLiveService : IDisposable
         _runningFingerprints[entryId] = ChartStrategyLiveExecutionFingerprint.Compute(entry);
         EnsureMarketListener();
         EnsureSessionFlushTimer();
-        PersistVirtualPosition(entryId, runner.GetStatus());
+        PersistVirtualPosition(entryId, runner);
         return runner.GetStatus();
     }
 
@@ -168,11 +170,15 @@ public sealed class ChartStrategyLiveService : IDisposable
         _runningFingerprints.TryRemove(entryId, out _);
         if (_runners.TryRemove(entryId, out var runner))
         {
+            PersistVirtualPosition(entryId, runner);
             runner.Dispose();
         }
 
         return Task.CompletedTask;
     }
+
+    internal void OnVirtualPositionUpdated(string entryId, ChartLiveStrategyRunner runner) =>
+        PersistVirtualPosition(entryId, runner);
 
     public void Dispose()
     {
@@ -322,7 +328,20 @@ public sealed class ChartStrategyLiveService : IDisposable
                 });
             });
 
-        var runner = new ChartLiveStrategyRunner(entry.Id, strategy, entry, router, context, _holidays);
+        var runner = new ChartLiveStrategyRunner(
+            entry.Id,
+            strategy,
+            entry,
+            router,
+            context,
+            _holidays,
+            onPositionPersist: id =>
+            {
+                if (_runners.TryGetValue(id, out var liveRunner))
+                {
+                    OnVirtualPositionUpdated(id, liveRunner);
+                }
+            });
         await RegisterMarketDataAsync(entry, account, kernel, cancellationToken).ConfigureAwait(false);
         var loader = new BarHistoricalLoader(_dataCatalog, _holidays);
         await runner.WarmupAsync(loader, cancellationToken).ConfigureAwait(false);
@@ -340,8 +359,24 @@ public sealed class ChartStrategyLiveService : IDisposable
         var net = saved?.NetQuantity ?? 0;
         var avg = saved?.AvgEntryPrice ?? 0m;
         _virtualPositions.Set(entry.Id, new VirtualPositionState(net, avg));
-        strategy.RestoreSignalPosition(net, avg);
+        strategy.RestorePositionSnapshot(ToSnapshot(saved, net, avg));
     }
+
+    private static Strategy.StrategyPositionSnapshot ToSnapshot(
+        ChartVirtualPositionDto? saved,
+        int net,
+        decimal avg) =>
+        new(
+            net,
+            avg,
+            saved?.EntryTimestampNs,
+            saved?.EntryBarIndex ?? -1,
+            saved?.StopLossPoints ?? 0,
+            saved?.ProfitTargetPoints ?? 0,
+            saved?.TrailingStopPoints ?? 0,
+            saved?.PeakFavorablePrice ?? 0,
+            saved?.TroughFavorablePrice ?? 0,
+            saved?.RestoredPositionPending ?? net != 0);
 
     private async Task RegisterMarketDataAsync(
         ChartStrategyEntry entry,
@@ -420,16 +455,22 @@ public sealed class ChartStrategyLiveService : IDisposable
             while (await _sessionFlushTimer.WaitForNextTickAsync().ConfigureAwait(false))
             {
                 var ns = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L;
-                foreach (var runner in _runners.Values)
+                foreach (var pair in _runners)
                 {
-                    runner.OnSessionFlushTick(ns);
+                    pair.Value.OnSessionFlushTick(ns);
+                    if (pair.Value.GetStatus().VirtualNetQuantity != 0)
+                    {
+                        OnVirtualPositionUpdated(pair.Key, pair.Value);
+                    }
                 }
             }
         });
     }
 
-    private void PersistVirtualPosition(string entryId, ChartLiveStrategyStatus status)
+    private void PersistVirtualPosition(string entryId, ChartLiveStrategyRunner runner)
     {
+        var status = runner.GetStatus();
+        var snapshot = runner.ExportPositionSnapshot();
         var document = _strategies.LoadDocument();
         var entry = document.Entries.FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal));
         if (entry is null)
@@ -441,7 +482,15 @@ public sealed class ChartStrategyLiveService : IDisposable
         {
             NetQuantity = status.VirtualNetQuantity,
             AvgEntryPrice = status.VirtualAvgEntryPrice,
+            EntryTimestampNs = snapshot.EntryTimestampNs,
+            EntryBarIndex = snapshot.EntryBarIndex,
+            StopLossPoints = snapshot.StopLossPoints,
+            ProfitTargetPoints = snapshot.ProfitTargetPoints,
+            TrailingStopPoints = snapshot.TrailingStopPoints,
+            PeakFavorablePrice = snapshot.PeakFavorablePrice,
+            TroughFavorablePrice = snapshot.TroughFavorablePrice,
+            RestoredPositionPending = snapshot.RestoredPositionPending,
         };
-        _strategies.SaveDocument(document);
+        _ = _strategies.SaveDocument(document);
     }
 }

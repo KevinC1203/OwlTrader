@@ -13,8 +13,41 @@ public sealed class TaifexHolidayCalendar
     public static TaifexHolidayCalendar LoadFromFile(string path)
     {
         var json = File.ReadAllText(path);
+        return FromJson(json);
+    }
+
+    public static TaifexHolidayCalendar LoadFromDirectory(string directoryPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+        if (!Directory.Exists(directoryPath))
+        {
+            throw new DirectoryNotFoundException($"Holiday config directory not found: {directoryPath}");
+        }
+
+        var holidays = new HashSet<DateOnly>();
+        foreach (var file in Directory.EnumerateFiles(directoryPath, "taifex-holidays-*.json"))
+        {
+            var calendar = FromJson(File.ReadAllText(file));
+            foreach (var day in calendar.EnumerateHolidays())
+            {
+                holidays.Add(day);
+            }
+        }
+
+        if (holidays.Count == 0)
+        {
+            throw new InvalidDataException($"No taifex-holidays-*.json files found in {directoryPath}.");
+        }
+
+        return new TaifexHolidayCalendar(holidays);
+    }
+
+    public IEnumerable<DateOnly> EnumerateHolidays() => _holidays.ToList();
+
+    private static TaifexHolidayCalendar FromJson(string json)
+    {
         var doc = JsonSerializer.Deserialize<HolidayFile>(json, JsonOptions)
-            ?? throw new InvalidDataException($"Invalid holiday file: {path}");
+            ?? throw new InvalidDataException("Invalid holiday calendar JSON.");
         var holidays = new HashSet<DateOnly>();
         foreach (var entry in doc.Holidays ?? [])
         {

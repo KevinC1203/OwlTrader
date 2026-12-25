@@ -778,10 +778,45 @@ async function saveInstruments(doc: InstrumentsDoc): Promise<void> {
   }
 }
 
+async function refreshKillSwitchBanner(): Promise<void> {
+  const stateEl = document.getElementById('kill-switch-state');
+  const btn = document.getElementById('btn-kill-switch');
+  try {
+    const risk = await getJson<{ killSwitch?: { tripped?: boolean; reason?: string } }>('/api/risk/status');
+    const tripped = risk.killSwitch?.tripped === true;
+    if (stateEl) {
+      stateEl.textContent = tripped ? `Kill Switch：已觸發 — ${risk.killSwitch?.reason ?? ''}` : 'Kill Switch：待命中';
+    }
+    btn?.classList.toggle('owl-armed', tripped);
+  } catch {
+    if (stateEl) stateEl.textContent = '';
+  }
+}
+
+async function triggerKillSwitchAction(): Promise<void> {
+  try {
+    const risk = await getJson<{ killSwitch?: { tripped?: boolean } }>('/api/risk/status');
+    const tripped = risk.killSwitch?.tripped === true;
+  const ok = tripped
+    ? globalThis.confirm('確定要重置 Kill Switch 並恢復允許下單？')
+    : globalThis.confirm('確定觸發緊急全平？將取消掛單並依風控設定送出平倉 IOC 單。');
+    if (!ok) return;
+    await sendJson('/api/risk/kill-switch', 'POST', {
+      action: tripped ? 'reset' : 'trip',
+      reason: 'Desktop manual kill switch',
+    });
+    await refreshKillSwitchBanner();
+    setStatus(tripped ? 'Kill Switch 已重置' : 'Kill Switch 已觸發');
+  } catch (err) {
+    setStatus(String(err));
+  }
+}
+
 async function renderSystem(): Promise<void> {
   const root = document.getElementById('page-system');
   if (!root) return;
   try {
+    const alerts = await getJson<Record<string, unknown>>('/api/alerts/settings').catch(() => ({}));
     const runtime = await getText('/api/settings/runtime');
     const catalog = await getText('/api/settings/catalog');
     const risk = await getText('/api/settings/risk');
@@ -836,6 +871,27 @@ async function renderSystem(): Promise<void> {
           <div id="system-msg" class="${manifest.liveReady ? 'owl-ok' : 'owl-error'}">${manifest.liveReady ? 'Live 閘門通過' : manifest.liveErrors.join('\n')}</div>
         </div>
         <div class="owl-card">
+          <h2>告警通知設定</h2>
+          <p class="owl-muted">設定 Telegram／LINE／Email 告警（交易執行緒不會等待通知送達）。</p>
+          <div class="owl-grid">
+            <label class="owl-check"><input type="checkbox" id="alert-tg-enabled" ${alerts.telegram && (alerts.telegram as { enabled?: boolean }).enabled ? 'checked' : ''}/> Telegram</label>
+            ${field('Telegram Bot Token', 'alert-tg-token', (alerts.telegram as { botToken?: string } | undefined)?.botToken ?? '')}
+            ${field('Telegram Chat ID', 'alert-tg-chat', (alerts.telegram as { chatId?: string } | undefined)?.chatId ?? '')}
+            <label class="owl-check"><input type="checkbox" id="alert-line-enabled" ${alerts.line && (alerts.line as { enabled?: boolean }).enabled ? 'checked' : ''}/> LINE</label>
+            ${field('LINE Channel Access Token', 'alert-line-token', (alerts.line as { channelAccessToken?: string } | undefined)?.channelAccessToken ?? '')}
+            ${field('LINE Target ID', 'alert-line-target', (alerts.line as { targetId?: string } | undefined)?.targetId ?? '')}
+            <label class="owl-check"><input type="checkbox" id="alert-email-enabled" ${alerts.email && (alerts.email as { enabled?: boolean }).enabled ? 'checked' : ''}/> Email SMTP</label>
+            ${field('SMTP Host', 'alert-smtp-host', (alerts.email as { host?: string } | undefined)?.host ?? '')}
+            ${field('SMTP Port', 'alert-smtp-port', (alerts.email as { port?: number } | undefined)?.port ?? 587)}
+            ${field('SMTP From', 'alert-smtp-from', (alerts.email as { from?: string } | undefined)?.from ?? '')}
+            ${field('SMTP To', 'alert-smtp-to', (alerts.email as { to?: string } | undefined)?.to ?? '')}
+          </div>
+          <div class="owl-actions">
+            <button type="button" class="oac-btn" id="btn-save-alerts">儲存告警設定</button>
+            <button type="button" class="oac-btn" id="btn-test-alert">發送測試告警</button>
+          </div>
+        </div>
+        <div class="owl-card">
           <h2>Catalog 匯入</h2>
           <div class="owl-grid">
             <label class="owl-field"><span>Profile</span>
@@ -871,9 +927,38 @@ async function renderSystem(): Promise<void> {
     document.getElementById('btn-sys-stop')?.addEventListener('click', () => void stopRuntime());
     document.getElementById('btn-browse-import')?.addEventListener('click', () => void browseImport());
     document.getElementById('btn-run-import')?.addEventListener('click', () => void runImport());
+    document.getElementById('btn-save-alerts')?.addEventListener('click', () => void saveAlertSettings());
+    document.getElementById('btn-test-alert')?.addEventListener('click', () => void sendJson('/api/alerts/test', 'POST', {}));
   } catch (err) {
     root.innerHTML = `<div class="owl-panel"><div class="owl-error">${String(err)}</div></div>`;
   }
+}
+
+async function saveAlertSettings(): Promise<void> {
+  const body = {
+    version: '1',
+    minimumSeverity: 'Warning',
+    telegram: {
+      enabled: checked('alert-tg-enabled'),
+      botToken: inputValue('alert-tg-token'),
+      chatId: inputValue('alert-tg-chat'),
+    },
+    line: {
+      enabled: checked('alert-line-enabled'),
+      channelAccessToken: inputValue('alert-line-token'),
+      targetId: inputValue('alert-line-target'),
+    },
+    email: {
+      enabled: checked('alert-email-enabled'),
+      host: inputValue('alert-smtp-host'),
+      port: Number(inputValue('alert-smtp-port')) || 587,
+      from: inputValue('alert-smtp-from'),
+      to: inputValue('alert-smtp-to'),
+      enableSsl: true,
+    },
+  };
+  await sendJson('/api/alerts/settings', 'PUT', body);
+  setStatus('告警設定已儲存');
 }
 
 async function saveSystem(): Promise<void> {
@@ -1175,6 +1260,7 @@ async function bootstrap(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
   });
+  document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
   document.getElementById('btn-chart-apply')?.addEventListener('click', () => {
     chartSymbol = inputValue('chart-symbol') || chartSymbol;
     chartInterval = inputValue('chart-interval') || '1m';
@@ -1193,6 +1279,8 @@ async function bootstrap(): Promise<void> {
     const status = await getJson<{ statusText?: string }>('/api/runtime/status');
     setStatus(status.statusText ?? '就緒');
     await refreshAccounts();
+    await refreshKillSwitchBanner();
+    globalThis.setInterval(() => void refreshKillSwitchBanner(), 15_000);
   } catch {
     setStatus('設定 API 尚未就緒');
   }

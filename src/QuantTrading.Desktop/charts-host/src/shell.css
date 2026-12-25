@@ -37,6 +37,31 @@ body,
   border-color: var(--oac-bd, #343b48);
 }
 
+.owl-kill-switch {
+  margin-left: 8px;
+  background: #8b1e1e;
+  border-color: #c62828;
+  color: #fff;
+  font-weight: 700;
+}
+
+.owl-kill-switch:hover {
+  background: #a82222;
+}
+
+.owl-kill-switch.owl-armed {
+  box-shadow: 0 0 0 2px #ff5252;
+}
+
+.owl-kill-switch-state {
+  font-size: 11px;
+  color: #ffb4b4;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .owl-status {
   margin-left: auto;
   color: var(--oac-mut, #9aa3b2);

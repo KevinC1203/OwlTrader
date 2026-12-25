@@ -70,7 +70,7 @@ public sealed class FileDataCatalogTests
         });
 
         var instruments = await catalog.GetInstrumentsAsync(
-            new InstrumentQuery { IsTradable = false },
+            new InstrumentQuery { IsTradable = true },
             CancellationToken.None);
         Assert.Contains(instruments, i => i.Id.Value == "TX");
     }

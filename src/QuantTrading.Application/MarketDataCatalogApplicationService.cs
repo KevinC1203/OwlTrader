@@ -35,7 +35,10 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         _coverage = new CatalogCoverageStore(catalogOptions.RootDirectory);
         _localCatalog = new LocalInstrumentCatalogStore(localCatalogPath);
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
-        _calendar = new TaifexTradingCalendar(TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath));
+        var holidays = Directory.Exists(holidayCalendarPath)
+            ? TaifexHolidayCalendar.LoadFromDirectory(holidayCalendarPath)
+            : TaifexHolidayCalendar.LoadFromFile(holidayCalendarPath);
+        _calendar = new TaifexTradingCalendar(holidays);
         _runtimeActive = runtimeActive ?? (() => false);
     }
 

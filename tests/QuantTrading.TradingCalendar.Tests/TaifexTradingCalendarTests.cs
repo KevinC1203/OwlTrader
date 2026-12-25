@@ -38,7 +38,7 @@ public sealed class TaifexTradingCalendarTests
         var path = RepoPath("docs", "config", "instruments.taifex.json");
         var result = TaifexInstrumentConfigValidator.ValidateFile(path, requireVerifiedForLive: true);
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Contains("verified", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Errors, e => e.Contains("brokerSymbols", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string RepoPath(params string[] parts)

@@ -71,7 +71,7 @@ public sealed class TaifexInstrumentSpecificationSourceTests
   [Fact]
   public void REQ000_AC07_unverified_product_denied_for_live()
   {
-      var source = LoadRepoConfig();
+      var source = LoadUnverifiedFixture();
       var request = new OrderRequest
       {
           InstrumentId = new InstrumentId("TX-202612"),
@@ -95,6 +95,28 @@ public sealed class TaifexInstrumentSpecificationSourceTests
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "..",
             "docs", "config", "instruments.taifex.json"));
+        return TaifexInstrumentSpecificationSource.LoadFromFile(path);
+    }
+
+    private static TaifexInstrumentSpecificationSource LoadUnverifiedFixture()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"qt-inst-unverified-{Guid.NewGuid():N}.json");
+        File.WriteAllText(
+            path,
+            """
+            {
+              "products": [
+                {
+                  "productCode": "TX",
+                  "multiplier": 200,
+                  "verified": false,
+                  "tickTable": [ { "fromPrice": 0, "tick": 1 } ],
+                  "sessions": { "day": ["08:45","13:45"] },
+                  "maxOrderQty": { "limit": { "day": 100, "night": 100 } }
+                }
+              ]
+            }
+            """);
         return TaifexInstrumentSpecificationSource.LoadFromFile(path);
     }
 }
