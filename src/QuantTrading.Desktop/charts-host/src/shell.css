@@ -402,6 +402,50 @@ body,
   min-height: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.owl-chart-trade-controls {
+  position: absolute;
+  top: 6px;
+  right: 148px;
+  z-index: 12;
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.owl-chart-trade-toggle.is-on {
+  border-color: #2962ff;
+  color: #d1e3ff;
+}
+
+.owl-chart-toast-host {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: min(92%, 520px);
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+  background: #252c37;
+  color: #d9dfe8;
+  border: 1px solid #414958;
+  box-shadow: 0 8px 24px #0006;
+}
+
+.owl-chart-toast--error {
+  border-color: #b33a3a;
+  color: #ffd6d6;
+}
+
+.owl-chart-toast--ok {
+  border-color: #1f7a48;
+  color: #d0ffe4;
 }
 
 #terminal {

@@ -37,6 +37,7 @@ public static class ChartHostFactory
         var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot, runtimeLogs);
         var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot);
         var riskAlerts = new DesktopRiskAlertService(trading, settings, runtimeLogs);
+        var marketDepth = new ChartMarketDepthCache();
         IFubonQuoteGateway gateway = quoteGateway ?? new FubonNeoQuoteGateway(
             symbols =>
             {
@@ -59,7 +60,8 @@ public static class ChartHostFactory
                 catch
                 {
                 }
-            });
+            },
+            snap => marketDepth.Update(snap));
         var marketData = new MarketDataCatalogApplicationService(
             catalogOptions,
             layout.InstrumentsCatalogPath,
@@ -84,7 +86,8 @@ public static class ChartHostFactory
             chartsDistDirectory,
             settings.ResolveInstrumentsPath(),
             layout.CatalogPath,
-            desktop);
+            desktop,
+            marketDepth);
     }
 
     private static ChartLoopbackHost CreateCore(
@@ -93,7 +96,8 @@ public static class ChartHostFactory
         string chartsDistDirectory,
         string? instrumentsConfigPath,
         string? catalogConfigPath,
-        DesktopHostServices? desktop)
+        DesktopHostServices? desktop,
+        ChartMarketDepthCache? marketDepth = null)
     {
         ArgumentNullException.ThrowIfNull(trading);
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
@@ -161,7 +165,8 @@ public static class ChartHostFactory
             desktop,
             symbolSettings,
             brokerCatalog,
-            runtimeLogs);
+            runtimeLogs,
+            marketDepth ?? new ChartMarketDepthCache());
     }
 
     private static string? ResolveExecutionSymbol(
