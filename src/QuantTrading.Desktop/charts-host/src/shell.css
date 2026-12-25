@@ -1069,11 +1069,11 @@ body,
 }
 
 .owl-side-buy {
-  color: var(--oac-up, #3dd68c);
+  color: var(--oac-buy, #26a69a);
 }
 
 .owl-side-sell {
-  color: var(--oac-danger, #f07178);
+  color: var(--oac-sell, #ef5350);
 }
 
 .owl-btn-compact {
@@ -1130,14 +1130,33 @@ body,
   gap: 6px;
 }
 
-.owl-order-entry__side[aria-pressed='true'].owl-side-buy {
-  background: color-mix(in srgb, var(--oac-up, #3dd68c) 22%, var(--oac-elev, #222833));
-  border-color: var(--oac-up, #3dd68c);
+/* Beat OpenAlgo `.oac-widget .oac-btn[aria-pressed="true"]` (injected after shell.css). */
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-buy,
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-buy {
+  color: var(--oac-buy, #26a69a);
+  border-color: var(--oac-bd, #343b48);
+  background: var(--oac-elev, #222833);
 }
 
-.owl-order-entry__side[aria-pressed='true'].owl-side-sell {
-  background: color-mix(in srgb, var(--oac-danger, #f07178) 22%, var(--oac-elev, #222833));
-  border-color: var(--oac-danger, #f07178);
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-sell,
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-sell {
+  color: var(--oac-sell, #ef5350);
+  border-color: var(--oac-bd, #343b48);
+  background: var(--oac-elev, #222833);
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-buy[aria-pressed='true'],
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-buy[aria-pressed='true'] {
+  color: #fff;
+  border-color: var(--oac-buy, #26a69a);
+  background: var(--oac-buy, #26a69a);
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__side.owl-side-sell[aria-pressed='true'],
+.oac-widget #shell .oac-btn.owl-order-entry__side.owl-side-sell[aria-pressed='true'] {
+  color: #fff;
+  border-color: var(--oac-sell, #ef5350);
+  background: var(--oac-sell, #ef5350);
 }
 
 .owl-order-entry__grid {
@@ -1162,6 +1181,29 @@ body,
   width: 100%;
   height: 32px;
   font-weight: 600;
+  border-width: 1px;
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled),
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled) {
+  background: var(--oac-buy, #26a69a);
+  border-color: var(--oac-buy, #26a69a);
+  color: #fff;
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled),
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled) {
+  background: var(--oac-sell, #ef5350);
+  border-color: var(--oac-sell, #ef5350);
+  color: #fff;
+}
+
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled):hover,
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-buy:not(:disabled):hover,
+#shell.oac-widget .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled):hover,
+.oac-widget #shell .oac-btn.owl-order-entry__submit.owl-side-sell:not(:disabled):hover {
+  filter: brightness(1.06);
+  color: #fff;
 }
 
 .owl-order-entry__disabled {
