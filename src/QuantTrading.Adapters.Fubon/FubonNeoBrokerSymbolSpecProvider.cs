@@ -56,6 +56,16 @@ public sealed class FubonNeoBrokerSymbolSpecProvider : IBrokerSymbolSpecProvider
             hits.Add(entry.Hit);
         }
 
+        hits.Sort((a, b) =>
+        {
+            var scoreA = SymbolSearchMatcher.ComputeMatchScore(q, a.Symbol, a.DisplayName, a.ResolvedSymbol);
+            var scoreB = SymbolSearchMatcher.ComputeMatchScore(q, b.Symbol, b.DisplayName, b.ResolvedSymbol);
+            var byScore = scoreB.CompareTo(scoreA);
+            return byScore != 0
+                ? byScore
+                : string.Compare(a.Symbol, b.Symbol, StringComparison.OrdinalIgnoreCase);
+        });
+
         return hits;
     }
 

@@ -27,4 +27,13 @@ public sealed class SymbolSearchMatcherTests
     {
         Assert.Equal("臺指", SymbolSearchMatcher.NormalizeTaiwanOrthography("台指"));
     }
+
+    [Fact]
+    public void REQ_SymbolBrokerSpec_AC22_TsmcChineseName_ExactDisplayNameRanksAbovePartial()
+    {
+        var query = "台積電";
+        var stockScore = SymbolSearchMatcher.ComputeMatchScore(query, "2330", "台積電");
+        var futureScore = SymbolSearchMatcher.ComputeMatchScore(query, "CDFA7", "台積電期貨017");
+        Assert.True(stockScore > futureScore);
+    }
 }

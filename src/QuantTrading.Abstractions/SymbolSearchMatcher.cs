@@ -93,4 +93,68 @@ public static class SymbolSearchMatcher
         var n = NormalizeTaiwanOrthography(needle);
         return h.Contains(n, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>Higher score = stronger match. Only meaningful when <see cref="Matches"/> is true.</summary>
+    public static int ComputeMatchScore(string? query, string symbol, string? displayName, string? productCode = null)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return 0;
+        }
+
+        var q = query.Trim();
+        if (!Matches(q, symbol, displayName, productCode))
+        {
+            return int.MinValue;
+        }
+
+        var qNorm = NormalizeTaiwanOrthography(q);
+
+        if (symbol.Equals(q, StringComparison.OrdinalIgnoreCase))
+        {
+            return 10_000;
+        }
+
+        if (productCode is not null && productCode.Equals(q, StringComparison.OrdinalIgnoreCase))
+        {
+            return 9_800;
+        }
+
+        if (displayName is not null)
+        {
+            var nameTrim = displayName.Trim();
+            var nameNorm = NormalizeTaiwanOrthography(nameTrim);
+            if (nameTrim.Equals(q, StringComparison.OrdinalIgnoreCase)
+                || nameNorm.Equals(qNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                return 9_500;
+            }
+        }
+
+        if (symbol.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+        {
+            return 7_000 - Math.Min(symbol.Length, 500);
+        }
+
+        if (displayName is not null)
+        {
+            var nameNorm = NormalizeTaiwanOrthography(displayName);
+            if (nameNorm.StartsWith(qNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                return 6_000 - Math.Min(displayName.Length, 500);
+            }
+        }
+
+        if (ContainsNormalized(symbol, q))
+        {
+            return 4_000 - Math.Min(symbol.Length, 500);
+        }
+
+        if (displayName is not null && ContainsNormalized(displayName, q))
+        {
+            return 3_000 - Math.Min(displayName.Length, 500);
+        }
+
+        return 1_000;
+    }
 }

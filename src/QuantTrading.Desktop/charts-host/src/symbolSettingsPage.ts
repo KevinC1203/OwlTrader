@@ -115,6 +115,13 @@ export type SymbolSearchMatch = {
   resolvedSymbol?: string | null;
 };
 
+/** Max API search hits rendered in the 商品設定 dropdown (list scrolls). */
+export const SYMBOL_API_SEARCH_DISPLAY_LIMIT = 50;
+
+export function sliceApiSearchMatchesForDisplay(matches: SymbolSearchMatch[]): SymbolSearchMatch[] {
+  return matches.slice(0, SYMBOL_API_SEARCH_DISPLAY_LIMIT);
+}
+
 export type BrokerSpecPatch = {
   displayName?: string | null;
   description?: string | null;
@@ -413,8 +420,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       host.innerHTML = '<li class="owl-muted">無符合項目</li>';
       return;
     }
-    host.innerHTML = apiSearchResults
-      .slice(0, 12)
+    host.innerHTML = sliceApiSearchMatchesForDisplay(apiSearchResults)
       .map((row) => {
         const code = row.symbol ?? '';
         const name = row.name ?? '';

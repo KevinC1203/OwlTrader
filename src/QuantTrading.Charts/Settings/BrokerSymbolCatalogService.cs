@@ -46,10 +46,10 @@ public sealed class BrokerSymbolCatalogService
     public async Task<object> SearchAsync(string query, CancellationToken cancellationToken = default)
     {
         var status = await GetBrokerEnvelopeAsync(cancellationToken).ConfigureAwait(false);
-        var merged = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        var merged = new Dictionary<string, (object Payload, string? DisplayName)>(StringComparer.OrdinalIgnoreCase);
         foreach (var local in SearchLocal(query))
         {
-            merged[local.Symbol] = local.Payload;
+            merged[local.Symbol] = (local.Payload, local.DisplayName);
         }
 
         if (_broker is not null && status.connected)
@@ -62,16 +62,24 @@ public sealed class BrokerSymbolCatalogService
                     continue;
                 }
 
-                merged[hit.Symbol] = ToSearchPayload(hit);
+                merged[hit.Symbol] = (ToSearchPayload(hit), hit.DisplayName);
             }
         }
+
+        var q = query.Trim();
+        var orderedMatches = merged
+            .Select(kv => (Symbol: kv.Key, kv.Value.DisplayName, kv.Value.Payload))
+            .OrderByDescending(row => SymbolSearchMatcher.ComputeMatchScore(q, row.Symbol, row.DisplayName))
+            .ThenBy(row => row.Symbol, StringComparer.OrdinalIgnoreCase)
+            .Select(row => row.Payload)
+            .ToList();
 
         return new
         {
             supported = status.supported,
             connected = status.connected,
             source = status.source,
-            matches = merged.Values.ToList(),
+            matches = orderedMatches,
         };
     }
 
@@ -138,13 +146,13 @@ public sealed class BrokerSymbolCatalogService
         return (status.Supported, status.Connected, status.Source);
     }
 
-    private IEnumerable<(string Symbol, object Payload)> SearchLocal(string query)
+    private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchLocal(string query)
     {
         if (_registry is not null)
         {
             foreach (var entry in _registry.Search(query))
             {
-                yield return (entry.Symbol, ToSearchPayload(entry, "registry"));
+                yield return (entry.Symbol, entry.Name, ToSearchPayload(entry, "registry"));
             }
         }
 
@@ -158,7 +166,7 @@ public sealed class BrokerSymbolCatalogService
                     continue;
                 }
 
-                yield return (row.InstrumentId, new
+                yield return (row.InstrumentId, row.Name, new
                 {
                     symbol = row.InstrumentId,
                     exchange = row.Exchange
@@ -183,7 +191,7 @@ public sealed class BrokerSymbolCatalogService
                 continue;
             }
 
-            yield return (sym.Symbol, ToSearchPayload(sym));
+            yield return (sym.Symbol, sym.DisplayName, ToSearchPayload(sym));
         }
     }
 

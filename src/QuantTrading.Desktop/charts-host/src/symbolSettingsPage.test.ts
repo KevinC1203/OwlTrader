@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTINUOUS_BACKFILL_SESSION_OPTIONS,
+  SYMBOL_API_SEARCH_DISPLAY_LIMIT,
   formatBrokerSpecProvenance,
   formatContinuousBackfillSummaryMessage,
   mergeBrokerSpecIntoDraft,
   renderSymbolSettingsPage,
   shouldShowBrokerAutofillButton,
+  sliceApiSearchMatchesForDisplay,
 } from './symbolSettingsPage';
 
 describe('symbolSettingsPage', () => {
@@ -80,6 +82,14 @@ describe('symbolSettingsPage', () => {
     );
     expect(merged.displayName).toBe('台指連續月');
     expect(merged.bigPointValue).toBe(200);
+  });
+
+  it('REQ_SymbolBrokerSpec_AC22_ApiSearchDisplayLimit_ShowsMoreThanTwelveResults', () => {
+    expect(SYMBOL_API_SEARCH_DISPLAY_LIMIT).toBe(50);
+    const rows = Array.from({ length: 13 }, (_, i) => ({ symbol: String(i), name: `n${i}` }));
+    expect(sliceApiSearchMatchesForDisplay(rows)).toHaveLength(13);
+    const many = Array.from({ length: 60 }, (_, i) => ({ symbol: String(i) }));
+    expect(sliceApiSearchMatchesForDisplay(many)).toHaveLength(50);
   });
 
   it('REQ_SymbolSettings_AC25_ContinuousDownload_SummaryDistinguishesContractsAndSegments', () => {

@@ -145,6 +145,48 @@ public sealed class BrokerSymbolCatalogServiceTests
         Assert.True(json.Contains("supported", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task REQ_SymbolBrokerSpec_AC22_SearchTsmcChineseName_RanksStock2330First()
+    {
+        var service = new BrokerSymbolCatalogService(new TsmcSearchStubBrokerSpecProvider(), null, registry: null, marketData: null);
+        var result = await service.SearchAsync("台積電", CancellationToken.None);
+        var json = System.Text.Json.JsonSerializer.Serialize(result);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var matches = doc.RootElement.GetProperty("matches");
+        Assert.True(matches.GetArrayLength() >= 13);
+        var firstSymbol = matches[0].GetProperty("symbol").GetString();
+        Assert.Equal("2330", firstSymbol);
+    }
+
+    private sealed class TsmcSearchStubBrokerSpecProvider : IBrokerSymbolSpecProvider
+    {
+        public ValueTask<BrokerSymbolCatalogStatus> GetStatusAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new BrokerSymbolCatalogStatus(true, true, "Stub"));
+
+        public ValueTask<IReadOnlyList<BrokerSymbolSearchHit>> SearchAsync(string query, CancellationToken cancellationToken = default)
+        {
+            _ = query;
+            _ = cancellationToken;
+            var hits = new List<BrokerSymbolSearchHit>();
+            for (var i = 1; i <= 12; i++)
+            {
+                hits.Add(new BrokerSymbolSearchHit(
+                    $"CDF{i:D3}",
+                    $"台積電期貨{i:D3}",
+                    "TAIFEX",
+                    "Futures",
+                    $"CDF{i:D3}",
+                    "Stub"));
+            }
+
+            hits.Add(new BrokerSymbolSearchHit("2330", "台積電", "TWSE", "Stock", "2330", "Stub"));
+            return ValueTask.FromResult<IReadOnlyList<BrokerSymbolSearchHit>>(hits);
+        }
+
+        public ValueTask<BrokerSymbolSpecResult> GetSpecAsync(string symbol, string? exchange, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new BrokerSymbolSpecResult(false, false, "Stub", symbol, symbol, null));
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
