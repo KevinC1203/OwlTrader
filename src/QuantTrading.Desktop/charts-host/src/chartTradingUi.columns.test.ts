@@ -67,6 +67,7 @@ describe('chartTradingUi Fubon columns', () => {
 
     const handle = mountChartTradingUi(workspace, chartHost, {
       getSymbol: () => 'TX',
+      getDisplayName: () => '',
       getExchange: () => 'TAIFEX',
       getAccountId: () => 'acct-1',
       getTickSize: () => 1,

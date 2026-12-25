@@ -56,6 +56,7 @@ describe('chartTradingUi DOM', () => {
 
     const handle = mountChartTradingUi(workspace, chartHost, {
       getSymbol: () => 'TX',
+      getDisplayName: () => '台指期貨',
       getExchange: () => 'TAIFEX',
       getAccountId: () => undefined,
       getTickSize: () => 1,
@@ -83,6 +84,30 @@ describe('chartTradingUi DOM', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(dock.hidden).toBe(true);
+
+    handle.destroy();
+    workspace.remove();
+  });
+
+  it('shows symbol display name in order entry header line', async () => {
+    const workspace = document.createElement('div');
+    workspace.className = 'owl-chart-workspace';
+    const chartHost = document.createElement('div');
+    chartHost.id = 'terminal';
+    workspace.append(chartHost);
+    document.body.append(workspace);
+
+    const handle = mountChartTradingUi(workspace, chartHost, {
+      getSymbol: () => 'TX',
+      getDisplayName: () => '台指期貨',
+      getExchange: () => 'TAIFEX',
+      getAccountId: () => undefined,
+      getTickSize: () => 1,
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('.owl-order-entry__display-name')?.textContent).toBe('台指期貨');
+    });
 
     handle.destroy();
     workspace.remove();
