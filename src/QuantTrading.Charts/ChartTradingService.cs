@@ -1,6 +1,7 @@
 namespace QuantTrading.Charts;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
 using QuantTrading.Portfolio;
@@ -22,6 +23,8 @@ public sealed class ChartTradingService
 
     public Func<string, string?>? ResolveOutrightSymbol { get; init; }
 
+    public IRuntimeLogSink? Logs { get; init; }
+
     public async Task<ManualTradingResult> PlaceOrderAsync(
         ChartPlaceOrderRequest request,
         CancellationToken cancellationToken)
@@ -35,7 +38,18 @@ public sealed class ChartTradingService
         var symbol = ResolveOutrightSymbol?.Invoke(request.Symbol) ?? request.Symbol;
         var normalized = request with { Symbol = symbol };
         var orderRequest = ChartOrderMapper.ToOrderRequest(normalized, account);
-        return await _trading.SubmitManualOrderAsync(orderRequest, cancellationToken).ConfigureAwait(false);
+        Logs.LogApi(
+            RuntimeLogLevel.Info,
+            "ChartTrading",
+            $"Place order {request.Side} {symbol} x{request.Qty}",
+            new { request.Type, request.Symbol, account = account.Value });
+        var result = await _trading.SubmitManualOrderAsync(orderRequest, cancellationToken).ConfigureAwait(false);
+        if (!result.Accepted)
+        {
+            Logs.LogApi(RuntimeLogLevel.Warn, "ChartTrading", $"Place order rejected: {result.Message}", new { result.ErrorCode });
+        }
+
+        return result;
     }
 
     public async Task<ManualTradingResult> CancelOrderAsync(
@@ -43,9 +57,16 @@ public sealed class ChartTradingService
         CancellationToken cancellationToken)
     {
         var account = ResolveAccountId(request.Account);
-        return await _trading
+        Logs.LogApi(RuntimeLogLevel.Info, "ChartTrading", $"Cancel order {request.OrderId}", new { account = account.Value });
+        var result = await _trading
             .CancelManualOrderAsync(new OrderId(request.OrderId), account, cancellationToken)
             .ConfigureAwait(false);
+        if (!result.Accepted)
+        {
+            Logs.LogApi(RuntimeLogLevel.Warn, "ChartTrading", $"Cancel rejected: {result.Message}", new { result.ErrorCode });
+        }
+
+        return result;
     }
 
     public async Task<ManualTradingResult> ModifyOrderAsync(
@@ -55,9 +76,16 @@ public sealed class ChartTradingService
     {
         var account = ResolveAccountId(request.Account);
         var modification = ChartOrderMapper.ToOrderModification(request);
-        return await _trading
+        Logs.LogApi(RuntimeLogLevel.Info, "ChartTrading", $"Modify order {orderId.Value}", new { account = account.Value });
+        var result = await _trading
             .ModifyManualOrderAsync(orderId, account, modification, cancellationToken)
             .ConfigureAwait(false);
+        if (!result.Accepted)
+        {
+            Logs.LogApi(RuntimeLogLevel.Warn, "ChartTrading", $"Modify rejected: {result.Message}", new { result.ErrorCode });
+        }
+
+        return result;
     }
 
     public async Task<ChartTradingSnapshotDto> GetSnapshotAsync(

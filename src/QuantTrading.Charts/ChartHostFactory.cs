@@ -1,7 +1,9 @@
 namespace QuantTrading.Charts;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Fubon;
+using QuantTrading.Charts.Logging;
 using QuantTrading.Application;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
@@ -31,9 +33,10 @@ public static class ChartHostFactory
         var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
         var settings = new DesktopSettingsService(layout);
         var secrets = secretStore ?? DesktopSecretStoreFactory.CreateDefault();
-        var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot);
+        var runtimeLogs = new RuntimeLogStore();
+        var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot, runtimeLogs);
         var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot);
-        var riskAlerts = new DesktopRiskAlertService(trading, settings);
+        var riskAlerts = new DesktopRiskAlertService(trading, settings, runtimeLogs);
         IFubonQuoteGateway gateway = quoteGateway ?? new FubonNeoQuoteGateway(
             symbols =>
             {
@@ -73,6 +76,7 @@ public static class ChartHostFactory
             MarketData = marketData,
             RiskAlerts = riskAlerts,
             BrokerSymbolSpec = brokerSymbolSpec,
+            RuntimeLogs = runtimeLogs,
         };
         return CreateCore(
             trading,
@@ -104,6 +108,7 @@ public static class ChartHostFactory
         var holidays = TaifexHolidayConfig.LoadForRepository(repoRoot);
         var taifexRollover = TaifexContractRollover.Load(instrumentsPath, holidays);
         var symbolSettings = new SymbolSettingsStore(repoRoot, instrumentsPath, holidays, taifexRollover);
+        var runtimeLogs = desktop?.RuntimeLogs ?? new RuntimeLogStore();
         var marketData = desktop?.MarketData;
         var taifexSpecLookup = TaifexMarketDataSpecLookup.Load(instrumentsPath);
         var brokerCatalog = new BrokerSymbolCatalogService(
@@ -138,6 +143,7 @@ public static class ChartHostFactory
         {
             DenyStockOrOption = null,
             ResolveOutrightSymbol = symbol => ResolveExecutionSymbol(symbol, symbolSettings, marketData),
+            Logs = runtimeLogs,
         };
         var liveHub = new ChartLiveBarHub(
             trading.TryGetActiveKernel,
@@ -154,7 +160,8 @@ public static class ChartHostFactory
             defaultExchange,
             desktop,
             symbolSettings,
-            brokerCatalog);
+            brokerCatalog,
+            runtimeLogs);
     }
 
     private static string? ResolveExecutionSymbol(

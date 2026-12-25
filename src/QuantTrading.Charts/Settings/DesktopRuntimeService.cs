@@ -3,6 +3,7 @@ namespace QuantTrading.Charts.Settings;
 using System.Globalization;
 using System.Text.Json;
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.BrokerRouting;
@@ -15,6 +16,7 @@ public sealed class DesktopRuntimeService
     private readonly DesktopSettingsService _settings;
     private readonly IDesktopSecretStore _secrets;
     private readonly string _repoRoot;
+    private readonly IRuntimeLogSink? _logs;
     private readonly object _gate = new();
     private string? _selectedAccountId;
     private string _statusText = "Idle";
@@ -28,13 +30,15 @@ public sealed class DesktopRuntimeService
         TradingApplicationService trading,
         DesktopSettingsService settings,
         IDesktopSecretStore secrets,
-        string repoRoot)
+        string repoRoot,
+        IRuntimeLogSink? logs = null)
     {
         _trading = trading ?? throw new ArgumentNullException(nameof(trading));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
         _repoRoot = repoRoot;
+        _logs = logs;
     }
 
     public object GetStatus()
@@ -105,6 +109,7 @@ public sealed class DesktopRuntimeService
                 await _trading.StartMultiBrokerDemoAsync(cancellationToken).ConfigureAwait(false);
                 SelectFirstAccount();
                 SetStatus("Multi-account demo running");
+                _logs.LogSystem(RuntimeLogLevel.Info, "Runtime", "Multi-account demo runtime started.");
             }).ConfigureAwait(false);
     }
 
@@ -140,6 +145,7 @@ public sealed class DesktopRuntimeService
 
                 SelectFirstAccount();
                 SetStatus("Live runtime running");
+                _logs.LogSystem(RuntimeLogLevel.Info, "Runtime", "Live trading runtime started.");
             }).ConfigureAwait(false);
     }
 
@@ -151,6 +157,7 @@ public sealed class DesktopRuntimeService
             {
                 await _trading.StopAsync(cancellationToken).ConfigureAwait(false);
                 SetStatus("Runtime stopped");
+                _logs.LogSystem(RuntimeLogLevel.Info, "Runtime", "Trading runtime stopped.");
             }).ConfigureAwait(false);
     }
 
@@ -172,6 +179,7 @@ public sealed class DesktopRuntimeService
             _secrets.Get,
             cancellationToken).ConfigureAwait(false);
         SetStatus($"Connection '{connectionRef}' succeeded");
+        _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}).");
     }
 
     public async Task<object> RunBacktestAsync(JsonElement? overrideProfile, CancellationToken cancellationToken)
