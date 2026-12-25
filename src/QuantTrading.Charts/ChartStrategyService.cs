@@ -10,6 +10,7 @@ using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
 using QuantTrading.Strategy;
+using QuantTrading.TradingCalendar;
 
 public sealed class ChartStrategyService
 {
@@ -18,19 +19,22 @@ public sealed class ChartStrategyService
     private readonly ChartTradingService? _trading;
     private readonly StrategyCatalog _catalog;
     private readonly ParquetDataCatalog _dataCatalog;
+    private readonly SymbolSettingsStore? _symbolSettings;
 
     public ChartStrategyService(
         DesktopSettingsService settings,
         string repoRoot,
         IDataCatalog catalog,
         StrategyCatalog strategyCatalog,
-        ChartTradingService? trading = null)
+        ChartTradingService? trading = null,
+        SymbolSettingsStore? symbolSettings = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _repoRoot = repoRoot ?? throw new ArgumentNullException(nameof(repoRoot));
         _dataCatalog = catalog as ParquetDataCatalog ?? new ParquetDataCatalog(LoadCatalogOptions());
         _catalog = strategyCatalog;
         _trading = trading;
+        _symbolSettings = symbolSettings;
     }
 
     public const string DocumentName = "chart.strategies";
@@ -162,7 +166,11 @@ public sealed class ChartStrategyService
             UtcNanoseconds end,
             CancellationToken cancellationToken)
     {
-        var loader = new BarHistoricalLoader(_dataCatalog);
+        var holidays = TaifexHolidayConfig.LoadForRepository(_repoRoot);
+        var loader = new BarHistoricalLoader(
+            _dataCatalog,
+            holidays,
+            _symbolSettings is null ? null : _symbolSettings.TryGet);
         var engine = new BarModeStrategyBacktestEngine(loader);
         var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
         var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
@@ -184,6 +192,15 @@ public sealed class ChartStrategyService
         }
 
         var initialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture);
+        var pointValue = _symbolSettings?.TryGet(entry.InstrumentId)?.BigPointValue ?? entry.PointValueTwd;
+
+        if (_symbolSettings?.TryGet(entry.InstrumentId) is { IsContinuous: true } continuous)
+        {
+            var active = _symbolSettings.CreateContinuousResolver()
+                .ResolveActiveContract(continuous, DateTimeOffset.UtcNow);
+            execSymbol = active.OutrightInstrumentId;
+        }
+
         var request = new BarModeBacktestRequest
         {
             Strategy = strategy,
@@ -197,7 +214,7 @@ public sealed class ChartStrategyService
             InitialCapital = initialCapital,
             CommissionPerUnit = entry.CommissionPerUnit,
             SlippagePerUnit = entry.SlippagePerUnit,
-            PointValueTwd = entry.PointValueTwd,
+            PointValueTwd = pointValue,
             DefaultOrderQuantity = entry.LotSize,
             InstrumentIdForFills = execSymbol,
         };

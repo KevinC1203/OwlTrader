@@ -17,8 +17,9 @@ import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 import { renderBacktestHub } from './backtestHubPage';
+import { renderSymbolSettingsPage } from './symbolSettingsPage';
 
-type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'system';
+type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
 
 type Manifest = {
   rootDirectory: string;
@@ -77,7 +78,14 @@ function showPage(page: PageId): void {
   if (page === 'login') void renderLogin();
   if (page === 'backtest') void renderBacktest();
   if (page === 'instruments') void renderInstruments();
+  if (page === 'symbols') void renderSymbolSettings();
   if (page === 'system') void renderSystem();
+}
+
+async function renderSymbolSettings(): Promise<void> {
+  const root = document.getElementById('page-symbols');
+  if (!root) return;
+  await renderSymbolSettingsPage(root);
 }
 
 function field(label: string, id: string, value: unknown, type = 'text'): string {

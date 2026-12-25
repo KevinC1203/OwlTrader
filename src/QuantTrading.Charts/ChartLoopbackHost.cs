@@ -32,6 +32,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly string _defaultSymbol;
     private readonly string _defaultExchange;
     private readonly DesktopHostServices? _desktop;
+    private readonly SymbolSettingsStore? _symbolSettings;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -42,7 +43,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         string webRoot,
         string defaultSymbol,
         string defaultExchange,
-        DesktopHostServices? desktop = null)
+        DesktopHostServices? desktop = null,
+        SymbolSettingsStore? symbolSettings = null)
     {
         _read = read;
         _trade = trade;
@@ -51,6 +53,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _defaultSymbol = defaultSymbol;
         _defaultExchange = defaultExchange;
         _desktop = desktop;
+        _symbolSettings = symbolSettings;
     }
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
@@ -84,6 +87,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         MapApi(app);
+        MapSymbolSettingsApi(app);
         MapDesktopApi(app);
         _app = app;
         BaseUri = new Uri($"http://127.0.0.1:{reservedPort}");
@@ -308,6 +312,110 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             finally
             {
                 outbound.Writer.TryComplete();
+            }
+        });
+    }
+
+    private void MapSymbolSettingsApi(WebApplication app)
+    {
+        if (_symbolSettings is null)
+        {
+            return;
+        }
+
+        var store = _symbolSettings;
+        app.MapGet("/api/symbols", () => WriteJson(SymbolSettingsApi.ListSymbols(store)));
+
+        app.MapGet("/api/symbols/{symbol}", (string symbol) =>
+        {
+            try
+            {
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        });
+
+        app.MapPost("/api/symbols", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? throw new InvalidDataException("Body is required.");
+                var def = SymbolSettingsApi.ParseAndValidate(dto);
+                if (store.TryGet(def.Symbol) is not null)
+                {
+                    return Results.Problem($"Symbol {def.Symbol} already exists.", statusCode: StatusCodes.Status409Conflict);
+                }
+
+                store.SaveCustom(def);
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPut("/api/symbols/{symbol}", async (string symbol, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? throw new InvalidDataException("Body is required.");
+                var def = SymbolSettingsApi.ParseAndValidate(dto);
+                if (!string.Equals(def.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Results.Problem("Symbol in body must match URL.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                if (store.TryGet(symbol) is { IsBuiltIn: true })
+                {
+                    return Results.Problem("Built-in symbols cannot be modified.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                store.SaveCustom(def);
+                return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/symbols/{symbol}", (string symbol) =>
+        {
+            try
+            {
+                store.DeleteCustom(symbol);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/symbols/preview-rollover", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
+                    .ConfigureAwait(false)
+                    ?? throw new InvalidDataException("Body is required.");
+                return WriteJson(SymbolSettingsApi.PreviewRollover(store, dto));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });
     }
@@ -581,7 +689,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             settings.Layout.RepoRoot,
             parquetCatalog,
             strategyCatalog,
-            _trade);
+            _trade,
+            _symbolSettings);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
         var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
         var chartPortfolioBacktest = new ChartPortfolioBacktestService(strategyCatalog, parquetCatalog);

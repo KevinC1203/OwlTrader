@@ -99,6 +99,8 @@ public static class ChartHostFactory
             ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
         var registry = ChartInstrumentRegistry.LoadFromFile(instrumentsPath);
         var holidays = TaifexHolidayConfig.LoadForRepository(repoRoot);
+        var taifexRollover = TaifexContractRollover.Load(instrumentsPath, holidays);
+        var symbolSettings = new SymbolSettingsStore(repoRoot, instrumentsPath, holidays, taifexRollover);
         var marketData = desktop?.MarketData;
         var read = new ChartReadService(
             catalog,
@@ -110,25 +112,14 @@ public static class ChartHostFactory
             marketData is null
                 ? null
                 : query => SearchLocalCatalog(marketData, query),
-            holidays);
+            holidays,
+            symbolSettings);
         var trade = new ChartTradingService(
             trading,
             registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX")
         {
             DenyStockOrOption = null,
-            ResolveOutrightSymbol = marketData is null
-                ? null
-                : symbol =>
-                {
-                    var local = marketData.LocalCatalog.TryGet(symbol);
-                    if (local?.Product is { Length: > 0 } product
-                        && local.ContractMonth is { Length: > 0 } month)
-                    {
-                        return $"{product}-{month}";
-                    }
-
-                    return null;
-                },
+            ResolveOutrightSymbol = symbol => ResolveExecutionSymbol(symbol, symbolSettings, marketData),
         };
         var liveHub = new ChartLiveBarHub(
             trading.TryGetActiveKernel,
@@ -143,7 +134,35 @@ public static class ChartHostFactory
             chartsDistDirectory,
             defaultSymbol,
             defaultExchange,
-            desktop);
+            desktop,
+            symbolSettings);
+    }
+
+    private static string? ResolveExecutionSymbol(
+        string symbol,
+        SymbolSettingsStore symbolSettings,
+        MarketDataCatalogApplicationService? marketData)
+    {
+        if (symbolSettings.TryGet(symbol) is { IsContinuous: true } continuousDef)
+        {
+            var active = symbolSettings.CreateContinuousResolver()
+                .ResolveActiveContract(continuousDef, DateTimeOffset.UtcNow);
+            return active.OutrightInstrumentId;
+        }
+
+        if (marketData is null)
+        {
+            return null;
+        }
+
+        var local = marketData.LocalCatalog.TryGet(symbol);
+        if (local?.Product is { Length: > 0 } product
+            && local.ContractMonth is { Length: > 0 } month)
+        {
+            return $"{product}-{month}";
+        }
+
+        return null;
     }
 
     private static IReadOnlyList<ChartSymbolEntry> SearchLocalCatalog(
