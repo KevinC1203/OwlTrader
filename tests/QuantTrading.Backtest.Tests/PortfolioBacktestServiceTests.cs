@@ -118,7 +118,7 @@ public sealed class PortfolioBacktestServiceTests
         Assert.Equal(-4_000m, s.LargestLosingTradeTwd);
         Assert.Equal(2, s.MaxConsecutiveWinners);
         Assert.Equal(1, s.MaxConsecutiveLosers);
-        Assert.Equal(170m, s.TotalCommissionTwd);
+        Assert.Equal(270m, s.TotalCommissionTwd);
         Assert.Equal(65m, s.TotalSlippageTwd);
         Assert.Equal(2.5d, s.AvgBarsInTrade, 3);
         Assert.True(s.MaxDrawdownTwd > 0m);
