@@ -7,6 +7,18 @@ import { apiBase, getJson } from './settingsApi';
 import type { ActiveContractDto, SymbolDto } from './symbolSettingsPage';
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { mountStrategyListPanel } from './strategyListPanel';
+import {
+  CATEGORY_LABELS,
+  clearRuntimeLogs,
+  fetchRuntimeLogs,
+  renderLogTableHtml,
+} from './runtimeLogPanel';
+import type {
+  RuntimeLogCategoryFilter,
+  RuntimeLogEntry,
+  RuntimeLogLevelFilter,
+  RuntimeLogViewState,
+} from './runtimeLogTypes';
 
 export type ChartTradingContext = {
   getSymbol: () => string;
@@ -159,7 +171,17 @@ export function mountChartTradingUi(
   let activeDockPanel: DockPanelId = 'order';
   let runtimeActive = false;
   let snapshot: TradingSnapshot = emptyTradingSnapshot();
-  let bottomTab: 'orders' | 'fills' | 'positions' = 'orders';
+  let bottomTab: 'orders' | 'fills' | 'positions' | 'logs' = 'orders';
+  const logViewState: RuntimeLogViewState = {
+    category: 'all',
+    level: 'all',
+    query: '',
+    autoScroll: true,
+  };
+  const logEntries = new Map<number, RuntimeLogEntry>();
+  let lastLogId = 0;
+  let logPollBusy = false;
+  const logExpandedIds = new Set<number>();
 
   const orderFeed = new OwlTraderOrderFeed();
   const orderEngine = new OrderEngine({
@@ -459,6 +481,7 @@ export function mountChartTradingUi(
       { id: 'orders', label: '委託', count: snapshot.orders.length },
       { id: 'fills', label: '成交', count: snapshot.fills.length },
       { id: 'positions', label: '未平倉', count: snapshot.positions.filter((p) => p.side !== 'FLAT' && p.qty > 0).length },
+      { id: 'logs', label: 'Log', count: logEntries.size },
     ];
     bottomTabs.replaceChildren(
       ...defs.map((tab) => {
@@ -556,8 +579,184 @@ export function mountChartTradingUi(
       .join('');
   }
 
+  function sortedLogEntries(): RuntimeLogEntry[] {
+    return [...logEntries.values()].sort((a, b) => a.id - b.id).slice(-2000);
+  }
+
+  function renderLogToolbar(): HTMLElement {
+    const bar = document.createElement('div');
+    bar.className = 'owl-log-toolbar';
+    const categories: RuntimeLogCategoryFilter[] = ['all', 'system', 'api', 'strategy'];
+    const categoryRow = document.createElement('div');
+    categoryRow.className = 'owl-log-toolbar__filters';
+    for (const cat of categories) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'oac-btn owl-log-filter-btn';
+      btn.dataset.filterCategory = cat;
+      btn.setAttribute('aria-pressed', logViewState.category === cat ? 'true' : 'false');
+      btn.textContent = cat === 'all' ? '全部' : CATEGORY_LABELS[cat];
+      categoryRow.append(btn);
+    }
+
+    const levels: RuntimeLogLevelFilter[] = ['all', 'info', 'warn', 'error'];
+    const levelRow = document.createElement('div');
+    levelRow.className = 'owl-log-toolbar__filters';
+    for (const level of levels) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'oac-btn owl-log-filter-btn';
+      btn.dataset.filterLevel = level;
+      btn.setAttribute('aria-pressed', logViewState.level === level ? 'true' : 'false');
+      btn.textContent = level === 'all' ? '全部' : level.toUpperCase();
+      levelRow.append(btn);
+    }
+
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'owl-log-search';
+    search.placeholder = '關鍵字…';
+    search.value = logViewState.query;
+
+    const autoScroll = document.createElement('label');
+    autoScroll.className = 'owl-check owl-log-autoscroll';
+    autoScroll.innerHTML = `<input type="checkbox" ${logViewState.autoScroll ? 'checked' : ''} /> 自動捲動`;
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'oac-btn owl-log-clear';
+    clearBtn.textContent = '清除';
+
+    bar.append(categoryRow, levelRow, search, autoScroll, clearBtn);
+    return bar;
+  }
+
+  function wireLogToolbar(host: HTMLElement): void {
+    host.querySelectorAll<HTMLButtonElement>('[data-filter-category]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        logViewState.category = (btn.dataset.filterCategory ?? 'all') as RuntimeLogCategoryFilter;
+        lastLogId = 0;
+        logEntries.clear();
+        void refreshLogs(true);
+        renderBottomBody();
+      });
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-filter-level]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        logViewState.level = (btn.dataset.filterLevel ?? 'all') as RuntimeLogLevelFilter;
+        lastLogId = 0;
+        logEntries.clear();
+        void refreshLogs(true);
+        renderBottomBody();
+      });
+    });
+    const search = host.querySelector<HTMLInputElement>('.owl-log-search');
+    search?.addEventListener('change', () => {
+      logViewState.query = search.value;
+      lastLogId = 0;
+      logEntries.clear();
+      void refreshLogs(true);
+    });
+    const auto = host.querySelector<HTMLInputElement>('.owl-log-autoscroll input');
+    auto?.addEventListener('change', () => {
+      logViewState.autoScroll = auto.checked;
+    });
+    host.querySelector('.owl-log-clear')?.addEventListener('click', () => {
+      void (async () => {
+        try {
+          await clearRuntimeLogs(logViewState.category);
+          logEntries.clear();
+          lastLogId = 0;
+          logExpandedIds.clear();
+          renderBottomTabs();
+          renderBottomBody();
+        } catch {
+          // ignore
+        }
+      })();
+    });
+  }
+
+  function wireLogRows(): void {
+    bottomBody.querySelectorAll<HTMLButtonElement>('.owl-log-detail-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const row = btn.closest('tr');
+        const id = Number(row?.getAttribute('data-log-id') ?? '0');
+        const detail = row?.querySelector('.owl-log-detail');
+        const expanded = btn.dataset.expanded === '1';
+        if (expanded) {
+          logExpandedIds.delete(id);
+          btn.dataset.expanded = '0';
+          btn.textContent = '▸';
+          detail?.setAttribute('hidden', '');
+        } else {
+          logExpandedIds.add(id);
+          btn.dataset.expanded = '1';
+          btn.textContent = '▾';
+          detail?.removeAttribute('hidden');
+        }
+      });
+    });
+  }
+
+  async function refreshLogs(forceFull = false): Promise<void> {
+    if (logPollBusy) return;
+    logPollBusy = true;
+    try {
+      const sinceId = forceFull ? 0 : lastLogId;
+      const result = await fetchRuntimeLogs({
+        sinceId,
+        category: logViewState.category,
+        level: logViewState.level,
+        query: logViewState.query,
+      });
+      if (forceFull) {
+        logEntries.clear();
+      }
+      for (const entry of result.entries) {
+        logEntries.set(entry.id, entry);
+      }
+      if (result.latestId > lastLogId) {
+        lastLogId = result.latestId;
+      }
+      while (logEntries.size > 2500) {
+        const first = sortedLogEntries()[0];
+        if (!first) break;
+        logEntries.delete(first.id);
+      }
+      if (bottomTab === 'logs') {
+        renderBottomTabs();
+        const stream = bottomBody.querySelector('.owl-log-stream');
+        if (stream) {
+          const atBottom =
+            stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 24;
+          stream.innerHTML = renderLogTableHtml(sortedLogEntries(), logExpandedIds);
+          wireLogRows();
+          if (logViewState.autoScroll && (atBottom || forceFull)) {
+            stream.scrollTop = stream.scrollHeight;
+          }
+        }
+      }
+    } finally {
+      logPollBusy = false;
+    }
+  }
+
   function renderBottomBody(): void {
-    const tables: Record<typeof bottomTab, string> = {
+    if (bottomTab === 'logs') {
+      bottomBody.replaceChildren();
+      const toolbar = renderLogToolbar();
+      wireLogToolbar(toolbar);
+      const stream = document.createElement('div');
+      stream.className = 'owl-log-stream';
+      stream.innerHTML = renderLogTableHtml(sortedLogEntries(), logExpandedIds);
+      bottomBody.append(toolbar, stream);
+      wireLogRows();
+      void refreshLogs(true);
+      return;
+    }
+
+    const tables: Record<Exclude<typeof bottomTab, 'logs'>, string> = {
       orders: `<div class="owl-trade-table-scroll"><table class="owl-table owl-trade-table"><thead><tr>
         <th>委託書號</th><th>盤別</th><th>商品</th><th>買賣</th><th>倉別</th><th>條件</th><th>委託價</th>
         <th>有效</th><th>成交</th><th>剩餘</th><th>狀態</th><th>異動</th><th>訊息</th><th></th>
@@ -849,7 +1048,12 @@ export function mountChartTradingUi(
   renderBottomTabs();
   renderBottomBody();
 
-  const poll = globalThis.setInterval(() => void refreshSnapshot(), 1000);
+  const poll = globalThis.setInterval(() => {
+    void refreshSnapshot();
+    if (bottomTab === 'logs') {
+      void refreshLogs();
+    }
+  }, 1000);
   void refreshSnapshot();
 
   const resizeObs = new ResizeObserver(() => notifyChartResize());

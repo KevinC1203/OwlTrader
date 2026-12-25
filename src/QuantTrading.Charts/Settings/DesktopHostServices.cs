@@ -1,6 +1,7 @@
 namespace QuantTrading.Charts.Settings;
 
 using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Application;
 
 public sealed class DesktopHostServices
@@ -8,6 +9,8 @@ public sealed class DesktopHostServices
     public required DesktopSettingsService Settings { get; init; }
 
     public required DesktopRuntimeService Runtime { get; init; }
+
+    public IRuntimeLogSink? RuntimeLogs { get; init; }
 
     public required IDesktopSecretStore Secrets { get; init; }
 
