@@ -22,6 +22,23 @@ public sealed class SymbolContinuousContractResolverTests
     }
 
     [Fact]
+    public void REQ_SymbolSettings_AC04b_Sept2027_MidAutumnHoliday_ShiftsAnchorAndOffsets()
+    {
+        var holidays = LoadHolidays();
+        var resolver = new SymbolContinuousContractResolver(holidays);
+        var symbol = BuildTxContinuous(CustomRolloverRuleKind.NthWeekdayOfMonth, nthOffset: 0);
+        var septRollover = resolver.GetUpcomingRollovers(symbol, new DateOnly(2027, 9, 1), 8)
+            .First(r => r.FromExpiryYyyyMm == "202709");
+
+        Assert.Equal(new DateOnly(2027, 9, 16), septRollover.RolloverTradingDay);
+
+        var pre1Day = BuildTxContinuous(CustomRolloverRuleKind.NthWeekdayOfMonth, nthOffset: -1);
+        var pre1 = resolver.GetUpcomingRollovers(pre1Day, new DateOnly(2027, 9, 1), 8)
+            .First(r => r.FromExpiryYyyyMm == "202709");
+        Assert.Equal(new DateOnly(2027, 9, 14), pre1.RolloverTradingDay);
+    }
+
+    [Fact]
     public void REQ_SymbolSettings_AC04_TradingDayBeforeThirdWednesday_SkipsHolidays()
     {
         var holidays = LoadHolidays();

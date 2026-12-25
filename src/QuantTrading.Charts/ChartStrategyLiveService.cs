@@ -10,6 +10,7 @@ using QuantTrading.Domain;
 using QuantTrading.Strategy;
 using QuantTrading.Strategy.Execution;
 using QuantTrading.Strategy.Live;
+using QuantTrading.Charts.Settings;
 using QuantTrading.TradingCalendar;
 
 public sealed class ChartStrategyLiveService : IDisposable
@@ -18,8 +19,10 @@ public sealed class ChartStrategyLiveService : IDisposable
     private readonly StrategyCatalog _catalog;
     private readonly ParquetDataCatalog _dataCatalog;
     private readonly ChartStrategyService _strategies;
+    private readonly SymbolSettingsStore? _symbolSettings;
     private readonly TaifexContractRollover _rollover;
     private readonly TaifexHolidayCalendar _holidays;
+    private readonly Dictionary<string, string> _logicalByPhysicalQuote = new(StringComparer.OrdinalIgnoreCase);
     private readonly VirtualPositionManager _virtualPositions = new() { Mode = StrategyExecutionMode.AA };
     private readonly ConcurrentDictionary<string, ChartLiveStrategyRunner> _runners = new();
     private readonly ConcurrentDictionary<string, string> _runningFingerprints = new(StringComparer.Ordinal);
@@ -33,12 +36,14 @@ public sealed class ChartStrategyLiveService : IDisposable
         ParquetDataCatalog dataCatalog,
         ChartStrategyService strategies,
         string instrumentsConfigPath,
-        string holidayConfigPath)
+        string holidayConfigPath,
+        SymbolSettingsStore? symbolSettings = null)
     {
         _trading = trading;
         _catalog = catalog;
         _dataCatalog = dataCatalog;
         _strategies = strategies;
+        _symbolSettings = symbolSettings;
         _holidays = Directory.Exists(holidayConfigPath)
             ? TaifexHolidayCalendar.LoadFromDirectory(holidayConfigPath)
             : TaifexHolidayCalendar.LoadFromFile(holidayConfigPath);
@@ -302,6 +307,13 @@ public sealed class ChartStrategyLiveService : IDisposable
                 }
 
                 return ChartLiveKernelOrderFill.Resolve(kernel.Execution.GetOrder(new OrderId(result.OrderId!)), request.Quantity);
+            },
+            (symbol, tradingDay) =>
+            {
+                var asOf = new DateTimeOffset(
+                    tradingDay.ToDateTime(new TimeOnly(12, 0)),
+                    TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei").GetUtcOffset(tradingDay.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
+                return SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(_symbolSettings, symbol, asOf);
             });
 
         var context = new StrategyContext(
@@ -343,7 +355,7 @@ public sealed class ChartStrategyLiveService : IDisposable
                 }
             });
         await RegisterMarketDataAsync(entry, account, kernel, cancellationToken).ConfigureAwait(false);
-        var loader = new BarHistoricalLoader(_dataCatalog, _holidays);
+        var loader = _strategies.CreateBarHistoricalLoader();
         await runner.WarmupAsync(loader, cancellationToken).ConfigureAwait(false);
         return runner;
     }
@@ -391,13 +403,21 @@ public sealed class ChartStrategyLiveService : IDisposable
 
         async Task RegisterSeries(string symbol, string interval, string session)
         {
-            var instrument = new InstrumentId(symbol);
-            await _trading.SubscribeMarketDataAsync(account, instrument, MarketDataType.Trade, cancellationToken)
+            var physical = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                _symbolSettings,
+                symbol,
+                DateTimeOffset.UtcNow) ?? symbol;
+            if (!string.Equals(physical, symbol, StringComparison.OrdinalIgnoreCase))
+            {
+                _logicalByPhysicalQuote[physical] = symbol;
+            }
+
+            await _trading.SubscribeMarketDataAsync(account, new InstrumentId(physical), MarketDataType.Trade, cancellationToken)
                 .ConfigureAwait(false);
-            dataEngine.RegisterBarAggregation(instrument, BarAggregation.OneMinute, session, _holidays);
+            dataEngine.RegisterBarAggregation(new InstrumentId(symbol), BarAggregation.OneMinute, session, _holidays);
             if (BarAggregation.TryParseInterval(interval, out var barType, out _))
             {
-                dataEngine.RegisterBarAggregation(instrument, barType, session, _holidays);
+                dataEngine.RegisterBarAggregation(new InstrumentId(symbol), barType, session, _holidays);
             }
         }
 
@@ -435,9 +455,15 @@ public sealed class ChartStrategyLiveService : IDisposable
                 return;
             }
 
+            var tick = trade.Trade;
+            if (_logicalByPhysicalQuote.TryGetValue(tick.InstrumentId.Value, out var logical))
+            {
+                tick = tick with { InstrumentId = new InstrumentId(logical) };
+            }
+
             foreach (var runner in _runners.Values)
             {
-                runner.OnTrade(trade.Trade);
+                runner.OnTrade(tick);
             }
         });
     }

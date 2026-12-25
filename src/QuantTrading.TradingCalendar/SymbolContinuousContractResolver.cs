@@ -181,11 +181,16 @@ public sealed class SymbolContinuousContractResolver
                     ? lastTradingDay.AddDays(-rule.TradingDaysBeforeExpiry)
                     : _holidays.AddTradingDays(lastTradingDay, -rule.TradingDaysBeforeExpiry),
             CustomRolloverRuleKind.NthWeekdayOfMonth when config.NthWeekday is { } nth =>
-                _holidays.AddTradingDays(
+                ApplyRolloverAnchor(
                     GetNthWeekdayOfMonth(lastTradingDay.Year, lastTradingDay.Month, nth.Weekday, nth.Nth),
                     nth.TradingDayOffset),
             CustomRolloverRuleKind.FixedDayOfMonth when config.FixedDayOfMonth is { } fixedDay =>
-                _holidays.AddTradingDays(lastTradingDay, fixedDay.TradingDayOffset),
+                ApplyRolloverAnchor(
+                    new DateOnly(
+                        lastTradingDay.Year,
+                        lastTradingDay.Month,
+                        Math.Min(fixedDay.DayOfMonth, DateTime.DaysInMonth(lastTradingDay.Year, lastTradingDay.Month))),
+                    fixedDay.TradingDayOffset),
             _ when _taifexRollover is not null =>
                 _taifexRollover.GetRollTriggerDay(config.RootSymbol, FormatExpiryFromLastDay(lastTradingDay)),
             _ => _holidays.AddTradingDays(lastTradingDay, -2),
@@ -195,15 +200,23 @@ public sealed class SymbolContinuousContractResolver
     private static string FormatExpiryFromLastDay(DateOnly lastTradingDay) =>
         $"{lastTradingDay.Year:D4}{lastTradingDay.Month:D2}";
 
-    private DateOnly AdjustToTradingDay(DateOnly anchor, int tradingDayOffset)
+    private DateOnly ApplyRolloverAnchor(DateOnly calendarAnchor, int tradingDayOffset)
     {
-        if (tradingDayOffset == 0)
+        if (tradingDayOffset < 0)
         {
-            return _holidays.IsTradingDay(anchor) ? anchor : _holidays.GetNextTradingDay(anchor.AddDays(-1));
+            return _holidays.AddTradingDays(calendarAnchor, tradingDayOffset);
         }
 
-        return _holidays.AddTradingDays(anchor, tradingDayOffset);
+        var shifted = _holidays.IsTradingDay(calendarAnchor)
+            ? calendarAnchor
+            : _holidays.GetNextTradingDay(calendarAnchor.AddDays(-1));
+        return tradingDayOffset == 0
+            ? shifted
+            : _holidays.AddTradingDays(shifted, tradingDayOffset);
     }
+
+    private DateOnly AdjustToTradingDay(DateOnly anchor, int tradingDayOffset) =>
+        ApplyRolloverAnchor(anchor, tradingDayOffset);
 
     private static DateOnly GetNthWeekdayOfMonth(int year, int month, DayOfWeek weekday, int nth)
     {

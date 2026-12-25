@@ -5,33 +5,49 @@ using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Backtest.Portfolio;
 using QuantTrading.DataCatalog;
 using QuantTrading.Domain;
+using QuantTrading.Charts.Settings;
 using QuantTrading.Strategy;
+using QuantTrading.TradingCalendar;
 
 public sealed class ChartPortfolioBacktestService
 {
     private readonly StrategyCatalog _catalog;
     private readonly ParquetDataCatalog _dataCatalog;
+    private readonly SymbolSettingsStore? _symbolSettings;
+    private readonly string? _repoRoot;
 
-    public ChartPortfolioBacktestService(StrategyCatalog catalog, ParquetDataCatalog dataCatalog)
+    public ChartPortfolioBacktestService(
+        StrategyCatalog catalog,
+        ParquetDataCatalog dataCatalog,
+        SymbolSettingsStore? symbolSettings = null,
+        string? repoRoot = null)
     {
         _catalog = catalog;
         _dataCatalog = dataCatalog;
+        _symbolSettings = symbolSettings;
+        _repoRoot = repoRoot;
     }
 
     public async Task<PortfolioBacktestReport> RunAsync(
         ChartPortfolioBacktestApiRequest request,
         CancellationToken cancellationToken)
     {
-        var loader = new BarHistoricalLoader(_dataCatalog);
+        var holidays = _repoRoot is null
+            ? null
+            : TaifexHolidayConfig.LoadForRepository(_repoRoot);
+        var loader = new BarHistoricalLoader(
+            _dataCatalog,
+            holidays,
+            _symbolSettings is null ? null : _symbolSettings.TryGet);
         var service = new PortfolioBacktestService(
             loader,
             (id, parameters) => _catalog.Create(id, new Dictionary<string, string>(parameters, StringComparer.Ordinal)));
 
-        var legs = request.Runs.Select(MapLeg).ToList();
+        var legs = request.Runs.Select(run => MapLeg(run)).ToList();
         return await service.RunAsync(legs, cancellationToken).ConfigureAwait(false);
     }
 
-    private static PortfolioBacktestLegRequest MapLeg(ChartPortfolioRunApiRequest run)
+    private PortfolioBacktestLegRequest MapLeg(ChartPortfolioRunApiRequest run)
     {
         var start = ParseNs(run.StartInclusiveUtc, 0);
         var end = ParseNs(run.EndExclusiveUtc, long.MaxValue);
@@ -47,9 +63,15 @@ public sealed class ChartPortfolioBacktestService
             CapitalAllocationTwd = run.CapitalAllocationTwd ?? 1_000_000m,
             CommissionPerUnit = run.CommissionPerUnit,
             SlippagePerUnit = run.SlippagePerUnit,
-            PointValueTwd = run.PointValueTwd ?? 200m,
+            PointValueTwd = SymbolSettingsExecutionHelper.ResolveBigPointValue(
+                _symbolSettings,
+                run.InstrumentId,
+                run.PointValueTwd ?? 200m),
             LotSize = run.LotSize ?? 1,
-            ExecutionInstrumentId = run.ExecutionInstrumentId,
+            ExecutionInstrumentId = SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(
+                _symbolSettings,
+                run.InstrumentId,
+                DateTimeOffset.UtcNow) ?? run.ExecutionInstrumentId,
             StartInclusive = new UtcNanoseconds(start),
             EndExclusive = new UtcNanoseconds(end),
         };

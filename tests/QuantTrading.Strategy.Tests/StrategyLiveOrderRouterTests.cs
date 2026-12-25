@@ -64,6 +64,46 @@ public sealed class StrategyLiveOrderRouterTests
     }
 
     [Fact]
+    public async Task REQ_SymbolSettings_AC08_LiveRouter_CustomContinuous_ResolvesActiveTxContract()
+    {
+        var submitted = new List<string>();
+        var instruments = Path.Combine(RepoRoot(), "docs", "config", "instruments.taifex.json");
+        var holidays = Path.Combine(RepoRoot(), "docs", "config", "taifex-holidays-2026.json");
+        var rollover = TaifexContractRollover.Load(instruments, TaifexHolidayCalendar.LoadFromFile(holidays));
+        var router = new StrategyLiveOrderRouter(
+            new StrategyOrderRouterContext(
+                new AccountId("acct"),
+                new StrategyId("test"),
+                "TX_PRE1D",
+                ContinuousRolloverEnabled: true,
+                RolloverDaysBeforeSettlement: 2,
+                ExecutionInstrumentId: null,
+                QuantityMultiplier: 1m,
+                VirtualPositionManagementEnabled: true,
+                ExecutionMode: "aa"),
+            rollover,
+            new VirtualPositionManager { Mode = StrategyExecutionMode.AA },
+            (request, _) =>
+            {
+                submitted.Add(request.InstrumentId.Value);
+                return Task.FromResult(StrategyOrderSubmitResult.Success(request.Quantity.Value));
+            },
+            (_, _) => "TX-202701");
+
+        var strategy = new LongIntentStrategy(1);
+        await router.RouteIntentsAsync(
+            "e1",
+            strategy,
+            [new StrategyOrderIntent(StrategyOrderActionKind.Buy, 1, null, new UtcNanoseconds(0))],
+            100m,
+            new DateOnly(2026, 6, 2),
+            CancellationToken.None);
+
+        Assert.Single(submitted);
+        Assert.Equal("TX-202701", submitted[0]);
+    }
+
+    [Fact]
     public async Task REQ_LiveRouter_LongPlusOne_SellShortOne_SubmitsSellTwo()
     {
         var submitted = new List<(OrderSide Side, decimal Qty)>();

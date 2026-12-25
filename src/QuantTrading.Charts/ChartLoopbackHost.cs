@@ -280,7 +280,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 try
                 {
-                    await marketData.SubscribeAsync(symbol, session, ct).ConfigureAwait(false);
+                    var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                        _symbolSettings,
+                        symbol,
+                        DateTimeOffset.UtcNow);
+                    await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException)
                 {
@@ -342,9 +346,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         {
             try
             {
-                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
-                    .ConfigureAwait(false)
-                    ?? throw new InvalidDataException("Body is required.");
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
                 var def = SymbolSettingsApi.ParseAndValidate(dto);
                 if (store.TryGet(def.Symbol) is not null)
                 {
@@ -354,7 +356,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 store.SaveCustom(def);
                 return WriteJson(SymbolSettingsApi.GetSymbol(store, def.Symbol));
             }
-            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
@@ -364,9 +366,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         {
             try
             {
-                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
-                    .ConfigureAwait(false)
-                    ?? throw new InvalidDataException("Body is required.");
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
                 var def = SymbolSettingsApi.ParseAndValidate(dto);
                 if (!string.Equals(def.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
                 {
@@ -385,7 +385,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
             }
-            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
@@ -408,12 +408,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         {
             try
             {
-                var dto = await JsonSerializer.DeserializeAsync<SymbolSettingsJson.SymbolDto>(http.Request.Body, JsonOptions, ct)
-                    .ConfigureAwait(false)
-                    ?? throw new InvalidDataException("Body is required.");
+                var dto = await SymbolSettingsApi.DeserializeSymbolDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
                 return WriteJson(SymbolSettingsApi.PreviewRollover(store, dto));
             }
-            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
@@ -693,7 +691,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             _symbolSettings);
         var strategyScripts = new ChartStrategyScriptService(strategiesDirectory, strategyCatalog);
         var chartStrategyOptimization = new ChartStrategyOptimizationService(chartStrategies, strategyCatalog, parquetCatalog);
-        var chartPortfolioBacktest = new ChartPortfolioBacktestService(strategyCatalog, parquetCatalog);
+        var chartPortfolioBacktest = new ChartPortfolioBacktestService(
+            strategyCatalog,
+            parquetCatalog,
+            _symbolSettings,
+            settings.Layout.RepoRoot);
         var optimizerPresets = new StrategyOptimizerPresetService(settings);
         ChartStrategyLiveService? chartStrategyLive = null;
         if (_desktop is not null)
@@ -704,7 +706,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 parquetCatalog,
                 chartStrategies,
                 settings.ResolveInstrumentsPath(),
-                Path.Combine(settings.Layout.RepoRoot, "docs", "config"));
+                Path.Combine(settings.Layout.RepoRoot, "config"),
+                _symbolSettings);
         }
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
@@ -1155,7 +1158,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest("instrumentId and session are required.");
                 }
 
-                await marketData.SubscribeAsync(body.InstrumentId, body.Session, ct).ConfigureAwait(false);
+                var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+                    _symbolSettings,
+                    body.InstrumentId,
+                    DateTimeOffset.UtcNow);
+                await marketData.SubscribeAsync(body.InstrumentId, body.Session, brokerId, ct).ConfigureAwait(false);
                 return Results.Ok();
             }
             catch (Exception ex)

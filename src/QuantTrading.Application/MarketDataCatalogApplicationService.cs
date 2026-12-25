@@ -18,6 +18,7 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     private readonly Func<bool> _runtimeActive;
     private readonly object _gate = new();
     private readonly Dictionary<string, LiveInstrumentState> _live = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _quoteLogicalAliases = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<TradeTick> _pendingTicks = [];
     private readonly List<Bar> _pendingClosedBars = [];
     private BackfillStatus _backfill = BackfillStatus.Idle;
@@ -196,10 +197,32 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task SubscribeAsync(string instrumentId, string session, CancellationToken cancellationToken)
+    public async Task SubscribeAsync(string instrumentId, string session, CancellationToken cancellationToken) =>
+        await SubscribeAsync(instrumentId, session, brokerInstrumentId: null, cancellationToken).ConfigureAwait(false);
+
+    public async Task SubscribeAsync(
+        string logicalInstrumentId,
+        string session,
+        string? brokerInstrumentId,
+        CancellationToken cancellationToken)
     {
         EnsureQuoteSession();
-        var instrument = ResolveInstrument(instrumentId);
+        var physical = string.IsNullOrWhiteSpace(brokerInstrumentId) ? logicalInstrumentId : brokerInstrumentId;
+        if (!string.Equals(physical, logicalInstrumentId, StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_gate)
+            {
+                if (!_quoteLogicalAliases.TryGetValue(physical, out var logicals))
+                {
+                    logicals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    _quoteLogicalAliases[physical] = logicals;
+                }
+
+                logicals.Add(logicalInstrumentId);
+            }
+        }
+
+        var instrument = ResolveInstrument(physical);
         await _gateway.SubscribeTradesAsync(instrument, session, OnLiveTrade, cancellationToken).ConfigureAwait(false);
     }
 
@@ -207,13 +230,37 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (!_live.TryGetValue(instrumentId.Value, out var state))
+            if (!TryGetLiveState(instrumentId.Value, out var state))
             {
                 return null;
             }
 
             return string.Equals(barType.Value, "1d", StringComparison.Ordinal) ? state.LastDaily : state.LastMinute;
         }
+    }
+
+    private bool TryGetLiveState(string instrumentId, out LiveInstrumentState state)
+    {
+        if (_live.TryGetValue(instrumentId, out state!))
+        {
+            return true;
+        }
+
+        foreach (var pair in _quoteLogicalAliases)
+        {
+            if (!pair.Value.Contains(instrumentId))
+            {
+                continue;
+            }
+
+            if (_live.TryGetValue(pair.Key, out state!))
+            {
+                return true;
+            }
+        }
+
+        state = null!;
+        return false;
     }
 
     public async ValueTask DisposeAsync()
@@ -380,6 +427,14 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             }
 
             state.LastDaily = nextDaily;
+            if (_quoteLogicalAliases.TryGetValue(trade.InstrumentId.Value, out var logicals))
+            {
+                foreach (var logical in logicals)
+                {
+                    _live[logical] = state;
+                }
+            }
+
             _pendingTicks.Add(trade);
             if (_pendingTicks.Count >= 50)
             {

@@ -39,6 +39,30 @@ public sealed class ChartStrategyService
 
     public const string DocumentName = "chart.strategies";
 
+    public BarHistoricalLoader CreateBarHistoricalLoader()
+    {
+        var holidays = TaifexHolidayConfig.LoadForRepository(_repoRoot);
+        return new BarHistoricalLoader(
+            _dataCatalog,
+            holidays,
+            _symbolSettings is null ? null : _symbolSettings.TryGet);
+    }
+
+    public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>
+        SymbolSettingsExecutionHelper.ResolveBigPointValue(_symbolSettings, entry.InstrumentId, entry.PointValueTwd);
+
+    public string ResolveExecutionInstrumentId(ChartStrategyEntry entry)
+    {
+        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
+            ? entry.InstrumentId
+            : entry.ExecutionInstrumentId;
+        var resolved = SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(
+            _symbolSettings,
+            entry.InstrumentId,
+            DateTimeOffset.UtcNow);
+        return resolved ?? execSymbol;
+    }
+
     public object GetBootstrapPayload()
     {
         var document = LoadDocument();
@@ -166,16 +190,10 @@ public sealed class ChartStrategyService
             UtcNanoseconds end,
             CancellationToken cancellationToken)
     {
-        var holidays = TaifexHolidayConfig.LoadForRepository(_repoRoot);
-        var loader = new BarHistoricalLoader(
-            _dataCatalog,
-            holidays,
-            _symbolSettings is null ? null : _symbolSettings.TryGet);
+        var loader = CreateBarHistoricalLoader();
         var engine = new BarModeStrategyBacktestEngine(loader);
         var reference = entry.ReferenceSeries.Select(r => new BarDataSeriesConfig(r.InstrumentId, r.BarType, r.Session)).ToList();
-        var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
-            ? entry.InstrumentId
-            : entry.ExecutionInstrumentId;
+        var execSymbol = ResolveExecutionInstrumentId(entry);
         var data1Config = new BarDataSeriesConfig(entry.InstrumentId, entry.BarType, entry.Session);
         var seriesConfigs = new List<BarDataSeriesConfig> { data1Config };
         seriesConfigs.AddRange(reference);
@@ -192,14 +210,7 @@ public sealed class ChartStrategyService
         }
 
         var initialCapital = decimal.Parse(entry.InitialCapital, CultureInfo.InvariantCulture);
-        var pointValue = _symbolSettings?.TryGet(entry.InstrumentId)?.BigPointValue ?? entry.PointValueTwd;
-
-        if (_symbolSettings?.TryGet(entry.InstrumentId) is { IsContinuous: true } continuous)
-        {
-            var active = _symbolSettings.CreateContinuousResolver()
-                .ResolveActiveContract(continuous, DateTimeOffset.UtcNow);
-            execSymbol = active.OutrightInstrumentId;
-        }
+        var pointValue = ResolvePointValueTwd(entry);
 
         var request = new BarModeBacktestRequest
         {
@@ -233,7 +244,7 @@ public sealed class ChartStrategyService
                 entry.StartDateTaipei,
                 entry.EndDateTaipei,
                 initialCapital,
-                entry.PointValueTwd,
+                pointValue,
                 entry.CommissionPerUnit,
                 entry.SlippagePerUnit,
                 generatedAt));

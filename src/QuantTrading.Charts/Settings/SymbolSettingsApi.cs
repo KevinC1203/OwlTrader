@@ -6,6 +6,42 @@ using QuantTrading.TradingCalendar;
 
 public static class SymbolSettingsApi
 {
+    public static SymbolSettingsJson.SymbolDto DeserializeSymbolDto(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new InvalidDataException("Request body is required.");
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<SymbolSettingsJson.SymbolDto>(json, SymbolSettingsJson.Options)
+                ?? throw new InvalidDataException("Request body is required.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Invalid JSON: {ex.Message}", ex);
+        }
+    }
+
+    public static async Task<SymbolSettingsJson.SymbolDto> DeserializeSymbolDtoAsync(Stream body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (doc.RootElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            {
+                throw new InvalidDataException("Request body is required.");
+            }
+
+            return doc.Deserialize<SymbolSettingsJson.SymbolDto>(SymbolSettingsJson.Options)
+                ?? throw new InvalidDataException("Request body is required.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Invalid JSON: {ex.Message}", ex);
+        }
+    }
     public static object ListSymbols(SymbolSettingsStore store)
     {
         var resolver = store.CreateContinuousResolver();
@@ -23,9 +59,16 @@ public static class SymbolSettingsApi
 
     public static SymbolDefinition ParseAndValidate(SymbolSettingsJson.SymbolDto dto)
     {
-        var domain = SymbolSettingsJson.ToDomain(dto, builtIn: false);
-        SymbolSettingsStore.Validate(domain);
-        return domain;
+        try
+        {
+            var domain = SymbolSettingsJson.ToDomain(dto, builtIn: false);
+            SymbolSettingsStore.Validate(domain);
+            return domain;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
     }
 
     public static object PreviewRollover(SymbolSettingsStore store, SymbolSettingsJson.SymbolDto dto)
