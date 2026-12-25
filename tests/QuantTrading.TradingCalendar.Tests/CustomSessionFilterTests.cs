@@ -11,13 +11,59 @@ public sealed class CustomSessionFilterTests
         var sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight);
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
 
+        Assert.True(Within(sessions, tz, 2026, 6, 2, 8, 45));
+        Assert.False(Within(sessions, tz, 2026, 6, 2, 8, 44));
         Assert.True(Within(sessions, tz, 2026, 6, 2, 9, 0));
         Assert.True(Within(sessions, tz, 2026, 6, 2, 13, 44));
+        Assert.True(Within(sessions, tz, 2026, 6, 2, 13, 45));
         Assert.False(Within(sessions, tz, 2026, 6, 2, 13, 46));
-        Assert.False(Within(sessions, tz, 2026, 6, 2, 8, 44));
+        Assert.False(Within(sessions, tz, 2026, 6, 2, 14, 59));
+        Assert.True(Within(sessions, tz, 2026, 6, 2, 15, 0));
         Assert.True(Within(sessions, tz, 2026, 6, 2, 15, 30));
         Assert.True(Within(sessions, tz, 2026, 6, 3, 4, 30));
+        Assert.True(Within(sessions, tz, 2026, 6, 3, 5, 0));
         Assert.False(Within(sessions, tz, 2026, 6, 3, 5, 1));
+    }
+
+    [Fact]
+    public void REQ_SymbolSettings_AC03_SessionCloseBoundaryBars_RetainedInFilterBars()
+    {
+        var sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var bars = new[]
+        {
+            BarAt(sessions, tz, 2026, 6, 2, 13, 44),
+            BarAt(sessions, tz, 2026, 6, 2, 13, 45),
+            BarAt(sessions, tz, 2026, 6, 2, 13, 46),
+            BarAt(sessions, tz, 2026, 6, 3, 5, 0),
+            BarAt(sessions, tz, 2026, 6, 3, 5, 1),
+        };
+
+        var filtered = CustomSessionFilter.FilterBars(bars, sessions, tz.Id);
+        var minutes = filtered
+            .Select(b =>
+            {
+                var utc = DateTimeOffset.FromUnixTimeSeconds(b.StartTimestamp.Value / 1_000_000_000L);
+                var local = TimeZoneInfo.ConvertTime(utc, tz);
+                return (local.Month, local.Day, local.Hour, local.Minute);
+            })
+            .ToHashSet();
+
+        Assert.Contains((6, 2, 13, 44), minutes);
+        Assert.Contains((6, 2, 13, 45), minutes);
+        Assert.DoesNotContain((6, 2, 13, 46), minutes);
+        Assert.Contains((6, 3, 5, 0), minutes);
+        Assert.DoesNotContain((6, 3, 5, 1), minutes);
+    }
+
+    [Fact]
+    public void REQ_SymbolSettings_AC04_NightSessionClose_AnchorsTradingDate()
+    {
+        var sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var local = new DateTimeOffset(2026, 6, 3, 5, 0, 0, tz.GetUtcOffset(new DateTime(2026, 6, 3, 5, 0, 0)));
+        var tradingDate = CustomSessionFilter.GetTradingDate(local.ToUniversalTime(), sessions, tz.Id, holidays: null);
+        Assert.Equal(new DateOnly(2026, 6, 2), tradingDate);
     }
 
     [Fact]
@@ -28,6 +74,28 @@ public sealed class CustomSessionFilterTests
         var utc = new DateTimeOffset(2026, 6, 2, 1, 30, 0, TimeSpan.Zero);
         var tradingDate = CustomSessionFilter.GetTradingDate(utc, sessions, tz.Id, holidays: null);
         Assert.Equal(new DateOnly(2026, 6, 2), tradingDate);
+    }
+
+    private static Bar BarAt(
+        IReadOnlyList<TradingSessionRule> sessions,
+        TimeZoneInfo tz,
+        int y,
+        int m,
+        int d,
+        int hour,
+        int minute)
+    {
+        var local = new DateTimeOffset(y, m, d, hour, minute, 0, tz.GetUtcOffset(new DateTime(y, m, d, hour, minute, 0)));
+        var ns = local.ToUniversalTime().ToUnixTimeMilliseconds() * 1_000_000L;
+        return new Bar
+        {
+            StartTimestamp = new UtcNanoseconds(ns),
+            Open = new Price(1m),
+            High = new Price(1m),
+            Low = new Price(1m),
+            Close = new Price(1m),
+            Volume = new Quantity(1m),
+        };
     }
 
     private static bool Within(

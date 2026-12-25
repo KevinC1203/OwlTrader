@@ -90,12 +90,12 @@ public static class CustomSessionFilter
         var time = TimeOnly.FromDateTime(local.DateTime);
         if (rule.OpenDay == rule.CloseDay && rule.CloseTime > rule.OpenTime)
         {
-            return time >= rule.OpenTime && time < rule.CloseTime;
+            return time >= rule.OpenTime && time <= rule.CloseTime;
         }
 
         if (rule.CloseTime <= rule.OpenTime || rule.CloseDay != rule.OpenDay)
         {
-            return time >= rule.OpenTime || time < rule.CloseTime;
+            return time >= rule.OpenTime || time <= rule.CloseTime;
         }
 
         var openAt = ComposeLocal(rule.OpenDay, rule.OpenTime, local);
@@ -105,14 +105,14 @@ public static class CustomSessionFilter
             closeAt = closeAt.AddDays(7);
         }
 
-        if (local >= openAt && local < closeAt)
+        if (local >= openAt && local <= closeAt)
         {
             return true;
         }
 
         var prevOpen = openAt.AddDays(-7);
         var prevClose = closeAt.AddDays(-7);
-        return local >= prevOpen && local < prevClose;
+        return local >= prevOpen && local <= prevClose;
     }
 
     private static DateOnly ResolveSessionOpenDate(DateTimeOffset local, TradingSessionRule rule)

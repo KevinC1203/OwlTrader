@@ -141,6 +141,39 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         return await RunBackfillAsync(instrument, request, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<MultiSessionBackfillResult> BackfillAllRequestedSessionsAsync(
+        BackfillRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var sessions = MarketDataBackfillSessions.ResolveFubonStorageSessions(request.Session);
+        if (sessions.Count == 1)
+        {
+            var status = await BackfillAsync(request, cancellationToken).ConfigureAwait(false);
+            return MultiSessionBackfillResult.FromOutcomes([new SessionBackfillOutcome(sessions[0], status)]);
+        }
+
+        var outcomes = new List<SessionBackfillOutcome>(sessions.Count);
+        foreach (var session in sessions)
+        {
+            try
+            {
+                var status = await BackfillAsync(
+                    MarketDataBackfillSessions.WithSession(request, session),
+                    cancellationToken).ConfigureAwait(false);
+                outcomes.Add(new SessionBackfillOutcome(session, status));
+            }
+            catch (Exception ex)
+            {
+                outcomes.Add(new SessionBackfillOutcome(
+                    session,
+                    new BackfillStatus("failed", 0, _gateway.HistoryApiCalls, 0, ex.Message)));
+            }
+        }
+
+        return MultiSessionBackfillResult.FromOutcomes(outcomes);
+    }
+
     public async Task<BackfillStatus> BackfillOutrightInstrumentAsync(
         BackfillRequest request,
         CancellationToken cancellationToken)
