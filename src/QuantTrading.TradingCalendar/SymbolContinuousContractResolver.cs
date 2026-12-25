@@ -82,6 +82,7 @@ public sealed class SymbolContinuousContractResolver
                 BrokerSymbol = TryFormatBroker(config, row.ExpiryYyyyMm),
                 SegmentStartInclusive = segmentStart,
                 SegmentEndExclusive = segmentEnd,
+                RolloverTradingDay = row.RolloverTradingDay,
             });
         }
 
