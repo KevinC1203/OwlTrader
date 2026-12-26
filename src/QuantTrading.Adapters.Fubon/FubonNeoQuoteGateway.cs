@@ -22,6 +22,8 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
     private readonly FubonMinuteRateLimiter _intradayLimiter = new(300);
     private readonly Dictionary<string, FubonDirectoryEntry> _known = new(StringComparer.Ordinal);
     private readonly List<(FubonDirectoryEntry Instrument, string Session)> _tradeSubscriptions = [];
+    private readonly HashSet<(string InstrumentId, string Session, Action<TradeTick> Handler)> _tradeHandlerKeys = new();
+    private readonly HashSet<(string InstrumentId, string Session)> _streamTradeSubscriptions = new();
     private readonly object _gate = new();
     private readonly FubonQuoteStreamWatchdog _watchdog = new();
     private readonly Action<IReadOnlyList<string>>? _onMarketDataReconnect;
@@ -95,6 +97,13 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
         _connectionOptions = null;
         _subscriptions = 0;
         _tradeSubscribers.Clear();
+        lock (_gate)
+        {
+            _tradeHandlerKeys.Clear();
+            _streamTradeSubscriptions.Clear();
+            _tradeSubscriptions.Clear();
+        }
+
         _heartbeatTimer?.Dispose();
         _heartbeatTimer = null;
     }
@@ -354,6 +363,15 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
     {
         ArgumentNullException.ThrowIfNull(onTrade);
         cancellationToken.ThrowIfCancellationRequested();
+        var handlerKey = (instrument.InstrumentId, session, onTrade);
+        lock (_gate)
+        {
+            if (!_tradeHandlerKeys.Add(handlerKey))
+            {
+                return;
+            }
+        }
+
         if (_subscriptions >= 300)
         {
             throw new InvalidOperationException("Quote subscription limit of 300 has been reached.");
@@ -365,21 +383,31 @@ public sealed class FubonNeoQuoteGateway : IFubonQuoteGateway
             _known[instrument.InstrumentId] = instrument;
         }
 
-        if (instrument.AssetClass == FubonQuoteAssetClass.Stock)
+        var streamKey = (instrument.InstrumentId, session);
+        var subscribeStream = false;
+        lock (_gate)
         {
-            var ws = _stockWs ?? throw new InvalidOperationException("Stock quote session is not connected.");
-            await ws.Subscribe(StockChannel.Trades, instrument.BrokerSymbol).ConfigureAwait(false);
+            subscribeStream = _streamTradeSubscriptions.Add(streamKey);
         }
-        else
+
+        if (subscribeStream)
         {
-            var ws = _futWs ?? throw new InvalidOperationException("Futures quote session is not connected.");
-            var futParams = new FutureOptionParams
+            if (instrument.AssetClass == FubonQuoteAssetClass.Stock)
             {
-                Symbol = instrument.BrokerSymbol,
-                AfterHours = IsAfterHours(session),
-            };
-            await ws.Subscribe(FutureOptionChannel.Trades, futParams).ConfigureAwait(false);
-            await ws.Subscribe(FutureOptionChannel.Books, futParams).ConfigureAwait(false);
+                var ws = _stockWs ?? throw new InvalidOperationException("Stock quote session is not connected.");
+                await ws.Subscribe(StockChannel.Trades, instrument.BrokerSymbol).ConfigureAwait(false);
+            }
+            else
+            {
+                var ws = _futWs ?? throw new InvalidOperationException("Futures quote session is not connected.");
+                var futParams = new FutureOptionParams
+                {
+                    Symbol = instrument.BrokerSymbol,
+                    AfterHours = IsAfterHours(session),
+                };
+                await ws.Subscribe(FutureOptionChannel.Trades, futParams).ConfigureAwait(false);
+                await ws.Subscribe(FutureOptionChannel.Books, futParams).ConfigureAwait(false);
+            }
         }
 
         lock (_gate)

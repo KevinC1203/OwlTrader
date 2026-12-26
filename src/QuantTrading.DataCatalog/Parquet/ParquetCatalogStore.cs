@@ -12,6 +12,7 @@ using QuantTrading.Domain;
 
 public sealed class ParquetCatalogStore
 {
+    private static readonly SemaphoreSlim ManifestGate = new(1, 1);
     private static readonly JsonSerializerOptions ManifestJsonOptions = new() { WriteIndented = true };
     private static readonly ParquetSchema BarSchema = new(
         new DataField<string>("instrument_id"),
@@ -387,29 +388,52 @@ public sealed class ParquetCatalogStore
 
     private async Task<int> UpsertDatasetEntryAsync(CatalogDatasetEntry entry, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(_rootDirectory);
-        CatalogManifestDocument manifest;
-        if (File.Exists(ManifestPath))
+        await ManifestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await using var read = File.OpenRead(ManifestPath);
-            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
-                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+            var manifest = await ReadManifestUnlockedAsync(cancellationToken).ConfigureAwait(false);
+            manifest.Datasets.RemoveAll(d =>
+                string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
+                && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), NormalizeStorageSourceId(entry.StorageSourceId), StringComparison.Ordinal)
+                && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
+                && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
+            manifest.Datasets.Add(entry);
+            manifest.Version += 1;
+            await WriteManifestUnlockedAsync(manifest, cancellationToken).ConfigureAwait(false);
+            return manifest.Version;
         }
-        else
+        finally
         {
-            manifest = new CatalogManifestDocument();
+            ManifestGate.Release();
+        }
+    }
+
+    private async Task<CatalogManifestDocument> ReadManifestUnlockedAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(ManifestPath))
+        {
+            return new CatalogManifestDocument();
         }
 
-        manifest.Datasets.RemoveAll(d =>
-            string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
-            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), NormalizeStorageSourceId(entry.StorageSourceId), StringComparison.Ordinal)
-            && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
-            && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
-        manifest.Datasets.Add(entry);
-        manifest.Version += 1;
-        await using var write = File.Create(ManifestPath);
-        await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
-        return manifest.Version;
+        await using var read = new FileStream(
+            ManifestPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read);
+        return await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
+            .ConfigureAwait(false) ?? new CatalogManifestDocument();
+    }
+
+    private async Task WriteManifestUnlockedAsync(CatalogManifestDocument manifest, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_rootDirectory);
+        var tempPath = ManifestPath + ".tmp";
+        await using (var write = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+        }
+
+        File.Move(tempPath, ManifestPath, overwrite: true);
     }
 
     private static async Task WriteSchemaAsync(
@@ -660,28 +684,22 @@ public sealed class ParquetCatalogStore
             File.Delete(fullPath);
         }
 
-        CatalogManifestDocument manifest;
-        if (File.Exists(ManifestPath))
+        await ManifestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await using var read = File.OpenRead(ManifestPath);
-            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
-                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+            var manifest = await ReadManifestUnlockedAsync(cancellationToken).ConfigureAwait(false);
+            manifest.Datasets.RemoveAll(d =>
+                string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase)
+                && (resolution is null
+                    || string.Equals(d.BarType, resolution, StringComparison.OrdinalIgnoreCase)));
+            manifest.Version += 1;
+            await WriteManifestUnlockedAsync(manifest, cancellationToken).ConfigureAwait(false);
         }
-        else
+        finally
         {
-            manifest = new CatalogManifestDocument();
-        }
-
-        manifest.Datasets.RemoveAll(d =>
-            string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase)
-            && (resolution is null
-                || string.Equals(d.BarType, resolution, StringComparison.OrdinalIgnoreCase)));
-        manifest.Version += 1;
-        await using (var write = File.Create(ManifestPath))
-        {
-            await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+            ManifestGate.Release();
         }
 
         TryDeleteEmptyParents(Path.GetDirectoryName(fullPath));

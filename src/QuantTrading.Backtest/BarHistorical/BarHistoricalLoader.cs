@@ -131,48 +131,52 @@ public sealed class BarHistoricalLoader
                 .ConfigureAwait(false);
         }
 
-        if (requestSlot is not null && symbolDef is { IsContinuous: true })
+        if (symbolDef is { IsContinuous: true })
         {
-            var directSlotBars = await LoadStrictStorageSlotAsync(
-                    config,
+            IReadOnlyList<Bar> directSlotBars = [];
+            if (requestSlot is not null)
+            {
+                directSlotBars = await LoadStrictStorageSlotAsync(
+                        config,
+                        symbolDef,
+                        requestSlot.Value,
+                        startInclusive,
+                        endExclusive,
+                        maxBars,
+                        intervalMinutes,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (_continuousStitcher is not null)
+            {
+                var stitched = (await _continuousStitcher.LoadAsync(
                     symbolDef,
-                    requestSlot.Value,
+                    config,
                     startInclusive,
                     endExclusive,
                     maxBars,
-                    intervalMinutes,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (directSlotBars.Count > 0)
+                    LoadOutrightChainAsync,
+                    cancellationToken).ConfigureAwait(false)).ToList();
+                if (!ChartBarInterval.IsWeekly(config.Interval)
+                    && !string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
+                {
+                    stitched = ApplySessionFilter(stitched, config, symbolDef);
+                }
+
+                var merged = MergeContinuousSeries(
+                    stitched,
+                    directSlotBars,
+                    config.InstrumentId,
+                    maxBars);
+                if (merged.Count > 0)
+                {
+                    return merged;
+                }
+            }
+            else if (directSlotBars.Count > 0)
             {
                 return directSlotBars;
-            }
-        }
-
-        if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
-        {
-            var stitched = (await _continuousStitcher.LoadAsync(
-                symbolDef,
-                config,
-                startInclusive,
-                endExclusive,
-                maxBars,
-                LoadOutrightChainAsync,
-                cancellationToken).ConfigureAwait(false)).ToList();
-            if (!ChartBarInterval.IsWeekly(config.Interval)
-                && !string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
-            {
-                stitched = ApplySessionFilter(stitched, config, symbolDef);
-            }
-
-            if (continuousSlot is not null)
-            {
-                return stitched;
-            }
-
-            if (stitched.Count > 0)
-            {
-                return stitched;
             }
         }
 
@@ -858,7 +862,39 @@ public sealed class BarHistoricalLoader
             return config;
         }
 
+        if (string.Equals(config.InstrumentId, symbolDef.Symbol, StringComparison.OrdinalIgnoreCase))
+        {
+            return config;
+        }
+
+        if (!string.Equals(config.InstrumentId, continuous.RootSymbol, StringComparison.OrdinalIgnoreCase))
+        {
+            return config;
+        }
+
         return config with { InstrumentId = continuous.RootSymbol };
+    }
+
+    private static List<Bar> MergeContinuousSeries(
+        IReadOnlyList<Bar> stitched,
+        IReadOnlyList<Bar> directSlot,
+        string instrumentId,
+        int? maxBars)
+    {
+        var canonicalId = new InstrumentId(instrumentId);
+        var byEnd = new Dictionary<long, Bar>();
+        foreach (var bar in stitched)
+        {
+            byEnd[bar.EndTimestamp.Value] = bar with { InstrumentId = canonicalId };
+        }
+
+        foreach (var bar in directSlot)
+        {
+            byEnd[bar.EndTimestamp.Value] = bar with { InstrumentId = canonicalId };
+        }
+
+        var merged = byEnd.Values.OrderBy(b => b.EndTimestamp.Value).ToList();
+        return TrimBars(merged, maxBars).ToList();
     }
 
     private static List<Bar> ApplySessionFilter(

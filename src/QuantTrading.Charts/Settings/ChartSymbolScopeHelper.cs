@@ -2,6 +2,7 @@ namespace QuantTrading.Charts.Settings;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Strategy.Execution;
+using QuantTrading.TradingCalendar;
 
 /// <summary>
 /// Maps chart canonical symbols to related execution / broker instrument aliases for on-chart trading overlays.
@@ -127,7 +128,7 @@ public static class ChartSymbolScopeHelper
         }
 
         return string.Equals(chartProduct, symProduct, StringComparison.OrdinalIgnoreCase)
-            && (IsExplicitOutright(symbol) || BarStorageInstrumentResolverShim.IsBrokerMonthContract(symbol));
+            && (IsExplicitOutright(symbol) || TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(symbol));
     }
 
     private static bool IsStockSymbol(string symbol) =>
@@ -137,21 +138,6 @@ public static class ChartSymbolScopeHelper
     {
         var dash = symbol.IndexOf('-', StringComparison.Ordinal);
         return dash > 0 && dash < symbol.Length - 1;
-    }
-
-    /// <summary>Shim avoids Charts → Backtest reference; mirrors broker month detection.</summary>
-    private static class BarStorageInstrumentResolverShim
-    {
-        public static bool IsBrokerMonthContract(string code)
-        {
-            if (code.Length < 4)
-            {
-                return false;
-            }
-
-            var c = code[^2];
-            return c is >= 'A' and <= 'L' && char.IsDigit(code[^1]);
-        }
     }
 }
 

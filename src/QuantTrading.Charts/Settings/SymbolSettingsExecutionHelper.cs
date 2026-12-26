@@ -63,7 +63,7 @@ public static class SymbolSettingsExecutionHelper
                     configuredExecution,
                     asOfUtc,
                     out var fromConfigured,
-                    symbolDef: null,
+                    symbolDef: def,
                     dictionary,
                     specs))
             {
@@ -126,6 +126,23 @@ public static class SymbolSettingsExecutionHelper
             ? null
             : store.Dictionary.TryGet;
         var mapper = store?.CreateCanonicalMapper();
+        var asOf = asOfUtc;
+
+        if (def is not null && !string.IsNullOrWhiteSpace(def.ExecutionSymbol))
+        {
+            var fromExecution = TryResolveMarketDataFromExecutionSymbol(
+                def.ExecutionSymbol.Trim(),
+                dictionary,
+                specs,
+                store,
+                symbol,
+                asOf,
+                metricsCatalog);
+            if (!string.IsNullOrWhiteSpace(fromExecution))
+            {
+                return fromExecution;
+            }
+        }
 
         if (TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(symbol))
         {
@@ -195,4 +212,60 @@ public static class SymbolSettingsExecutionHelper
     private static string? TryResolveBrokerMarketDataPrefix(ICanonicalSymbolMapper? mapper, string canonicalSymbol) =>
         SelectEnabledBrokerDataSourceCode(mapper, canonicalSymbol)
         ?? TryResolveBrokerExecutionSymbol(mapper, canonicalSymbol);
+
+    private static string? TryResolveMarketDataFromExecutionSymbol(
+        string executionSymbol,
+        Func<string, SymbolDictionaryEntry?>? dictionary,
+        TaifexInstrumentSpecificationSource? specs,
+        SymbolSettingsStore? store,
+        string logicalSymbol,
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog)
+    {
+        if (TaiwanFuturesExecutableInstrument.IsAllDigitStock(executionSymbol))
+        {
+            return executionSymbol;
+        }
+
+        if (TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(executionSymbol))
+        {
+            return executionSymbol;
+        }
+
+        if (TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(executionSymbol))
+        {
+            var broker = TaiwanFuturesExecutableInstrument.TryCanonicalOutrightToBrokerMonthCode(
+                executionSymbol,
+                dictionary,
+                specs);
+            if (!string.IsNullOrWhiteSpace(broker))
+            {
+                return broker;
+            }
+        }
+
+        var outright = TryResolveExecutableInstrumentId(store, logicalSymbol, asOfUtc, metricsCatalog: metricsCatalog);
+        if (outright is not null
+            && TaiwanFuturesExecutableInstrument.TryParseCanonicalOutright(outright, out _, out var yyyyMm))
+        {
+            var prefix = SelectEnabledBrokerDataSourceCode(store?.CreateCanonicalMapper(), logicalSymbol)
+                ?? specs?.TryGetBrokerMarketDataSymbol(new InstrumentId(outright));
+            if (!string.IsNullOrWhiteSpace(prefix)
+                && !TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(prefix))
+            {
+                return TaifexBrokerContractCodec.FormatMarketDataSymbol(prefix, yyyyMm);
+            }
+
+            var fromOutright = TaiwanFuturesExecutableInstrument.TryCanonicalOutrightToBrokerMonthCode(
+                outright,
+                dictionary,
+                specs);
+            if (!string.IsNullOrWhiteSpace(fromOutright))
+            {
+                return fromOutright;
+            }
+        }
+
+        return null;
+    }
 }
