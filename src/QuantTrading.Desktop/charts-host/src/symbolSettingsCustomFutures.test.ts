@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTRACT_MONTH_LETTERS,
+  defaultNewContinuousConfig,
   encodeCustomFuturesSymbolCode,
   validateCustomFuturesSymbolRoot,
 } from './symbolSettingsCustomFutures';
@@ -42,5 +43,9 @@ describe('symbolSettingsCustomFutures', () => {
 
   it('REQ_CustomFutures_AC09_contractMonthLetters_useStandardFThroughZ', () => {
     expect(CONTRACT_MONTH_LETTERS).toEqual(['F', 'G', 'H', 'J', 'K', 'M', 'N', 'Q', 'U', 'V', 'X', 'Z']);
+  });
+
+  it('REQ_CustomFutures_AC10_newContinuousDefaultsToTimeMode', () => {
+    expect(defaultNewContinuousConfig().rolloverMode).toBe('Time');
   });
 });
