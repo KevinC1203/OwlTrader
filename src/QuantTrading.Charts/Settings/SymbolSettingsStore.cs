@@ -205,6 +205,7 @@ public sealed class SymbolSettingsStore
 
     public int ImportSymbolList(IReadOnlyList<SymbolListImportRow> rows, string defaultSourceId = "custom")
     {
+        _ = SymbolListImportValidation.ResolveDataSource(null, defaultSourceId);
         var prepared = new List<SymbolDefinition>();
         foreach (var row in rows)
         {
@@ -236,10 +237,9 @@ public sealed class SymbolSettingsStore
 
     private SymbolDefinition PrepareImportRow(SymbolListImportRow row, string defaultSourceId)
     {
+        SymbolListImportValidation.ValidateSymbolNameOrThrow(row.SymbolName!);
         var symbol = row.SymbolName!.Trim().ToUpperInvariant();
-        var source = string.IsNullOrWhiteSpace(row.DataSource)
-            ? CatalogDataSourceIds.Normalize(defaultSourceId)
-            : CatalogDataSourceIds.Normalize(row.DataSource);
+        var source = SymbolListImportValidation.ResolveDataSource(row.DataSource, defaultSourceId);
         var root = string.IsNullOrWhiteSpace(row.SymbolRoot)
             ? QuoteManagerSymbolParser.InferSymbolRoot(symbol)
             : row.SymbolRoot!.Trim().ToUpperInvariant();
@@ -248,7 +248,7 @@ public sealed class SymbolSettingsStore
         {
             Symbol = symbol,
             DisplayName = row.DisplayName,
-            Exchange = "TAIFEX",
+            Exchange = string.Empty,
             PriceScaleDenominator = 1,
             MinMovement = 1,
             BigPointValue = 0,

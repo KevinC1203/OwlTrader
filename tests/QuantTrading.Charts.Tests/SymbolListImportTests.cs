@@ -26,12 +26,58 @@ public sealed class SymbolListImportTests
         [
             new SymbolListImportRow { SymbolName = "2330", DataSource = "custom" },
             new SymbolListImportRow { SymbolName = "8888", DataSource = "fubon" },
+            new SymbolListImportRow { SymbolName = "0050", DataSource = "custom" },
         ]);
-        Assert.Equal(2, count);
+        Assert.Equal(3, count);
         var tw = store.GetRequired("2330");
         Assert.Equal(SymbolAssetClass.Stock, tw.AssetClass);
+        Assert.Equal("TWSE", tw.Exchange);
         Assert.Equal(1m, tw.BigPointValue);
         Assert.Equal(100, tw.PriceScaleDenominator);
+        var etf = store.GetRequired("0050");
+        Assert.Equal("TWSE", etf.Exchange);
+        File.Delete(temp);
+    }
+
+    [Fact]
+    public void REQ_QuoteManager_AC19_import_list_rejects_unknown_data_source()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"owl-import-{Guid.NewGuid():N}.json");
+        var store = CreateStore(temp);
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            store.ImportSymbolList(
+            [
+                new SymbolListImportRow { SymbolName = "2330", DataSource = "bogus" },
+            ]));
+        Assert.Contains("not supported", ex.Message, StringComparison.OrdinalIgnoreCase);
+        File.Delete(temp);
+    }
+
+    [Fact]
+    public void REQ_QuoteManager_AC20_import_list_rejects_invalid_symbol_characters()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"owl-import-{Guid.NewGuid():N}.json");
+        var store = CreateStore(temp);
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            store.ImportSymbolList(
+            [
+                new SymbolListImportRow { SymbolName = "TX;FA7", DataSource = "custom" },
+            ]));
+        Assert.Contains(';', ex.Message);
+        File.Delete(temp);
+    }
+
+    [Fact]
+    public void REQ_QuoteManager_AC21_import_list_rejects_invalid_default_data_source()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"owl-import-{Guid.NewGuid():N}.json");
+        var store = CreateStore(temp);
+        Assert.Throws<InvalidDataException>(() =>
+            store.ImportSymbolList(
+            [
+                new SymbolListImportRow { SymbolName = "2330" },
+            ],
+                defaultSourceId: "unknown-slot"));
         File.Delete(temp);
     }
 

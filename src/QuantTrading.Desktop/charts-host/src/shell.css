@@ -2701,6 +2701,16 @@ body,
   max-height: calc(100vh - 48px);
 }
 
+.owl-symbol-settings-host input.owl-symbol-code-input[readonly] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-overflow: clip;
+  max-width: 100%;
+}
+
 .owl-qm__toolbar {
   flex: none;
   display: flex;

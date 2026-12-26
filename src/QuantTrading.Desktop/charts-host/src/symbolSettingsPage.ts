@@ -786,7 +786,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                   : ''
               }
               <div class="owl-grid">
-                <label class="owl-field"><span>商品代碼</span><input id="sym-code" type="text" value="${escapeAttr(symCode)}" ${readOnly || (!isNew && Boolean(symCode)) ? 'readonly' : ''} /></label>
+                <label class="owl-field"><span>商品代碼</span><input id="sym-code" class="owl-symbol-code-input" type="text" value="${escapeAttr(symCode)}" ${readOnly || (!isNew && Boolean(symCode)) ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>顯示名稱</span><input id="sym-display" type="text" value="${escapeAttr(draft.displayName ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>交易所</span><input id="sym-exchange" type="text" value="${escapeAttr(draft.exchange ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>資產類別</span>
