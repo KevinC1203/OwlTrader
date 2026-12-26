@@ -22,6 +22,18 @@ public sealed class SymbolSearchMatcherTests
         Assert.True(SymbolSearchMatcher.Matches(query, symbol, displayName, product));
     }
 
+    [Theory]
+    [InlineData("MTX", "MXFA7", "小型臺指", "MXF")]
+    [InlineData("TX", "TXFA6", "臺股期貨", "TXF")]
+    public void REQ_SymbolSettings_AC40_TaifexFubonProductCodes_MatchImportedContracts(
+        string query,
+        string symbol,
+        string displayName,
+        string product)
+    {
+        Assert.True(SymbolSearchMatcher.Matches(query, symbol, displayName, product));
+    }
+
     [Fact]
     public void REQ_SymbolBrokerSpec_AC17_TaifexOrthography_NormalizesTaiwanVariants()
     {

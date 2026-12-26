@@ -10,6 +10,19 @@ namespace QuantTrading.Charts.Tests;
 
 internal static class ChartFubonSdkPipelineHelpers
 {
+    internal static FutOptFunctions SuppressedFutOptFunctions()
+    {
+        var futOpt = new FutOptFunctions(IntPtr.Zero);
+        GC.SuppressFinalize(futOpt);
+        return futOpt;
+    }
+
+    internal static StockFunctions SuppressedStockFunctions()
+    {
+        var stock = new StockFunctions(IntPtr.Zero);
+        GC.SuppressFinalize(stock);
+        return stock;
+    }
     internal static readonly string InstrumentsPath = Path.GetFullPath(
         Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "config", "instruments.taifex.json"));
 
@@ -56,7 +69,7 @@ internal static class ChartFubonSdkPipelineHelpers
             TaifexInstrumentSpecificationSource.LoadFromFile(InstrumentsPath),
             brokerSymbol);
         var order = DomainOrderFromChart(chart, accountId);
-        var futOpt = new FutOptFunctions(IntPtr.Zero);
+        var futOpt = SuppressedFutOptFunctions();
         return FubonNeoOrderCodec.ToFutOptOrder(
             order,
             futOpt,

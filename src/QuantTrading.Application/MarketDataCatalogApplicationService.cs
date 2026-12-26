@@ -45,6 +45,10 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
 
     public LocalInstrumentCatalogStore LocalCatalog => _localCatalog;
 
+    public ParquetDataCatalog Catalog => _catalog;
+
+    public string CatalogRootDirectory => _catalog.Store.RootDirectory;
+
     public bool IsQuoteSessionActive => _gateway.IsConnected;
 
     public bool IsTradingRuntimeActive => _runtimeActive();

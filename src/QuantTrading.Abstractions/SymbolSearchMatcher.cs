@@ -2,6 +2,24 @@ namespace QuantTrading.Abstractions;
 
 public static class SymbolSearchMatcher
 {
+    /// <summary>TAIFEX product codes in daily sales RPT/CSV vs Fubon broker symbol prefixes.</summary>
+    private static readonly Dictionary<string, string[]> TaifexFubonProductAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["MTX"] = ["MXF"],
+        ["MXF"] = ["MXF"],
+        ["TX"] = ["TXF", "FITX"],
+        ["TXF"] = ["TXF", "FITX"],
+        ["FITX"] = ["TXF", "FITX"],
+        ["TE"] = ["EXF"],
+        ["EX"] = ["EXF"],
+        ["EXF"] = ["EXF"],
+        ["TF"] = ["FXF"],
+        ["FX"] = ["FXF"],
+        ["FXF"] = ["FXF"],
+        ["TM"] = ["TMF"],
+        ["TMF"] = ["TMF"],
+    };
+
     private static readonly (string[] Triggers, string[] Targets)[] AliasGroups =
     [
         (["小台", "小臺"], ["MXF", "MTX", "小型臺指", "小型台指", "小型臺指期貨"]),
@@ -35,6 +53,29 @@ public static class SymbolSearchMatcher
             }
 
             if (TargetsMatchSymbol(targets, symbol, displayName, productCode))
+            {
+                return true;
+            }
+        }
+
+        return MatchesTaifexFubonProductCode(q, symbol, productCode);
+    }
+
+    private static bool MatchesTaifexFubonProductCode(string query, string symbol, string? productCode)
+    {
+        if (!TaifexFubonProductAliases.TryGetValue(query.Trim(), out var brokerPrefixes))
+        {
+            return false;
+        }
+
+        foreach (var prefix in brokerPrefixes)
+        {
+            if (symbol.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (productCode is not null && productCode.Equals(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

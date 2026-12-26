@@ -1,4 +1,13 @@
 import { getJson, sendJson } from './settingsApi';
+import {
+  SYMBOL_SEARCH_SOURCE_OPTIONS,
+  buildSymbolSearchQueryParams,
+  formatSymbolSearchHitSecondary,
+  type SymbolSearchSource,
+  type SymbolSearchMatch,
+} from './symbolSettingsSearch';
+
+export type { SymbolSearchMatch } from './symbolSettingsSearch';
 
 export function formatContinuousBackfillSummaryMessage(summary: {
   segmentsSucceeded?: number;
@@ -106,15 +115,6 @@ export type BrokerCatalogStatus = {
   source?: string | null;
 };
 
-export type SymbolSearchMatch = {
-  symbol?: string | null;
-  name?: string | null;
-  exchange?: string | null;
-  assetClass?: string | null;
-  source?: string | null;
-  resolvedSymbol?: string | null;
-};
-
 /** Max API search hits rendered in the 商品設定 dropdown (list scrolls). */
 export const SYMBOL_API_SEARCH_DISPLAY_LIMIT = 50;
 
@@ -148,6 +148,8 @@ type SymbolSearchResponse = {
   supported?: boolean;
   connected?: boolean;
   source?: string | null;
+  searchSource?: string | null;
+  brokerDisconnectedHint?: string | null;
   matches?: SymbolSearchMatch[];
 };
 
@@ -205,7 +207,7 @@ type PreviewRolloverResponse = {
   upcomingRollovers: RolloverScheduleEntryDto[];
 };
 
-type SettingsTab = 'spec' | 'sessions' | 'continuous';
+type SettingsTab = 'spec' | 'sessions' | 'continuous' | 'taifex-data';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -321,7 +323,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   let brokerCatalog: BrokerCatalogStatus = { supported: false, connected: false };
   let brokerSpecNote = '';
   let apiSearchQuery = '';
+  let apiSearchSource: SymbolSearchSource = 'all';
   let apiSearchResults: SymbolSearchMatch[] = [];
+  let apiSearchHint = '';
   let apiSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const reloadList = async (): Promise<void> => {
@@ -405,7 +409,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       return;
     }
     try {
-      const payload = await getJson<SymbolSearchResponse>(`/api/symbols/search?q=${encodeURIComponent(query.trim())}`);
+      const qs = buildSymbolSearchQueryParams(query, apiSearchSource);
+      const payload = await getJson<SymbolSearchResponse>(`/api/symbols/search?${qs}`);
+      apiSearchHint = payload.brokerDisconnectedHint?.trim() ?? '';
       apiSearchResults = payload.matches ?? [];
       brokerCatalog = {
         supported: payload.supported ?? brokerCatalog.supported,
@@ -417,16 +423,15 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     }
     if (!host) return;
     if (apiSearchResults.length === 0) {
-      host.innerHTML = '<li class="owl-muted">無符合項目</li>';
+      const hint = apiSearchHint ? `<span class="owl-muted">${escapeHtml(apiSearchHint)}</span>` : '無符合項目';
+      host.innerHTML = `<li class="owl-muted">${hint}</li>`;
       return;
     }
     host.innerHTML = sliceApiSearchMatchesForDisplay(apiSearchResults)
       .map((row) => {
         const code = row.symbol ?? '';
-        const name = row.name ?? '';
-        const ex = row.exchange ?? '';
-        const cls = row.assetClass ?? '';
-        return `<li><button type="button" class="owl-symbol-settings__search-hit" data-search-sym="${escapeAttr(code)}">${escapeHtml(code)} <span class="owl-symbol-settings__item-sub">${escapeHtml(name)} · ${escapeHtml(ex)} ${escapeHtml(cls)}</span></button></li>`;
+        const sub = formatSymbolSearchHitSecondary(row);
+        return `<li><button type="button" class="owl-symbol-settings__search-hit" data-search-sym="${escapeAttr(code)}">${escapeHtml(code)} <span class="owl-symbol-settings__item-sub">${escapeHtml(sub)}</span></button></li>`;
       })
       .join('');
     host.querySelectorAll<HTMLButtonElement>('[data-search-sym]').forEach((btn) => {
@@ -548,7 +553,15 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     shell!.innerHTML = `
       <aside class="owl-symbol-settings__sidebar">
         <label class="owl-field owl-symbol-settings__api-search"><span>商品搜尋</span>
-          <input id="sym-api-search" type="search" placeholder="API 代碼或中文名稱…" value="${escapeAttr(apiSearchQuery)}" autocomplete="off" />
+          <input id="sym-api-search" type="search" placeholder="代碼或中文名稱…" value="${escapeAttr(apiSearchQuery)}" autocomplete="off" />
+        </label>
+        <label class="owl-field owl-symbol-settings__api-search"><span>搜尋來源</span>
+          <select id="sym-api-search-source">
+            ${SYMBOL_SEARCH_SOURCE_OPTIONS.map(
+              (o) =>
+                `<option value="${o.value}" ${apiSearchSource === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`,
+            ).join('')}
+          </select>
         </label>
         <ul id="sym-api-search-results" class="owl-symbol-settings__search-results" role="listbox"></ul>
         <div class="owl-symbol-settings__sidebar-head">
@@ -574,6 +587,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="spec" aria-pressed="${activeTab === 'spec'}">規格設定</button>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="sessions" aria-pressed="${activeTab === 'sessions'}">交易時段</button>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="continuous" aria-pressed="${activeTab === 'continuous'}">連續期貨換倉</button>
+            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="taifex-data" aria-pressed="${activeTab === 'taifex-data'}">期交所成交</button>
           </nav>
           <div class="owl-symbol-settings__toolbar-actions">
             ${readOnly ? '<span class="owl-muted">內建商品僅供參考，可「複製為自訂」後編輯</span>' : ''}
@@ -694,6 +708,27 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
               </div>
             </div>
           </section>
+          <section class="owl-symbol-settings__panel${activeTab === 'taifex-data' ? '' : ' owl-hidden'}" data-panel="taifex-data">
+            <div class="owl-card">
+              <h2>期交所前 30 交易日成交 RPT</h2>
+              <p class="owl-muted">自期交所下載 Daily ZIP、解析 Big5 RPT，並寫入本機 tick 與 1 分 K 線（可供圖表與回測使用）。</p>
+              <div class="owl-grid">
+                <label class="owl-field"><span>商品篩選</span>
+                  <select id="sym-taifex-product">
+                    <option value="">全部</option>
+                    ${['TX', 'MTX', 'TMF', 'TE', 'TF'].map((p) => `<option value="${p}">${p}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="owl-check"><input id="sym-taifex-redownload" type="checkbox" /> 重新下載已匯入日期</label>
+                <label class="owl-field"><span>本機資料夾（選填）</span>
+                  <input id="sym-taifex-local-folder" type="text" placeholder="手動下載的 ZIP／RPT 資料夾路徑" />
+                </label>
+              </div>
+              <div class="owl-actions">
+                <button type="button" class="oac-btn" id="sym-btn-taifex-download">下載並匯入</button>
+              </div>
+            </div>
+          </section>
           <div id="sym-msg" class="owl-muted"></div>
         </div>
       </div>`;
@@ -769,6 +804,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       apiSearchTimer = setTimeout(() => {
         void runApiSymbolSearch(apiSearchQuery);
       }, 300);
+    });
+
+    document.getElementById('sym-api-search-source')?.addEventListener('change', (ev) => {
+      apiSearchSource = (ev.target as HTMLSelectElement).value as SymbolSearchSource;
+      void runApiSymbolSearch(apiSearchQuery);
     });
 
     document.getElementById('sym-btn-broker-spec')?.addEventListener('click', () => {
@@ -883,6 +923,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
 
     document.getElementById('sym-btn-preview')?.addEventListener('click', () => void runPreview());
     document.getElementById('sym-btn-download-cont')?.addEventListener('click', () => void runDownloadContinuous(msg));
+    document.getElementById('sym-btn-taifex-download')?.addEventListener('click', () => void runTaifexImport(msg));
     document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
     document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
 
@@ -924,6 +965,36 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     } catch (err) {
       host.className = 'owl-error';
       host.textContent = String(err);
+    }
+  }
+
+  async function runTaifexImport(msg: HTMLElement | null): Promise<void> {
+    const product =
+      (document.getElementById('sym-taifex-product') as HTMLSelectElement | null)?.value?.trim() || null;
+    const redownload =
+      (document.getElementById('sym-taifex-redownload') as HTMLInputElement | null)?.checked === true;
+    const localFolder =
+      (document.getElementById('sym-taifex-local-folder') as HTMLInputElement | null)?.value?.trim() || null;
+    setMessage(msg, '下載並解析期交所成交資料中…', true);
+    try {
+      const summary = await sendJson<{
+        succeeded?: boolean;
+        message?: string;
+        warnings?: string[];
+      }>('/api/marketdata/taifex/previous-30-days', 'POST', {
+        productFilter: product,
+        redownloadExisting: redownload,
+        localFolderPath: localFolder,
+        maxTradingDays: 30,
+      });
+      const warn =
+        summary.warnings && summary.warnings.length > 0
+          ? `（${summary.warnings.slice(0, 3).join('；')}）`
+          : '';
+      const ok = summary.succeeded !== false;
+      setMessage(msg, `${summary.message ?? '完成'}${warn}`, ok);
+    } catch (err) {
+      setMessage(msg, String(err), false);
     }
   }
 

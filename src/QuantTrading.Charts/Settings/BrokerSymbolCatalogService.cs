@@ -2,6 +2,7 @@ namespace QuantTrading.Charts.Settings;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Application;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
 
@@ -43,32 +44,41 @@ public sealed class BrokerSymbolCatalogService
         };
     }
 
-    public async Task<object> SearchAsync(string query, CancellationToken cancellationToken = default)
+    public Task<object> SearchAsync(string query, CancellationToken cancellationToken = default) =>
+        SearchAsync(query, SymbolSearchSourceMode.All, cancellationToken);
+
+    public async Task<object> SearchAsync(
+        string query,
+        SymbolSearchSourceMode sourceMode,
+        CancellationToken cancellationToken = default)
     {
         var status = await GetBrokerEnvelopeAsync(cancellationToken).ConfigureAwait(false);
-        var merged = new Dictionary<string, (object Payload, string? DisplayName)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var local in SearchLocal(query))
-        {
-            merged[local.Symbol] = (local.Payload, local.DisplayName);
-        }
+        var q = query.Trim();
+        string? brokerHint = null;
 
-        if (_broker is not null && status.connected)
+        List<(string Symbol, string? DisplayName, object Payload)> candidates;
+        if (sourceMode == SymbolSearchSourceMode.Broker)
         {
-            var brokerHits = await _broker.SearchAsync(query, cancellationToken).ConfigureAwait(false);
-            foreach (var hit in brokerHits)
+            if (!status.connected)
             {
-                if (merged.ContainsKey(hit.Symbol))
-                {
-                    continue;
-                }
-
-                merged[hit.Symbol] = (ToSearchPayload(hit), hit.DisplayName);
+                brokerHint = "尚未連線富邦 API";
+                candidates = [];
+            }
+            else
+            {
+                candidates = (await SearchBrokerOnlyAsync(q, status, cancellationToken).ConfigureAwait(false)).ToList();
             }
         }
+        else if (sourceMode == SymbolSearchSourceMode.Local)
+        {
+            candidates = SearchLocalDiskOnly(q).ToList();
+        }
+        else
+        {
+            candidates = (await MergeAllSourcesAsync(q, status, cancellationToken).ConfigureAwait(false)).ToList();
+        }
 
-        var q = query.Trim();
-        var orderedMatches = merged
-            .Select(kv => (Symbol: kv.Key, kv.Value.DisplayName, kv.Value.Payload))
+        var orderedMatches = candidates
             .OrderByDescending(row => SymbolSearchMatcher.ComputeMatchScore(q, row.Symbol, row.DisplayName))
             .ThenBy(row => row.Symbol, StringComparer.OrdinalIgnoreCase)
             .Select(row => row.Payload)
@@ -79,6 +89,8 @@ public sealed class BrokerSymbolCatalogService
             supported = status.supported,
             connected = status.connected,
             source = status.source,
+            searchSource = sourceMode.ToString().ToLowerInvariant(),
+            brokerDisconnectedHint = brokerHint,
             matches = orderedMatches,
         };
     }
@@ -134,6 +146,153 @@ public sealed class BrokerSymbolCatalogService
         };
     }
 
+    private async Task<IEnumerable<(string Symbol, string? DisplayName, object Payload)>> SearchBrokerOnlyAsync(
+        string query,
+        (bool supported, bool connected, string? source) status,
+        CancellationToken cancellationToken)
+    {
+        if (_broker is null || !status.connected)
+        {
+            return [];
+        }
+
+        var brokerHits = await _broker.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+        return brokerHits.Select(hit => (hit.Symbol, hit.DisplayName, ToSearchPayload(hit)));
+    }
+
+    private async Task<IEnumerable<(string Symbol, string? DisplayName, object Payload)>> MergeAllSourcesAsync(
+        string query,
+        (bool supported, bool connected, string? source) status,
+        CancellationToken cancellationToken)
+    {
+        var merged = new Dictionary<string, (object Payload, string? DisplayName)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var local in SearchLocalDiskOnly(query))
+        {
+            merged[local.Symbol] = (local.Payload, local.DisplayName);
+        }
+
+        foreach (var settings in SearchSymbolSettingsOnly(query))
+        {
+            if (!merged.ContainsKey(settings.Symbol))
+            {
+                merged[settings.Symbol] = (settings.Payload, settings.DisplayName);
+            }
+        }
+
+        if (_registry is not null)
+        {
+            foreach (var entry in _registry.Search(query))
+            {
+                if (merged.ContainsKey(entry.Symbol))
+                {
+                    continue;
+                }
+
+                merged[entry.Symbol] = (ToSearchPayload(entry, "built-in", "內建"), entry.Name);
+            }
+        }
+
+        if (_broker is not null && status.connected)
+        {
+            var brokerHits = await _broker.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+            foreach (var hit in brokerHits)
+            {
+                if (merged.ContainsKey(hit.Symbol))
+                {
+                    continue;
+                }
+
+                merged[hit.Symbol] = (ToSearchPayload(hit), hit.DisplayName);
+            }
+        }
+
+        return merged.Select(kv => (kv.Key, kv.Value.DisplayName, kv.Value.Payload));
+    }
+
+    private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchLocalDiskOnly(string query)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_marketData is not null)
+        {
+            foreach (var row in _marketData.LocalCatalog.List())
+            {
+                if (!MatchesQuery(query, row.InstrumentId, row.Name, row.Product))
+                {
+                    continue;
+                }
+
+                seen.Add(row.InstrumentId);
+                yield return (row.InstrumentId, row.Name, LocalDiskPayload(row.InstrumentId, row.Name, row));
+            }
+
+            foreach (var discovered in CatalogSymbolDiscovery.Search(
+                         _marketData.CatalogRootDirectory,
+                         query,
+                         id => _marketData.LocalCatalog.TryGet(id)?.Name
+                             ?? ResolveDisplayNameFromInstrumentId(id),
+                         id => _marketData.LocalCatalog.TryGet(id)?.Product))
+            {
+                if (!seen.Add(discovered.InstrumentId))
+                {
+                    continue;
+                }
+
+                var name = discovered.DisplayName
+                    ?? _marketData.LocalCatalog.TryGet(discovered.InstrumentId)?.Name
+                    ?? ResolveDisplayNameFromInstrumentId(discovered.InstrumentId);
+                yield return (discovered.InstrumentId, name, new
+                {
+                    symbol = discovered.InstrumentId,
+                    exchange = "TAIFEX",
+                    name,
+                    assetClass = "futures",
+                    source = "local",
+                    sourceLabel = "本機",
+                });
+            }
+        }
+    }
+
+    private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchSymbolSettingsOnly(string query)
+    {
+        if (_symbolSettings is null)
+        {
+            yield break;
+        }
+
+        foreach (var sym in _symbolSettings.List())
+        {
+            if (!MatchesQuery(query, sym.Symbol, sym.DisplayName))
+            {
+                continue;
+            }
+
+            yield return (sym.Symbol, sym.DisplayName, ToSearchPayload(sym));
+        }
+    }
+
+    private static bool MatchesQuery(string query, string symbol, string? displayName, string? productCode = null) =>
+        string.IsNullOrWhiteSpace(query)
+        || SymbolSearchMatcher.Matches(query, symbol, displayName, productCode);
+
+    private static object LocalDiskPayload(string instrumentId, string? name, LocalCatalogInstrument row) =>
+        new
+        {
+            symbol = instrumentId,
+            exchange = row.Exchange
+                ?? (string.Equals(row.AssetClass, "Stock", StringComparison.OrdinalIgnoreCase) ? "TWSE" : "TAIFEX"),
+            name = name ?? instrumentId,
+            assetClass = row.AssetClass.ToLowerInvariant(),
+            source = "local",
+            sourceLabel = "本機",
+        };
+
+    private string? ResolveDisplayNameFromInstrumentId(string instrumentId)
+    {
+        var prefix = TaifexMarketDataSpecLookup.ExtractFubonProductPrefix(instrumentId);
+        return _taifexLookup?.TryGetForFubonProductPrefix(prefix)?.Name;
+    }
+
     private async Task<(bool supported, bool connected, string? source)> GetBrokerEnvelopeAsync(
         CancellationToken cancellationToken)
     {
@@ -146,56 +305,7 @@ public sealed class BrokerSymbolCatalogService
         return (status.Supported, status.Connected, status.Source);
     }
 
-    private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchLocal(string query)
-    {
-        if (_registry is not null)
-        {
-            foreach (var entry in _registry.Search(query))
-            {
-                yield return (entry.Symbol, entry.Name, ToSearchPayload(entry, "registry"));
-            }
-        }
-
-        if (_marketData is not null)
-        {
-            foreach (var row in _marketData.LocalCatalog.List())
-            {
-                if (!string.IsNullOrWhiteSpace(query)
-                    && !SymbolSearchMatcher.Matches(query, row.InstrumentId, row.Name))
-                {
-                    continue;
-                }
-
-                yield return (row.InstrumentId, row.Name, new
-                {
-                    symbol = row.InstrumentId,
-                    exchange = row.Exchange
-                        ?? (string.Equals(row.AssetClass, "Stock", StringComparison.OrdinalIgnoreCase) ? "TWSE" : "TAIFEX"),
-                    name = row.Name,
-                    assetClass = row.AssetClass.ToLowerInvariant(),
-                    source = "local-catalog",
-                });
-            }
-        }
-
-        if (_symbolSettings is null)
-        {
-            yield break;
-        }
-
-        foreach (var sym in _symbolSettings.List())
-        {
-            if (!string.IsNullOrWhiteSpace(query)
-                && !SymbolSearchMatcher.Matches(query, sym.Symbol, sym.DisplayName))
-            {
-                continue;
-            }
-
-            yield return (sym.Symbol, sym.DisplayName, ToSearchPayload(sym));
-        }
-    }
-
-    private object ToSearchPayload(ChartSymbolEntry entry, string source) =>
+    private object ToSearchPayload(ChartSymbolEntry entry, string source, string? sourceLabel = null) =>
         new
         {
             symbol = entry.Symbol,
@@ -203,6 +313,7 @@ public sealed class BrokerSymbolCatalogService
             name = entry.Name,
             assetClass = entry.AssetClass,
             source,
+            sourceLabel = sourceLabel ?? source,
         };
 
     private static object ToSearchPayload(BrokerSymbolSearchHit hit) =>
@@ -213,7 +324,8 @@ public sealed class BrokerSymbolCatalogService
             name = hit.DisplayName,
             assetClass = hit.AssetClass.ToLowerInvariant(),
             resolvedSymbol = hit.ResolvedSymbol,
-            source = hit.Source,
+            source = "broker",
+            sourceLabel = "富邦 API",
         };
 
     private object ToSearchPayload(SymbolDefinition sym)
@@ -234,6 +346,7 @@ public sealed class BrokerSymbolCatalogService
             }
         }
 
+        var isBuiltIn = sym.IsBuiltIn;
         return new
         {
             symbol = sym.Symbol,
@@ -243,7 +356,8 @@ public sealed class BrokerSymbolCatalogService
             isContinuous = sym.IsContinuous,
             activeContract = active,
             rolloverHint,
-            source = sym.IsBuiltIn ? "built-in" : "symbol-settings",
+            source = isBuiltIn ? "built-in" : "custom",
+            sourceLabel = isBuiltIn ? "內建" : "自訂",
         };
     }
 

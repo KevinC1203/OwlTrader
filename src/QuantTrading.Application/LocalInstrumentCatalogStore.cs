@@ -41,6 +41,38 @@ public sealed class LocalInstrumentCatalogStore
         }
     }
 
+    public LocalCatalogInstrument UpsertTaifexFuture(
+        string instrumentId,
+        string name,
+        string productPrefix,
+        string contractMonthYyyyMm)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+        var adopted = new LocalCatalogInstrument
+        {
+            InstrumentId = instrumentId.Trim().ToUpperInvariant(),
+            AssetClass = nameof(AssetClass.Future),
+            BrokerSymbol = instrumentId.Trim().ToUpperInvariant(),
+            Name = string.IsNullOrWhiteSpace(name) ? instrumentId : name.Trim(),
+            Product = productPrefix,
+            ContractMonth = contractMonthYyyyMm,
+            Exchange = "TAIFEX",
+            Continuous = false,
+            Verified = false,
+        };
+
+        lock (_gate)
+        {
+            var doc = LoadUnlocked();
+            doc.Instruments.RemoveAll(i =>
+                string.Equals(i.InstrumentId, adopted.InstrumentId, StringComparison.OrdinalIgnoreCase));
+            doc.Instruments.Add(adopted);
+            SaveUnlocked(doc);
+        }
+
+        return adopted;
+    }
+
     public LocalCatalogInstrument Adopt(FubonDirectoryEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);

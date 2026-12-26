@@ -2,6 +2,7 @@ namespace QuantTrading.Charts;
 
 using QuantTrading.Abstractions;
 using QuantTrading.Backtest.BarHistorical;
+using QuantTrading.Charts.Settings;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
 
@@ -132,10 +133,20 @@ public sealed class ChartReadService
         };
     }
 
-    public IReadOnlyList<object> SearchSymbols(string query)
+    public IReadOnlyList<object> SearchSymbols(string query) =>
+        SearchSymbols(query, SymbolSearchSourceMode.All);
+
+    public IReadOnlyList<object> SearchSymbols(string query, SymbolSearchSourceMode sourceMode)
     {
-        var matches = _instruments.Search(query).ToList();
-        if (_extraSearch is not null)
+        if (sourceMode == SymbolSearchSourceMode.Broker)
+        {
+            return [];
+        }
+
+        var matches = sourceMode == SymbolSearchSourceMode.Local
+            ? []
+            : _instruments.Search(query).ToList();
+        if (_extraSearch is not null && sourceMode != SymbolSearchSourceMode.Broker)
         {
             foreach (var extra in _extraSearch(query))
             {
@@ -148,7 +159,7 @@ public sealed class ChartReadService
             }
         }
 
-        if (_symbolSettings is not null)
+        if (_symbolSettings is not null && sourceMode != SymbolSearchSourceMode.Local)
         {
             foreach (var sym in _symbolSettings.List())
             {
@@ -177,6 +188,7 @@ public sealed class ChartReadService
             .Select(e =>
             {
                 var active = ResolveActiveContractSummary(e.Symbol);
+                var fromExtra = sourceMode == SymbolSearchSourceMode.Local;
                 return (object)new
                 {
                     symbol = e.Symbol,
@@ -186,6 +198,8 @@ public sealed class ChartReadService
                     isContinuous = active?.isContinuous ?? false,
                     activeContract = active?.activeContract,
                     rolloverHint = active?.rolloverHint,
+                    source = fromExtra ? "local" : "built-in",
+                    sourceLabel = fromExtra ? "本機" : "內建",
                 };
             })
             .ToList();

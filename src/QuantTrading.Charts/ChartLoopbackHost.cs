@@ -12,6 +12,9 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantTrading.Application;
+using QuantTrading.Application.Taifex;
+using QuantTrading.DataCatalog.Taifex;
+using QuantTrading.TradingCalendar;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Abstractions.RuntimeLogging;
@@ -181,12 +184,20 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         app.MapGet("/api/symbols/search", async (HttpContext http, CancellationToken ct) =>
         {
             var q = http.Request.Query["q"].ToString();
+            var source = SymbolSearchSourceModeParser.Parse(http.Request.Query["source"]);
             if (_brokerCatalog is not null)
             {
-                return WriteJson(await _brokerCatalog.SearchAsync(q, ct).ConfigureAwait(false));
+                return WriteJson(await _brokerCatalog.SearchAsync(q, source, ct).ConfigureAwait(false));
             }
 
-            return WriteJson(new { supported = false, connected = false, matches = _read.SearchSymbols(q) });
+            return WriteJson(new
+            {
+                supported = false,
+                connected = false,
+                searchSource = source.ToString().ToLowerInvariant(),
+                brokerDisconnectedHint = source == SymbolSearchSourceMode.Broker ? "尚未連線富邦 API" : null,
+                matches = _read.SearchSymbols(q, source),
+            });
         });
 
         app.MapPost("/api/trading/place", async (HttpContext http, CancellationToken ct) =>
@@ -1394,6 +1405,44 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         });
 
         app.MapGet("/api/marketdata/backfill/status", () => WriteJson(marketData.GetBackfillStatus()));
+
+        app.MapPost("/api/marketdata/taifex/previous-30-days", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var request = await JsonSerializer.DeserializeAsync<TaifexDailySalesImportRequest>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    return Results.BadRequest();
+                }
+
+                var instrumentsPath = _desktop!.Settings.ResolveInstrumentsPath();
+                var lookup = TaifexMarketDataSpecLookup.Load(instrumentsPath);
+                var importer = new TaifexDailySalesImportService(
+                    marketData.Catalog,
+                    marketData.LocalCatalog,
+                    lookup);
+                var summary = await importer.ImportAsync(request, ct).ConfigureAwait(false);
+                _runtimeLogs.LogSystem(
+                    RuntimeLogLevel.Info,
+                    "TaifexRpt",
+                    summary.Message,
+                    summary);
+                return WriteJson(summary);
+            }
+            catch (TaifexCloudflareBlockedException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (Exception ex)
+            {
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Error, "TaifexRpt", ex.Message);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
 
         app.MapPost("/api/marketdata/subscribe", async (HttpContext http, CancellationToken ct) =>
         {
