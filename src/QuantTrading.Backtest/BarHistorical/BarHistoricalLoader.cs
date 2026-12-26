@@ -58,10 +58,11 @@ public sealed class BarHistoricalLoader
             int? max,
             CancellationToken ct)
         {
+            var canonicalDef = _symbolLookup?.Invoke(canonicalInstrumentId) ?? symbolDef;
             var merged = await TryLoadMultiSourceAsync(
                     seriesConfig,
                     canonicalInstrumentId,
-                    _symbolLookup?.Invoke(canonicalInstrumentId) ?? symbolDef,
+                    canonicalDef,
                     start,
                     end,
                     max,
@@ -75,7 +76,7 @@ public sealed class BarHistoricalLoader
 
             return await LoadOutrightAsync(
                     seriesConfig,
-                    _symbolLookup?.Invoke(seriesConfig.InstrumentId),
+                    ResolveOutrightSymbolDefinition(seriesConfig.InstrumentId, canonicalInstrumentId, canonicalDef),
                     start,
                     end,
                     max,
@@ -182,6 +183,35 @@ public sealed class BarHistoricalLoader
         }
 
         return MultiSourceBarMerger.Merge(series, mapping.MergeMode, canonicalInstrumentId);
+    }
+
+    /// <summary>
+    /// Monthly/broker segment loads must not inherit the continuous symbol definition (lookup lambdas
+    /// often return the continuous def for every id). That would rewrite segment ids to the product root.
+    /// </summary>
+    private SymbolDefinition? ResolveOutrightSymbolDefinition(
+        string requestInstrumentId,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef)
+    {
+        if (canonicalDef is not { IsContinuous: true })
+        {
+            return _symbolLookup?.Invoke(requestInstrumentId);
+        }
+
+        if (string.Equals(requestInstrumentId, canonicalInstrumentId, StringComparison.OrdinalIgnoreCase))
+        {
+            return canonicalDef;
+        }
+
+        var root = canonicalDef.ContinuousConfig?.RootSymbol;
+        if (!string.IsNullOrWhiteSpace(root)
+            && string.Equals(requestInstrumentId, root, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return null;
     }
 
     private bool ShouldMergeDataSources(
