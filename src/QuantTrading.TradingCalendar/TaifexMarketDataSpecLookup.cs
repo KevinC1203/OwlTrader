@@ -67,6 +67,40 @@ public sealed class TaifexMarketDataSpecLookup
         return new TaifexMarketDataSpecLookup(byProductCode, byMarketDataPrefix);
     }
 
+    public TaifexProductSpecSnapshot? TryGetForProductCode(string? productCode)
+    {
+        if (string.IsNullOrWhiteSpace(productCode))
+        {
+            return null;
+        }
+
+        return _byProductCode.TryGetValue(productCode.Trim().ToUpperInvariant(), out var snap) ? snap : null;
+    }
+
+    public string? TryGetMarketDataPrefixForProductCode(string? productCode)
+    {
+        if (string.IsNullOrWhiteSpace(productCode))
+        {
+            return null;
+        }
+
+        var code = productCode.Trim().ToUpperInvariant();
+        foreach (var pair in _byMarketDataPrefix)
+        {
+            if (string.Equals(pair.Value.ProductCode, code, StringComparison.OrdinalIgnoreCase))
+            {
+                return pair.Key;
+            }
+        }
+
+        return code switch
+        {
+            "TX" => "TXF",
+            "MTX" => "MXF",
+            _ => null,
+        };
+    }
+
     public TaifexProductSpecSnapshot? TryGetForFubonProductPrefix(string? fubonProductPrefix)
     {
         if (string.IsNullOrWhiteSpace(fubonProductPrefix))
