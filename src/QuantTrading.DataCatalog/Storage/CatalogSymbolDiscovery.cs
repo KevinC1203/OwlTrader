@@ -53,14 +53,16 @@ public static class CatalogSymbolDiscovery
     public static IEnumerable<CatalogDiscoveredSymbol> Search(
         string catalogRootDirectory,
         string query,
-        Func<string, string?>? resolveDisplayName = null)
+        Func<string, string?>? resolveDisplayName = null,
+        Func<string, string?>? resolveProductCode = null)
     {
         var q = query.Trim();
         foreach (var row in Discover(catalogRootDirectory))
         {
             var name = resolveDisplayName?.Invoke(row.InstrumentId);
+            var product = resolveProductCode?.Invoke(row.InstrumentId);
             if (string.IsNullOrWhiteSpace(q)
-                || SymbolSearchMatcher.Matches(q, row.InstrumentId, name))
+                || SymbolSearchMatcher.Matches(q, row.InstrumentId, name, product))
             {
                 yield return row with { DisplayName = name };
             }

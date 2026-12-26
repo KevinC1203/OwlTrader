@@ -77,11 +77,13 @@ public sealed class TaifexDailySalesImportService
         var ticksStored = 0;
         var barsStored = 0;
         var downloaded = 0;
+        var readDays = 0;
         var skipped = 0;
         var failed = 0;
 
         IReadOnlyList<DateOnly> tradingDays;
         var localFolder = request.LocalFolderPath?.Trim();
+        var isLocalImport = !string.IsNullOrWhiteSpace(localFolder);
         if (!string.IsNullOrWhiteSpace(localFolder))
         {
             if (!Directory.Exists(localFolder))
@@ -133,15 +135,16 @@ public sealed class TaifexDailySalesImportService
                     storedInstruments.Add(id);
                 }
 
-                if (!string.IsNullOrWhiteSpace(localFolder))
+                if (isLocalImport)
                 {
-                    _state.MarkTradingDayImported(day);
+                    readDays++;
                 }
                 else
                 {
                     downloaded++;
-                    _state.MarkTradingDayImported(day);
                 }
+
+                _state.MarkTradingDayImported(day);
             }
             catch (FileNotFoundException)
             {
@@ -154,10 +157,13 @@ public sealed class TaifexDailySalesImportService
             }
         }
 
-        var message =
-            $"完成：下載 {downloaded} 日、略過 {skipped} 日、失敗 {failed} 日；"
-            + $"解析 {tradesParsed} 筆成交，寫入 {ticksStored} 筆 tick、{barsStored} 根 1 分 K；"
-            + $"商品 {storedInstruments.Count} 個。";
+        var message = isLocalImport
+            ? $"完成：讀取 {readDays} 日、略過 {skipped} 日、失敗 {failed} 日；"
+              + $"解析 {tradesParsed} 筆成交，寫入 {ticksStored} 筆 tick、{barsStored} 根 1 分 K；"
+              + $"商品 {storedInstruments.Count} 個。"
+            : $"完成：下載 {downloaded} 日、略過 {skipped} 日、失敗 {failed} 日；"
+              + $"解析 {tradesParsed} 筆成交，寫入 {ticksStored} 筆 tick、{barsStored} 根 1 分 K；"
+              + $"商品 {storedInstruments.Count} 個。";
 
         return new TaifexDailySalesImportSummary
         {
@@ -203,19 +209,33 @@ public sealed class TaifexDailySalesImportService
         var stamp = $"{day:yyyy}_{day:MM}_{day:dd}";
         var zipName = $"Daily_{stamp}.zip";
         var rptName = $"Daily_{stamp}.rpt";
+        var csvName = $"Daily_{stamp}.csv";
         var zipPath = Path.Combine(folder, zipName);
         if (File.Exists(zipPath))
         {
             await using var fs = File.OpenRead(zipPath);
-            return TaifexDailySalesZipReader.ExtractRptFromZip(fs);
+            return TaifexDailySalesZipReader.ExtractSalesDataFromZip(fs);
         }
 
-        foreach (var rptPath in Directory.EnumerateFiles(folder, "*.rpt"))
+        var exactCsv = Path.Combine(folder, csvName);
+        if (File.Exists(exactCsv))
+        {
+            return await File.ReadAllBytesAsync(exactCsv, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var dataPath in Directory.EnumerateFiles(folder, "*.*"))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Path.GetFileName(rptPath).Contains(stamp, StringComparison.OrdinalIgnoreCase))
+            var ext = Path.GetExtension(dataPath);
+            if (!ext.Equals(".rpt", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".csv", StringComparison.OrdinalIgnoreCase))
             {
-                return await File.ReadAllBytesAsync(rptPath, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            if (Path.GetFileName(dataPath).Contains(stamp, StringComparison.OrdinalIgnoreCase))
+            {
+                return await File.ReadAllBytesAsync(dataPath, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -225,7 +245,7 @@ public sealed class TaifexDailySalesImportService
             return await File.ReadAllBytesAsync(exactRpt, cancellationToken).ConfigureAwait(false);
         }
 
-        throw new FileNotFoundException($"本機資料夾找不到 {day:yyyy-MM-dd} 的 ZIP 或 RPT。", folder);
+        throw new FileNotFoundException($"本機資料夾找不到 {day:yyyy-MM-dd} 的 ZIP、RPT 或 CSV。", folder);
     }
 
     private static IReadOnlyList<DateOnly> DiscoverLocalTradingDays(string folder)
@@ -233,6 +253,14 @@ public sealed class TaifexDailySalesImportService
         var days = new HashSet<DateOnly>();
         foreach (var file in Directory.EnumerateFiles(folder))
         {
+            var ext = Path.GetExtension(file);
+            if (!ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".rpt", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var name = Path.GetFileName(file);
             var match = System.Text.RegularExpressions.Regex.Match(
                 name,

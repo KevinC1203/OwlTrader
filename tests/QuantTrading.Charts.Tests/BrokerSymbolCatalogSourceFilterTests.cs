@@ -48,6 +48,21 @@ public sealed class BrokerSymbolCatalogSourceFilterTests
     }
 
     [Fact]
+    public async Task REQ_SymbolSettings_AC41_SearchLocal_MTX_FindsMxfContract()
+    {
+        var harness = await LocalHarness.CreateAsync();
+        harness.MarketData.LocalCatalog.UpsertTaifexFuture("MXFA7", "小型臺指", "MXF", "202601");
+        Directory.CreateDirectory(Path.Combine(harness.MarketData.CatalogRootDirectory, "ticks", "MXFA7"));
+        File.WriteAllText(
+            Path.Combine(harness.MarketData.CatalogRootDirectory, "ticks", "MXFA7", "data.parquet"),
+            "x");
+
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            await harness.Service.SearchAsync("MTX", SymbolSearchSourceMode.Local, CancellationToken.None));
+        Assert.Contains("MXFA7", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task REQ_SymbolSettings_AC37_SearchAll_MergesLocalAndBroker()
     {
         var harness = await LocalHarness.CreateAsync();

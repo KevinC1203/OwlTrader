@@ -45,6 +45,7 @@ public sealed class FubonNeoOrderCodecTests
 
         var specs = new BrokerSymbolOnlySpecs("TXF202612");
         var futOpt = new FutOptFunctions(IntPtr.Zero);
+        GC.SuppressFinalize(futOpt);
         var broker = FubonNeoOrderCodec.ToFutOptOrder(
             order,
             futOpt,

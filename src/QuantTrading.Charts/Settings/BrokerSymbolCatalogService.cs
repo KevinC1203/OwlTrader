@@ -216,7 +216,7 @@ public sealed class BrokerSymbolCatalogService
         {
             foreach (var row in _marketData.LocalCatalog.List())
             {
-                if (!MatchesQuery(query, row.InstrumentId, row.Name))
+                if (!MatchesQuery(query, row.InstrumentId, row.Name, row.Product))
                 {
                     continue;
                 }
@@ -229,7 +229,8 @@ public sealed class BrokerSymbolCatalogService
                          _marketData.CatalogRootDirectory,
                          query,
                          id => _marketData.LocalCatalog.TryGet(id)?.Name
-                             ?? ResolveDisplayNameFromInstrumentId(id)))
+                             ?? ResolveDisplayNameFromInstrumentId(id),
+                         id => _marketData.LocalCatalog.TryGet(id)?.Product))
             {
                 if (!seen.Add(discovered.InstrumentId))
                 {
@@ -270,9 +271,9 @@ public sealed class BrokerSymbolCatalogService
         }
     }
 
-    private static bool MatchesQuery(string query, string symbol, string? displayName) =>
+    private static bool MatchesQuery(string query, string symbol, string? displayName, string? productCode = null) =>
         string.IsNullOrWhiteSpace(query)
-        || SymbolSearchMatcher.Matches(query, symbol, displayName);
+        || SymbolSearchMatcher.Matches(query, symbol, displayName, productCode);
 
     private static object LocalDiskPayload(string instrumentId, string? name, LocalCatalogInstrument row) =>
         new
