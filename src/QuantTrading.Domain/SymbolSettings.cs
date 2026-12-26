@@ -14,6 +14,22 @@ public enum ContinuousBackAdjustmentMode
     Ratio = 2,
 }
 
+/// <summary>MultiCharts Custom Futures rollover mode (legacy preserves TAIFEX / REQ-006 presets).</summary>
+public enum CustomFuturesRolloverMode
+{
+    Legacy = 0,
+    Time = 1,
+    Event = 2,
+}
+
+public enum CustomFuturesEventMetric
+{
+    Volume = 0,
+    OpenInterest = 1,
+    OpenInterestOrVolume = 2,
+    OpenInterestAndVolume = 3,
+}
+
 public enum CustomRolloverRuleKind
 {
     NthWeekdayOfMonth = 0,
@@ -79,6 +95,22 @@ public sealed record ContinuousFuturesConfig
     public required TimeOnly RolloverTime { get; init; }
 
     public ContinuousBackAdjustmentMode BackAdjustmentMode { get; init; }
+
+    /// <summary>1 = front month, 2 = second nearest, etc.</summary>
+    public int ContractRankNearest { get; init; } = 1;
+
+    public CustomFuturesRolloverMode RolloverMode { get; init; } = CustomFuturesRolloverMode.Legacy;
+
+    /// <summary>CME month letters (F,G,H,J,K,M,N,Q,U,V,X,Z) when set; otherwise <see cref="ContractMonths"/>.</summary>
+    public IReadOnlyList<string> ContractMonthLetters { get; init; } = [];
+
+    public int TradingDaysPriorToExpiration { get; init; }
+
+    public int OffsetMonthsPrior { get; init; }
+
+    public int DaysOfHigher { get; init; } = 1;
+
+    public CustomFuturesEventMetric EventMetric { get; init; } = CustomFuturesEventMetric.Volume;
 }
 
 public sealed record SymbolDefinition
@@ -110,6 +142,15 @@ public sealed record SymbolDefinition
     public ContinuousFuturesConfig? ContinuousConfig { get; init; }
 
     public bool IsBuiltIn { get; init; }
+
+    /// <summary>QuoteManager storage partition: custom, fubon, or taifex.</summary>
+    public string? StorageSourceId { get; init; }
+
+    /// <summary>QuoteManager symbol root for dictionary inheritance and continuous stitching.</summary>
+    public string? SymbolRoot { get; init; }
+
+    /// <summary>Optional broker order / API code when chart symbol differs from execution.</summary>
+    public string? ExecutionSymbol { get; init; }
 
     public decimal TickSize => PriceScaleDenominator <= 0
         ? MinMovement

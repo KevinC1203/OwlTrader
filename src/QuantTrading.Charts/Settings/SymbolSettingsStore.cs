@@ -2,6 +2,7 @@ namespace QuantTrading.Charts.Settings;
 
 using System.Text.Json;
 using QuantTrading.Abstractions;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.Domain;
 using QuantTrading.Strategy.Execution;
 using QuantTrading.TradingCalendar;
@@ -10,6 +11,7 @@ public sealed class SymbolSettingsStore
 {
     private readonly string _instrumentsPath;
     private readonly string _customPath;
+    private readonly SymbolDictionaryStore? _dictionary;
     private readonly TaifexHolidayCalendar _holidays;
     private readonly TaifexContractRollover? _taifexRollover;
     private readonly object _gate = new();
@@ -21,7 +23,8 @@ public sealed class SymbolSettingsStore
         string? instrumentsPath,
         TaifexHolidayCalendar holidays,
         TaifexContractRollover? taifexRollover = null,
-        string? customSymbolsPath = null)
+        string? customSymbolsPath = null,
+        SymbolDictionaryStore? dictionaryStore = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
         _holidays = holidays;
@@ -34,10 +37,13 @@ public sealed class SymbolSettingsStore
         }
 
         _customPath = customSymbolsPath ?? Path.Combine(repoRoot, "config", "symbols.custom.json");
+        _dictionary = dictionaryStore;
         Reload();
     }
 
     public string CustomSymbolsPath => _customPath;
+
+    public SymbolDictionaryStore? Dictionary => _dictionary;
 
     public SymbolContinuousContractResolver CreateContinuousResolver() =>
         new(_holidays, _taifexRollover, LoadMarketDataPrefixes());
@@ -141,7 +147,7 @@ public sealed class SymbolSettingsStore
 
         lock (_gate)
         {
-            _sourceMappings[key] = mapping;
+            _sourceMappings[key] = QuoteManagerEffectiveSource.ToSingleSourceMapping(TryGet(key), mapping, key);
             PersistCustom();
         }
     }
@@ -176,12 +182,61 @@ public sealed class SymbolSettingsStore
             throw new InvalidOperationException($"Built-in symbol {symbol.Symbol} cannot be overwritten via custom store.");
         }
 
-        Validate(symbol);
+        var enriched = EnrichFromDictionary(symbol);
+        Validate(enriched);
         lock (_gate)
         {
-            _bySymbol[symbol.Symbol] = symbol with { IsBuiltIn = false };
+            _bySymbol[enriched.Symbol] = enriched with { IsBuiltIn = false };
             PersistCustom();
         }
+    }
+
+    public SymbolDefinition EnrichFromDictionary(SymbolDefinition symbol)
+    {
+        var root = string.IsNullOrWhiteSpace(symbol.SymbolRoot)
+            ? symbol.IsContinuous && symbol.ContinuousConfig is not null
+                ? symbol.ContinuousConfig.RootSymbol
+                : QuoteManagerSymbolParser.InferSymbolRoot(symbol.Symbol)
+            : symbol.SymbolRoot!.Trim().ToUpperInvariant();
+        var dict = _dictionary?.TryGet(root);
+        return QuoteManagerEffectiveSource.ApplyDictionaryAndRoot(symbol with { SymbolRoot = root }, dict);
+    }
+
+    public int ImportSymbolList(IReadOnlyList<SymbolListImportRow> rows, string defaultSourceId = "custom")
+    {
+        var count = 0;
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrWhiteSpace(row.SymbolName))
+            {
+                continue;
+            }
+
+            var symbol = row.SymbolName.Trim().ToUpperInvariant();
+            var source = string.IsNullOrWhiteSpace(row.DataSource)
+                ? CatalogDataSourceIds.Normalize(defaultSourceId)
+                : CatalogDataSourceIds.Normalize(row.DataSource);
+            var root = string.IsNullOrWhiteSpace(row.SymbolRoot)
+                ? QuoteManagerSymbolParser.InferSymbolRoot(symbol)
+                : row.SymbolRoot!.Trim().ToUpperInvariant();
+            var def = new SymbolDefinition
+            {
+                Symbol = symbol,
+                DisplayName = row.DisplayName,
+                Exchange = "TAIFEX",
+                PriceScaleDenominator = 1,
+                MinMovement = 1,
+                BigPointValue = 0,
+                Currency = "TWD",
+                StorageSourceId = source,
+                SymbolRoot = root,
+                ExecutionSymbol = row.ExecutionSymbol,
+            };
+            SaveCustom(EnrichFromDictionary(def));
+            count++;
+        }
+
+        return count;
     }
 
     public void DeleteCustom(string symbol)
@@ -230,6 +285,33 @@ public sealed class SymbolSettingsStore
         {
             throw new InvalidDataException("ContinuousConfig is required when IsContinuous is true.");
         }
+
+        if (symbol.IsContinuous)
+        {
+            var root = symbol.SymbolRoot
+                ?? symbol.ContinuousConfig?.RootSymbol
+                ?? QuoteManagerSymbolParser.InferSymbolRoot(symbol.Symbol);
+            CustomFuturesSymbolRootValidation.ValidateOrThrow(root);
+            if (symbol.ContinuousConfig!.ContractRankNearest < 1)
+            {
+                throw new InvalidDataException("ContractRankNearest must be >= 1.");
+            }
+
+            if (symbol.ContinuousConfig.TradingDaysPriorToExpiration is < 0 or > 99)
+            {
+                throw new InvalidDataException("TradingDaysPriorToExpiration must be 0–99.");
+            }
+
+            if (symbol.ContinuousConfig.OffsetMonthsPrior is < 0 or > 9)
+            {
+                throw new InvalidDataException("OffsetMonthsPrior must be 0–9.");
+            }
+
+            if (symbol.ContinuousConfig.DaysOfHigher is < 1 or > 9)
+            {
+                throw new InvalidDataException("DaysOfHigher must be 1–9.");
+            }
+        }
     }
 
     private void PersistCustom()
@@ -258,10 +340,11 @@ public sealed class SymbolSettingsStore
         var key = symbol.Trim();
         if (_sourceMappings.TryGetValue(key, out var stored))
         {
-            return stored;
+            return QuoteManagerEffectiveSource.ToSingleSourceMapping(_bySymbol.GetValueOrDefault(key), stored);
         }
 
-        return TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, _bySymbol.GetValueOrDefault(key));
+        var legacy = TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, _bySymbol.GetValueOrDefault(key));
+        return QuoteManagerEffectiveSource.ToSingleSourceMapping(_bySymbol.GetValueOrDefault(key), legacy);
     }
 
     private IEnumerable<SymbolDefinition> LoadCustomFile()

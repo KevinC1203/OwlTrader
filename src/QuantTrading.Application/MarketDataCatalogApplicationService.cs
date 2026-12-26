@@ -137,13 +137,21 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(request);
         ValidateBackfillRequest(request);
         EnsureQuoteSession();
-        var instrument = ResolveInstrument(request.InstrumentId!);
+        var instrument = ResolveInstrument(ResolveApiSymbolCode(request));
         if (instrument.Continuous || instrument.InstrumentId.Contains('!', StringComparison.Ordinal))
         {
             throw new InvalidOperationException("Continuous symbols cannot be written to the authoritative backtest catalog.");
         }
 
         return await RunBackfillAsync(instrument, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string ResolveApiSymbolCode(BackfillRequest request)
+    {
+        var api = string.IsNullOrWhiteSpace(request.ApiSymbolCode)
+            ? request.InstrumentId!
+            : request.ApiSymbolCode!.Trim();
+        return api;
     }
 
     public async Task<MultiSessionBackfillResult> BackfillAllRequestedSessionsAsync(
@@ -403,11 +411,11 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
 
             await _catalog.MergeBarsAsync(
                 bars,
-                new InstrumentId(instrument.InstrumentId),
+                new InstrumentId(ResolveStorageSymbolCode(request, instrument.InstrumentId)),
                 new BarType(kind),
                 "fubon-history",
                 cancellationToken,
-                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
+                ResolveStorageSourceId(request)).ConfigureAwait(false);
             AddRows(bars.Count);
             foreach (var day in bars.Select(b => TaipeiDay(b.StartTimestamp)).Distinct())
             {
@@ -424,11 +432,11 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 var bars = intra.Rows.Select(row => ToBar(instrument, "1m", row)).ToList();
                 await _catalog.MergeBarsAsync(
                     bars,
-                    new InstrumentId(instrument.InstrumentId),
+                    new InstrumentId(ResolveStorageSymbolCode(request, instrument.InstrumentId)),
                     new BarType("1m"),
                     "fubon-intraday",
                     cancellationToken,
-                    CatalogDataSourceIds.Fubon).ConfigureAwait(false);
+                    ResolveStorageSourceId(request)).ConfigureAwait(false);
                 AddRows(bars.Count);
                 _coverage.MarkCovered(instrument.InstrumentId, "1m", session, today.ToString("yyyy-MM-dd"));
             }
@@ -468,10 +476,10 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             .ToList();
         await _catalog.MergeTicksAsync(
             ticks,
-            new InstrumentId(instrument.InstrumentId),
+            new InstrumentId(ResolveStorageSymbolCode(request, instrument.InstrumentId)),
             "fubon-intraday-trades",
             cancellationToken,
-            CatalogDataSourceIds.Fubon).ConfigureAwait(false);
+            ResolveStorageSourceId(request)).ConfigureAwait(false);
         AddRows(ticks.Count);
         _coverage.MarkCovered(instrument.InstrumentId, "tick", session, latest.ToString("yyyy-MM-dd"));
     }
@@ -810,6 +818,16 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         throw new InvalidOperationException("Session must be regular or afterhours.");
     }
 
+    private static string ResolveStorageSourceId(BackfillRequest request) =>
+        string.IsNullOrWhiteSpace(request.StorageSourceId)
+            ? CatalogDataSourceIds.Fubon
+            : CatalogDataSourceIds.Normalize(request.StorageSourceId);
+
+    private static string ResolveStorageSymbolCode(BackfillRequest request, string fallback) =>
+        string.IsNullOrWhiteSpace(request.StorageSymbolCode)
+            ? (string.IsNullOrWhiteSpace(request.InstrumentId) ? fallback : request.InstrumentId.Trim())
+            : request.StorageSymbolCode.Trim();
+
     private static void ValidateBackfillRequest(BackfillRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.InstrumentId)
@@ -972,6 +990,15 @@ public sealed class BackfillRequest
     public string? ToTaipei { get; init; }
 
     public string? Session { get; init; }
+
+    /// <summary>Broker API symbol to query (defaults to InstrumentId).</summary>
+    public string? ApiSymbolCode { get; init; }
+
+    /// <summary>Catalog partition to merge into (custom, fubon, taifex). Defaults to fubon.</summary>
+    public string? StorageSourceId { get; init; }
+
+    /// <summary>Storage code under the partition (defaults to InstrumentId).</summary>
+    public string? StorageSymbolCode { get; init; }
 }
 
 public sealed record BackfillStatus(

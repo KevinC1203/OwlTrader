@@ -90,7 +90,9 @@ public sealed class CanonicalSymbolMappingTests
         var instruments = Path.Combine(root, "config", "instruments.taifex.json");
         var store = new SymbolSettingsStore(root, instruments, holidays, null, temp);
         var mapping = store.GetEffectiveSourceMapping("ZZZ");
-        Assert.Empty(mapping.ExternalCodes);
+        Assert.Single(mapping.DataSources);
+        Assert.Equal("custom", mapping.ExternalCodes[0].SourceId);
+        Assert.Equal("ZZZ", mapping.ExternalCodes[0].Code);
         File.Delete(temp);
     }
 

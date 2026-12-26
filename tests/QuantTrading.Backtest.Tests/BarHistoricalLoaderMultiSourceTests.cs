@@ -16,7 +16,7 @@ public sealed class BarHistoricalLoaderMultiSourceTests
         var env = LoaderTestEnvironment.Create();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var ts = TaipeiNs(new DateOnly(2027, 1, 5), new TimeOnly(9, 1), tz);
-        env.Catalog.Add(MakeMinuteBar("MXFA7", ts, 17_050m), CatalogDataSourceIds.Fubon);
+        env.Catalog.Add(MakeMinuteBar("MTX", ts, 17_050m), CatalogDataSourceIds.Taifex);
 
         var start = new UtcNanoseconds(ts.Value - 120_000_000_000L);
         var end = new UtcNanoseconds(ts.Value + 120_000_000_000L);

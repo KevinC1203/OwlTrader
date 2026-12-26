@@ -48,8 +48,18 @@
         },
         "FixedDayOfMonth": null,
         "RolloverTime": "13:30",
-        "BackAdjustmentMode": "None"
-      }
+        "BackAdjustmentMode": "None",
+        "ContractRankNearest": 1,
+        "RolloverMode": "Legacy",
+        "ContractMonthLetters": [],
+        "TradingDaysPriorToExpiration": 0,
+        "OffsetMonthsPrior": 0,
+        "DaysOfHigher": 1,
+        "EventMetric": "Volume"
+      },
+      "StorageSourceId": null,
+      "SymbolRoot": "TX",
+      "ExecutionSymbol": null
     }
   ],
   "SourceMappings": null

@@ -178,7 +178,7 @@ public sealed class SymbolContinuousContractResolver
 
     private List<ContractScheduleRow> BuildContractSchedule(ContinuousFuturesConfig config, int minYear, int maxYear)
     {
-        var months = config.ContractMonths.OrderBy(m => m).ToList();
+        var months = CustomFuturesContractMonths.ResolveMonthNumbers(config);
         var years = Enumerable.Range(minYear, Math.Max(1, maxYear - minYear + 1)).ToList();
         var rows = new List<ContractScheduleRow>();
         foreach (var year in years)
@@ -222,6 +222,11 @@ public sealed class SymbolContinuousContractResolver
 
     private DateOnly ResolveRolloverTradingDay(ContinuousFuturesConfig config, DateOnly lastTradingDay)
     {
+        if (config.RolloverMode == CustomFuturesRolloverMode.Time)
+        {
+            return CustomFuturesRolloverEngine.ResolveTimeRolloverTradingDay(lastTradingDay, config, _holidays);
+        }
+
         return config.RolloverRuleType switch
         {
             CustomRolloverRuleKind.DaysBeforeExpiry when config.DaysBeforeExpiry is { } rule =>

@@ -111,7 +111,14 @@ public static class ChartHostFactory
         var registry = ChartInstrumentRegistry.LoadFromFile(instrumentsPath);
         var holidays = TaifexHolidayConfig.LoadForRepository(repoRoot);
         var taifexRollover = TaifexContractRollover.Load(instrumentsPath, holidays);
-        var symbolSettings = new SymbolSettingsStore(repoRoot, instrumentsPath, holidays, taifexRollover);
+        var symbolDictionary = new SymbolDictionaryStore(repoRoot);
+        var sessionTemplates = new SessionTemplateStore(repoRoot);
+        var symbolSettings = new SymbolSettingsStore(
+            repoRoot,
+            instrumentsPath,
+            holidays,
+            taifexRollover,
+            dictionaryStore: symbolDictionary);
         var runtimeLogs = desktop?.RuntimeLogs ?? new RuntimeLogStore();
         var marketData = desktop?.MarketData;
         var taifexSpecLookup = TaifexMarketDataSpecLookup.Load(instrumentsPath);
@@ -166,7 +173,8 @@ public static class ChartHostFactory
             symbolSettings,
             brokerCatalog,
             runtimeLogs,
-            marketDepth ?? new ChartMarketDepthCache());
+            marketDepth ?? new ChartMarketDepthCache(),
+            sessionTemplates);
     }
 
     private static string? ResolveExecutionSymbol(

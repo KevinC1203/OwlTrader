@@ -96,6 +96,12 @@ public static class SymbolSettingsJson
         public bool IsContinuous { get; init; }
 
         public ContinuousDto? ContinuousConfig { get; init; }
+
+        public string? StorageSourceId { get; init; }
+
+        public string? SymbolRoot { get; init; }
+
+        public string? ExecutionSymbol { get; init; }
     }
 
     public sealed class SessionDto
@@ -132,6 +138,20 @@ public static class SymbolSettingsJson
         public string? RolloverTime { get; init; }
 
         public string? BackAdjustmentMode { get; init; }
+
+        public int ContractRankNearest { get; init; } = 1;
+
+        public string? RolloverMode { get; init; }
+
+        public List<string>? ContractMonthLetters { get; init; }
+
+        public int TradingDaysPriorToExpiration { get; init; }
+
+        public int OffsetMonthsPrior { get; init; }
+
+        public int DaysOfHigher { get; init; } = 1;
+
+        public string? EventMetric { get; init; }
     }
 
     public sealed class NthWeekdayDto
@@ -185,6 +205,13 @@ public static class SymbolSettingsJson
             IsContinuous = dto.IsContinuous,
             ContinuousConfig = dto.IsContinuous ? ToContinuous(dto.ContinuousConfig, dto.Symbol) : null,
             IsBuiltIn = builtIn,
+            StorageSourceId = string.IsNullOrWhiteSpace(dto.StorageSourceId)
+                ? null
+                : dto.StorageSourceId.Trim().ToLowerInvariant(),
+            SymbolRoot = string.IsNullOrWhiteSpace(dto.SymbolRoot) ? null : dto.SymbolRoot.Trim().ToUpperInvariant(),
+            ExecutionSymbol = string.IsNullOrWhiteSpace(dto.ExecutionSymbol)
+                ? null
+                : dto.ExecutionSymbol.Trim().ToUpperInvariant(),
         };
     }
 
@@ -203,9 +230,12 @@ public static class SymbolSettingsJson
         Sessions = symbol.Sessions.Select(FromSession).ToList(),
         IsContinuous = symbol.IsContinuous,
         ContinuousConfig = symbol.ContinuousConfig is null ? null : FromContinuous(symbol.ContinuousConfig),
+        StorageSourceId = symbol.StorageSourceId,
+        SymbolRoot = symbol.SymbolRoot,
+        ExecutionSymbol = symbol.ExecutionSymbol,
     };
 
-    private static TradingSessionRule ToSession(SessionDto dto)
+    public static TradingSessionRule ToSession(SessionDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.OpenDay) || string.IsNullOrWhiteSpace(dto.CloseDay))
         {
@@ -273,6 +303,13 @@ public static class SymbolSettingsJson
                 },
             RolloverTime = TimeOnly.Parse(dto.RolloverTime ?? "13:30"),
             BackAdjustmentMode = ParseBackAdjustment(dto.BackAdjustmentMode),
+            ContractRankNearest = dto.ContractRankNearest <= 0 ? 1 : dto.ContractRankNearest,
+            RolloverMode = ParseCustomFuturesRolloverMode(dto.RolloverMode),
+            ContractMonthLetters = (dto.ContractMonthLetters ?? []).Select(l => l.Trim().ToUpperInvariant()).ToList(),
+            TradingDaysPriorToExpiration = dto.TradingDaysPriorToExpiration,
+            OffsetMonthsPrior = dto.OffsetMonthsPrior,
+            DaysOfHigher = dto.DaysOfHigher <= 0 ? 1 : dto.DaysOfHigher,
+            EventMetric = ParseEventMetric(dto.EventMetric),
         };
     }
 
@@ -305,7 +342,14 @@ public static class SymbolSettingsJson
                 TradingDayOffset = config.FixedDayOfMonth.TradingDayOffset,
             },
         RolloverTime = config.RolloverTime.ToString("HH:mm"),
-        BackAdjustmentMode = config.BackAdjustmentMode.ToString(),
+        BackAdjustmentMode = FormatBackAdjustment(config.BackAdjustmentMode),
+        ContractRankNearest = config.ContractRankNearest,
+        RolloverMode = config.RolloverMode.ToString(),
+        ContractMonthLetters = config.ContractMonthLetters.ToList(),
+        TradingDaysPriorToExpiration = config.TradingDaysPriorToExpiration,
+        OffsetMonthsPrior = config.OffsetMonthsPrior,
+        DaysOfHigher = config.DaysOfHigher,
+        EventMetric = config.EventMetric.ToString(),
     };
 
     private static SymbolAssetClass ParseAssetClass(string? raw) =>
@@ -318,10 +362,34 @@ public static class SymbolSettingsJson
             ? value
             : CustomRolloverRuleKind.DaysBeforeExpiry;
 
-    private static ContinuousBackAdjustmentMode ParseBackAdjustment(string? raw) =>
-        Enum.TryParse<ContinuousBackAdjustmentMode>(raw, ignoreCase: true, out var value)
+    private static ContinuousBackAdjustmentMode ParseBackAdjustment(string? raw)
+    {
+        if (string.Equals(raw, "AbsoluteDifference", StringComparison.OrdinalIgnoreCase))
+        {
+            return ContinuousBackAdjustmentMode.Difference;
+        }
+
+        return Enum.TryParse<ContinuousBackAdjustmentMode>(raw, ignoreCase: true, out var value)
             ? value
             : ContinuousBackAdjustmentMode.None;
+    }
+
+    private static string FormatBackAdjustment(ContinuousBackAdjustmentMode mode) =>
+        mode switch
+        {
+            ContinuousBackAdjustmentMode.Difference => "AbsoluteDifference",
+            _ => mode.ToString(),
+        };
+
+    private static CustomFuturesRolloverMode ParseCustomFuturesRolloverMode(string? raw) =>
+        Enum.TryParse<CustomFuturesRolloverMode>(raw, ignoreCase: true, out var value)
+            ? value
+            : CustomFuturesRolloverMode.Legacy;
+
+    private static CustomFuturesEventMetric ParseEventMetric(string? raw) =>
+        Enum.TryParse<CustomFuturesEventMetric>(raw, ignoreCase: true, out var value)
+            ? value
+            : CustomFuturesEventMetric.Volume;
 
     public static SymbolSourceMapping ToSourceMapping(SourceMappingDto? dto)
     {
