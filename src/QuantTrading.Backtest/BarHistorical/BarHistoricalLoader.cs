@@ -212,7 +212,7 @@ public sealed class BarHistoricalLoader
     private (string StorageSourceId, string SymbolCode)? TryGetStrictStorageSlot(string instrumentId) =>
         _resolveBarStorageSlot?.Invoke(instrumentId);
 
-    private Task<IReadOnlyList<Bar>> LoadStrictStorageSlotAsync(
+    private async Task<IReadOnlyList<Bar>> LoadStrictStorageSlotAsync(
         BarDataSeriesConfig config,
         SymbolDefinition? symbolDef,
         (string StorageSourceId, string SymbolCode) slot,
@@ -223,7 +223,7 @@ public sealed class BarHistoricalLoader
         CancellationToken cancellationToken)
     {
         var storageConfig = config with { InstrumentId = slot.SymbolCode };
-        return LoadOutrightExactInstrumentAsync(
+        var bars = await LoadOutrightExactInstrumentAsync(
             storageConfig,
             symbolDef ?? _symbolLookup?.Invoke(slot.SymbolCode),
             startInclusive,
@@ -231,7 +231,15 @@ public sealed class BarHistoricalLoader
             maxBars,
             intervalMinutes,
             cancellationToken,
-            slot.StorageSourceId);
+            slot.StorageSourceId).ConfigureAwait(false);
+        if (bars.Count == 0
+            || string.Equals(config.InstrumentId, slot.SymbolCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return bars;
+        }
+
+        var canonicalId = new InstrumentId(config.InstrumentId);
+        return bars.Select(b => b with { InstrumentId = canonicalId }).ToList();
     }
 
     private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(
