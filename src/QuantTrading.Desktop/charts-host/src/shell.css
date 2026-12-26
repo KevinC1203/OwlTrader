@@ -418,7 +418,7 @@ body,
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding-bottom: 4px;
+  padding-bottom: 16px;
 }
 
 .owl-source-mapping__footer {

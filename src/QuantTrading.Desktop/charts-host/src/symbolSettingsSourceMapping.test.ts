@@ -6,7 +6,12 @@ import {
   normalizeSourceMapping,
   reorderDataSources,
 } from './symbolSettingsSourceMapping';
-import { readSourceMappingFromDom, renderSourceMappingPanel } from './symbolSettingsSourceMappingUi';
+import {
+  readSourceMappingFromDom,
+  renderSourceMappingPanel,
+  type SourceMappingPanelStatus,
+} from './symbolSettingsSourceMappingUi';
+import { MAPPING_SAVED_MESSAGE, PRESET_APPLIED_SAVED_MESSAGE } from './symbolSettingsSourceMappingActions';
 
 describe('symbolSettingsSourceMapping', () => {
   it('REQ_SourceMapping_UI01_BuildPutPayload_NormalizesCodes', () => {
@@ -40,6 +45,21 @@ describe('symbolSettingsSourceMapping', () => {
     expect(html).toContain('套用台灣期貨預設對照');
     expect(html).toContain('儲存來源映射');
     expect(html).toContain('sym-src-save');
+  });
+
+  it('REQ_SourceMapping_UI13_StatusMessagePersistsAfterPaint', () => {
+    const simulatePaint = (status: SourceMappingPanelStatus) => {
+      document.body.innerHTML = renderSourceMappingPanel(emptySourceMappingDraft(), false, 'MTX', status);
+    };
+    simulatePaint({ message: MAPPING_SAVED_MESSAGE, ok: true });
+    const saveMsg = document.getElementById('sym-src-msg');
+    expect(saveMsg?.textContent?.trim().length ?? 0).toBeGreaterThan(0);
+    expect(saveMsg?.textContent).toBe(MAPPING_SAVED_MESSAGE);
+
+    simulatePaint({ message: PRESET_APPLIED_SAVED_MESSAGE, ok: true });
+    const presetMsg = document.getElementById('sym-src-msg');
+    expect(presetMsg?.textContent?.trim().length ?? 0).toBeGreaterThan(0);
+    expect(presetMsg?.textContent).toBe(PRESET_APPLIED_SAVED_MESSAGE);
   });
 
   it('REQ_SourceMapping_UI04_ReadFromDom_RoundTrip', () => {

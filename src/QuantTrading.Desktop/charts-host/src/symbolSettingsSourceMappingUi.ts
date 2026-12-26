@@ -21,7 +21,25 @@ function escapeAttr(value: string): string {
   return escapeHtml(value);
 }
 
-export function renderSourceMappingPanel(mapping: SourceMappingDto, readOnly: boolean, symbol: string): string {
+export type SourceMappingPanelStatus = {
+  message: string;
+  ok: boolean;
+};
+
+function renderSourceMappingStatus(status: SourceMappingPanelStatus | null | undefined): string {
+  if (!status?.message?.trim()) {
+    return '<span id="sym-src-msg" class="owl-muted"></span>';
+  }
+  const cls = status.ok ? 'owl-muted' : 'owl-error';
+  return `<span id="sym-src-msg" class="${cls}">${escapeHtml(status.message)}</span>`;
+}
+
+export function renderSourceMappingPanel(
+  mapping: SourceMappingDto,
+  readOnly: boolean,
+  symbol: string,
+  status?: SourceMappingPanelStatus | null,
+): string {
   const ro = readOnly ? 'disabled' : '';
   const ext = mapping.externalCodes ?? [];
   const data = mapping.dataSources ?? [];
@@ -107,7 +125,7 @@ export function renderSourceMappingPanel(mapping: SourceMappingDto, readOnly: bo
       <div class="owl-actions owl-source-mapping__footer">
         <button type="button" class="oac-btn" id="sym-src-preset" ${!symbol || readOnly ? 'disabled' : ''}>套用台灣期貨預設對照</button>
         <button type="button" class="oac-btn" id="sym-src-save" ${!symbol || readOnly ? 'disabled' : ''}>儲存來源映射</button>
-        <span id="sym-src-msg" class="owl-muted"></span>
+        ${renderSourceMappingStatus(status)}
       </div>
     </div>`;
 }
