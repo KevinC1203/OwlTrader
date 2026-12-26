@@ -125,7 +125,9 @@ public static class SymbolSettingsApi
             continuousConfig = def.ContinuousConfig is null ? null : SymbolSettingsJson.FromContinuous(def.ContinuousConfig),
             isBuiltIn = def.IsBuiltIn,
             activeContract = active,
-            storageSourceId = def.StorageSourceId,
+            storageSourceId = QuoteManagerEffectiveSource.ResolveEffectiveStorageSourceId(
+                def,
+                store.GetEffectiveSourceMapping(def.Symbol)),
             symbolRoot = def.SymbolRoot ?? QuoteManagerSymbolParser.InferSymbolRoot(def.Symbol),
             executionSymbol = def.ExecutionSymbol,
             symbolDictionaryInherited = store.Dictionary?.TryGet(def.SymbolRoot ?? QuoteManagerSymbolParser.InferSymbolRoot(def.Symbol)) is not null,

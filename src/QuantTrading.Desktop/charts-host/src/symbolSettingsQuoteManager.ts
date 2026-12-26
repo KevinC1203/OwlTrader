@@ -89,12 +89,21 @@ export function resolveQuoteManagerStorageSource(
   symbol: QuoteManagerSymbolFields | null | undefined,
   mapping?: SourceMappingDto | null,
 ): { sourceId: string; label: string } {
-  if (symbol?.storageSourceId?.trim()) {
-    const sourceId = normalizeSourceId(symbol.storageSourceId);
+  const explicit = symbol?.storageSourceId?.trim();
+  if (explicit) {
+    const sourceId = normalizeSourceId(explicit);
     return { sourceId, label: storageSourceLabel(sourceId) };
   }
   const sourceId = resolveStorageSourceFromMapping(mapping ?? {});
   return { sourceId, label: storageSourceLabel(sourceId) };
+}
+
+/** Mirrors server QuoteManagerEffectiveSource: explicit storageSourceId wins, else mapping primary slot. */
+export function resolveEffectiveStorageSourceId(
+  symbol: QuoteManagerSymbolFields | null | undefined,
+  mapping?: SourceMappingDto | null,
+): string {
+  return resolveQuoteManagerStorageSource(symbol, mapping).sourceId;
 }
 
 export function resolveQuoteManagerStorageCode(
@@ -133,7 +142,7 @@ export function symbolMatchesStorageCategory(
   if (!category) {
     return true;
   }
-  const sid = resolveQuoteManagerStorageSource(symbol, null).sourceId;
+  const sid = resolveEffectiveStorageSourceId(symbol, null);
   return sid === category;
 }
 

@@ -25,6 +25,10 @@ public static class QuoteManagerEffectiveSource
         return new Slot(sourceId, code, execution);
     }
 
+    /// <summary>Single canonical resolver for QuoteManager storage partition (custom / fubon / taifex).</summary>
+    public static string ResolveEffectiveStorageSourceId(SymbolDefinition? definition, SymbolSourceMapping mapping) =>
+        ResolveStorageSourceId(definition, mapping);
+
     public static string ResolveStorageSourceId(SymbolDefinition? definition, SymbolSourceMapping mapping)
     {
         if (!string.IsNullOrWhiteSpace(definition?.StorageSourceId))

@@ -109,6 +109,7 @@ public sealed class SymbolSettingsStore
 
             _sourceMappings = LoadSourceMappingsFromCustomFile();
             _bySymbol = merged;
+            ApplyEffectiveStorageSourceIdsUnlocked();
         }
     }
 
@@ -204,7 +205,7 @@ public sealed class SymbolSettingsStore
 
     public int ImportSymbolList(IReadOnlyList<SymbolListImportRow> rows, string defaultSourceId = "custom")
     {
-        var count = 0;
+        var prepared = new List<SymbolDefinition>();
         foreach (var row in rows)
         {
             if (string.IsNullOrWhiteSpace(row.SymbolName))
@@ -212,31 +213,100 @@ public sealed class SymbolSettingsStore
                 continue;
             }
 
-            var symbol = row.SymbolName.Trim().ToUpperInvariant();
-            var source = string.IsNullOrWhiteSpace(row.DataSource)
-                ? CatalogDataSourceIds.Normalize(defaultSourceId)
-                : CatalogDataSourceIds.Normalize(row.DataSource);
-            var root = string.IsNullOrWhiteSpace(row.SymbolRoot)
-                ? QuoteManagerSymbolParser.InferSymbolRoot(symbol)
-                : row.SymbolRoot!.Trim().ToUpperInvariant();
-            var def = new SymbolDefinition
-            {
-                Symbol = symbol,
-                DisplayName = row.DisplayName,
-                Exchange = "TAIFEX",
-                PriceScaleDenominator = 1,
-                MinMovement = 1,
-                BigPointValue = 0,
-                Currency = "TWD",
-                StorageSourceId = source,
-                SymbolRoot = root,
-                ExecutionSymbol = row.ExecutionSymbol,
-            };
-            SaveCustom(EnrichFromDictionary(def));
-            count++;
+            prepared.Add(PrepareImportRow(row, defaultSourceId));
         }
 
-        return count;
+        lock (_gate)
+        {
+            foreach (var enriched in prepared)
+            {
+                AssertImportStorageSourcePolicy(enriched);
+            }
+
+            foreach (var enriched in prepared)
+            {
+                _bySymbol[enriched.Symbol] = enriched with { IsBuiltIn = false };
+            }
+
+            PersistCustom();
+        }
+
+        return prepared.Count;
+    }
+
+    private SymbolDefinition PrepareImportRow(SymbolListImportRow row, string defaultSourceId)
+    {
+        var symbol = row.SymbolName!.Trim().ToUpperInvariant();
+        var source = string.IsNullOrWhiteSpace(row.DataSource)
+            ? CatalogDataSourceIds.Normalize(defaultSourceId)
+            : CatalogDataSourceIds.Normalize(row.DataSource);
+        var root = string.IsNullOrWhiteSpace(row.SymbolRoot)
+            ? QuoteManagerSymbolParser.InferSymbolRoot(symbol)
+            : row.SymbolRoot!.Trim().ToUpperInvariant();
+        var dict = _dictionary?.TryGet(root);
+        var def = new SymbolDefinition
+        {
+            Symbol = symbol,
+            DisplayName = row.DisplayName,
+            Exchange = "TAIFEX",
+            PriceScaleDenominator = 1,
+            MinMovement = 1,
+            BigPointValue = 0,
+            Currency = "TWD",
+            StorageSourceId = source,
+            SymbolRoot = root,
+            ExecutionSymbol = row.ExecutionSymbol,
+        };
+        def = SymbolListImportDefaults.ApplyWhenDictionaryMissing(def, dict);
+        var enriched = EnrichFromDictionary(def);
+        Validate(enriched);
+        if (TryGetBuiltIn(symbol) is not null)
+        {
+            throw new InvalidDataException($"Symbol '{symbol}' is built-in and cannot be imported from a list.");
+        }
+
+        return enriched;
+    }
+
+    private void AssertImportStorageSourcePolicy(SymbolDefinition incoming)
+    {
+        if (!_bySymbol.TryGetValue(incoming.Symbol, out var existing) || existing.IsBuiltIn)
+        {
+            return;
+        }
+
+        var existingSource = ResolveEffectiveStorageSourceId(existing);
+        var incomingSource = CatalogDataSourceIds.Normalize(incoming.StorageSourceId ?? CatalogDataSourceIds.Custom);
+        if (!string.Equals(existingSource, incomingSource, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Symbol '{incoming.Symbol}' already uses storage source '{existingSource}'; import requested '{incomingSource}'. "
+                + "Change the data source in the editor instead of re-importing with a different source.");
+        }
+    }
+
+    private string ResolveEffectiveStorageSourceId(SymbolDefinition definition) =>
+        QuoteManagerEffectiveSource.ResolveEffectiveStorageSourceId(
+            definition,
+            GetEffectiveSourceMappingUnlocked(definition.Symbol));
+
+    private void ApplyEffectiveStorageSourceIdsUnlocked()
+    {
+        foreach (var key in _bySymbol.Keys.ToList())
+        {
+            var def = _bySymbol[key];
+            if (!string.IsNullOrWhiteSpace(def.StorageSourceId))
+            {
+                _bySymbol[key] = def with
+                {
+                    StorageSourceId = CatalogDataSourceIds.Normalize(def.StorageSourceId),
+                };
+                continue;
+            }
+
+            var sourceId = ResolveEffectiveStorageSourceId(def);
+            _bySymbol[key] = def with { StorageSourceId = sourceId };
+        }
     }
 
     public void DeleteCustom(string symbol)
@@ -444,6 +514,7 @@ public sealed class SymbolSettingsStore
                 Sessions = sessions,
                 IsContinuous = false,
                 IsBuiltIn = true,
+                StorageSourceId = CatalogDataSourceIds.Taifex,
             });
             _ = mdPrefix;
         }

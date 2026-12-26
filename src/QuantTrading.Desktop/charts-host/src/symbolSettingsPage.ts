@@ -43,6 +43,7 @@ import {
   STORAGE_SOURCE_EDIT_OPTIONS,
   STORAGE_SOURCE_FILTER_OPTIONS,
   renderLegacyMappingReadOnly,
+  resolveEffectiveStorageSourceId,
   resolveQuoteManagerApiSymbolCode,
   resolveQuoteManagerStorageCode,
   resolveQuoteManagerStorageSource,
@@ -460,7 +461,6 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
 
   const loadSelected = async (): Promise<void> => {
     if (isNew) {
-      draft = defaultSymbolDraft();
       return;
     }
     if (!selectedKey) {
@@ -856,8 +856,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     const qmSource = resolveQuoteManagerStorageSource(draft, sourceMappingDraft);
     const qmCode = symCode ? resolveQuoteManagerStorageCode(draft, sourceMappingDraft) : '';
     const defaultApiCode = symCode ? resolveQuoteManagerApiSymbolCode(draft, sourceMappingDraft) : '';
-    const storageSourceValue =
-      (draft.storageSourceId ?? resolveQuoteManagerStorageSource(draft, sourceMappingDraft).sourceId).toLowerCase();
+    const storageSourceValue = resolveEffectiveStorageSourceId(draft, sourceMappingDraft).toLowerCase();
     const symbolRootValue = draft.symbolRoot ?? '';
     const executionValue = draft.executionSymbol ?? '';
     const legacyMappingHtml = renderLegacyMappingReadOnly(sourceMappingDraft);
@@ -896,7 +895,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     let modalHtml = '';
     if (overlay === 'edit') {
       modalHtml = renderQmEditDialogShell({
-        title: isNew ? '新增商品' : `編輯 ${symCode || selectedKey}`,
+        title: isNew
+          ? draft.isContinuous
+            ? '新增連續期貨'
+            : '新增商品'
+          : `編輯 ${symCode || selectedKey}`,
         editTab,
         bodyHtml: editPanels,
         readOnly,
