@@ -3,6 +3,7 @@ using QuantTrading.Adapters.Fubon;
 using QuantTrading.Application;
 using QuantTrading.Charts;
 using QuantTrading.DataCatalog;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
 
@@ -128,7 +129,7 @@ public sealed class MarketDataCatalogTests
             null,
             CancellationToken.None);
         Assert.NotEmpty(bars);
-        Assert.True(File.Exists(Path.Combine(harness.CatalogRoot, "bars", "TXFA6", "1d", "data.parquet")));
+        Assert.True(File.Exists(Path.Combine(harness.CatalogRoot, "bars", CatalogDataSourceIds.Fubon, "TXFA6", "1d", "data.parquet")));
     }
 
     [Fact]
@@ -166,6 +167,7 @@ public sealed class MarketDataCatalogTests
                 BarType = new BarType("1m"),
                 StartInclusive = new UtcNanoseconds(minuteOne),
                 EndExclusive = new UtcNanoseconds(minuteTwo + 60_000_000_000L),
+                StorageSourceId = CatalogDataSourceIds.Fubon,
             },
             CancellationToken.None))
         {

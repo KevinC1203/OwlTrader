@@ -7,6 +7,7 @@ using System.Text.Json;
 using Parquet;
 using Parquet.Data;
 using Parquet.Schema;
+using QuantTrading.DataValidation;
 using QuantTrading.Domain;
 
 public sealed class ParquetCatalogStore
@@ -51,10 +52,11 @@ public sealed class ParquetCatalogStore
         string sourceLabel,
         string? profileId,
         string sourceFilePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(bars);
-        var relativePath = Path.Combine("bars", instrumentId.Value, barType.Value, "data.parquet");
+        var relativePath = BuildBarRelativePath(storageSourceId, instrumentId.Value, barType.Value);
         var fullPath = Path.Combine(_rootDirectory, relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
@@ -91,6 +93,7 @@ public sealed class ParquetCatalogStore
             new CatalogDatasetEntry
             {
                 InstrumentId = instrumentId.Value,
+                StorageSourceId = NormalizeStorageSourceId(storageSourceId),
                 Kind = "bar",
                 BarType = barType.Value,
                 ParquetPath = NormalizeRelativePath(relativePath),
@@ -111,10 +114,11 @@ public sealed class ParquetCatalogStore
         string sourceLabel,
         string? profileId,
         string sourceFilePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(ticks);
-        var relativePath = Path.Combine("ticks", instrumentId.Value, "data.parquet");
+        var relativePath = BuildTickRelativePath(storageSourceId, instrumentId.Value);
         var fullPath = Path.Combine(_rootDirectory, relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
@@ -143,6 +147,7 @@ public sealed class ParquetCatalogStore
             new CatalogDatasetEntry
             {
                 InstrumentId = instrumentId.Value,
+                StorageSourceId = NormalizeStorageSourceId(storageSourceId),
                 Kind = "tick",
                 ParquetPath = NormalizeRelativePath(relativePath),
                 RowCount = ticks.Count,
@@ -160,15 +165,19 @@ public sealed class ParquetCatalogStore
         BarQuery query,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var path = GetBarParquetPath(query.InstrumentId, query.BarType);
-        if (!File.Exists(path))
+        foreach (var path in ResolveBarReadPaths(query.StorageSourceId, query.InstrumentId.Value, query.BarType))
         {
-            yield break;
-        }
+            if (!File.Exists(path))
+            {
+                continue;
+            }
 
-        await foreach (var bar in ReadBarParquet(path, query, cancellationToken).ConfigureAwait(false))
-        {
-            yield return bar;
+            await foreach (var bar in ReadBarParquet(path, query, cancellationToken).ConfigureAwait(false))
+            {
+                yield return bar;
+            }
+
+            yield break;
         }
     }
 
@@ -176,15 +185,19 @@ public sealed class ParquetCatalogStore
         TradeQuery query,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var path = GetTickParquetPath(query.InstrumentId);
-        if (!File.Exists(path))
+        foreach (var path in ResolveTickReadPaths(query.StorageSourceId, query.InstrumentId.Value))
         {
-            yield break;
-        }
+            if (!File.Exists(path))
+            {
+                continue;
+            }
 
-        await foreach (var tick in ReadTickParquet(path, query, cancellationToken).ConfigureAwait(false))
-        {
-            yield return tick;
+            await foreach (var tick in ReadTickParquet(path, query, cancellationToken).ConfigureAwait(false))
+            {
+                yield return tick;
+            }
+
+            yield break;
         }
     }
 
@@ -197,7 +210,8 @@ public sealed class ParquetCatalogStore
     public async Task<IReadOnlyList<Bar>> ReadAllBarsAsync(
         InstrumentId instrumentId,
         BarType barType,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         var query = new BarQuery
         {
@@ -205,6 +219,7 @@ public sealed class ParquetCatalogStore
             BarType = barType,
             StartInclusive = new UtcNanoseconds(0),
             EndExclusive = new UtcNanoseconds(long.MaxValue),
+            StorageSourceId = storageSourceId,
         };
         var bars = new List<Bar>();
         await foreach (var bar in ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
@@ -217,13 +232,15 @@ public sealed class ParquetCatalogStore
 
     public async Task<IReadOnlyList<TradeTick>> ReadAllTicksAsync(
         InstrumentId instrumentId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         var query = new TradeQuery
         {
             InstrumentId = instrumentId,
             StartInclusive = new UtcNanoseconds(0),
             EndExclusive = new UtcNanoseconds(long.MaxValue),
+            StorageSourceId = storageSourceId,
         };
         var ticks = new List<TradeTick>();
         await foreach (var tick in ReadTradesAsync(query, cancellationToken).ConfigureAwait(false))
@@ -234,15 +251,81 @@ public sealed class ParquetCatalogStore
         return ticks;
     }
 
+    public async Task<ParquetWriteResult> ImportBarParquetFromFileAsync(
+        string sourceParquetPath,
+        InstrumentId instrumentId,
+        BarType barType,
+        string sourceLabel,
+        string? storageSourceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceParquetPath);
+        if (!File.Exists(sourceParquetPath))
+        {
+            throw new FileNotFoundException("Parquet source file was not found.", sourceParquetPath);
+        }
+
+        var query = new BarQuery
+        {
+            InstrumentId = instrumentId,
+            BarType = barType,
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(long.MaxValue),
+        };
+        var bars = new List<Bar>();
+        await foreach (var bar in ReadBarParquet(sourceParquetPath, query, cancellationToken).ConfigureAwait(false))
+        {
+            bars.Add(bar);
+        }
+
+        foreach (var bar in bars)
+        {
+            BarInvariants.Validate(bar);
+        }
+
+        return await MergeBarsAsync(bars, instrumentId, barType, sourceLabel, cancellationToken, storageSourceId)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<ParquetWriteResult> ImportTickParquetFromFileAsync(
+        string sourceParquetPath,
+        InstrumentId instrumentId,
+        string sourceLabel,
+        string? storageSourceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceParquetPath);
+        if (!File.Exists(sourceParquetPath))
+        {
+            throw new FileNotFoundException("Parquet source file was not found.", sourceParquetPath);
+        }
+
+        var query = new TradeQuery
+        {
+            InstrumentId = instrumentId,
+            StartInclusive = new UtcNanoseconds(0),
+            EndExclusive = new UtcNanoseconds(long.MaxValue),
+        };
+        var ticks = new List<TradeTick>();
+        await foreach (var tick in ReadTickParquet(sourceParquetPath, query, cancellationToken).ConfigureAwait(false))
+        {
+            ticks.Add(tick);
+        }
+
+        return await MergeTicksAsync(ticks, instrumentId, sourceLabel, cancellationToken, storageSourceId)
+            .ConfigureAwait(false);
+    }
+
     public async Task<ParquetWriteResult> MergeBarsAsync(
         IReadOnlyList<Bar> incoming,
         InstrumentId instrumentId,
         BarType barType,
         string sourceLabel,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(incoming);
-        var existing = await ReadAllBarsAsync(instrumentId, barType, cancellationToken).ConfigureAwait(false);
+        var existing = await ReadAllBarsAsync(instrumentId, barType, cancellationToken, storageSourceId).ConfigureAwait(false);
         var merged = new Dictionary<long, Bar>();
         foreach (var bar in existing)
         {
@@ -255,24 +338,27 @@ public sealed class ParquetCatalogStore
         }
 
         var ordered = merged.Values.OrderBy(b => b.StartTimestamp.Value).ToList();
+        var writePath = Path.Combine(_rootDirectory, BuildBarRelativePath(storageSourceId, instrumentId.Value, barType.Value));
         return await WriteBarsAsync(
             ordered,
             instrumentId,
             barType,
             sourceLabel,
             profileId: "merge",
-            sourceFilePath: GetBarParquetPath(instrumentId, barType),
-            cancellationToken).ConfigureAwait(false);
+            sourceFilePath: writePath,
+            cancellationToken,
+            storageSourceId).ConfigureAwait(false);
     }
 
     public async Task<ParquetWriteResult> MergeTicksAsync(
         IReadOnlyList<TradeTick> incoming,
         InstrumentId instrumentId,
         string sourceLabel,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(incoming);
-        var existing = await ReadAllTicksAsync(instrumentId, cancellationToken).ConfigureAwait(false);
+        var existing = await ReadAllTicksAsync(instrumentId, cancellationToken, storageSourceId).ConfigureAwait(false);
         var merged = new Dictionary<string, TradeTick>(StringComparer.Ordinal);
         foreach (var tick in existing.Concat(incoming))
         {
@@ -283,13 +369,15 @@ public sealed class ParquetCatalogStore
             .OrderBy(t => t.EventTimestamp.Value)
             .ThenBy(t => t.SourceSequence ?? 0)
             .ToList();
+        var writePath = Path.Combine(_rootDirectory, BuildTickRelativePath(storageSourceId, instrumentId.Value));
         return await WriteTicksAsync(
             ordered,
             instrumentId,
             sourceLabel,
             profileId: "merge",
-            sourceFilePath: GetTickParquetPath(instrumentId),
-            cancellationToken).ConfigureAwait(false);
+            sourceFilePath: writePath,
+            cancellationToken,
+            storageSourceId).ConfigureAwait(false);
     }
 
     private static string TickKey(TradeTick tick) =>
@@ -314,6 +402,7 @@ public sealed class ParquetCatalogStore
 
         manifest.Datasets.RemoveAll(d =>
             string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
+            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), NormalizeStorageSourceId(entry.StorageSourceId), StringComparison.Ordinal)
             && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
             && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
         manifest.Datasets.Add(entry);
@@ -466,6 +555,61 @@ public sealed class ParquetCatalogStore
     }
 
     private static string NormalizeRelativePath(string path) => path.Replace('\\', '/');
+
+    private static string? NormalizeStorageSourceId(string? sourceId)
+    {
+        var normalized = CatalogDataSourceIds.Normalize(sourceId);
+        return string.IsNullOrEmpty(normalized) ? null : normalized;
+    }
+
+    private static string BuildBarRelativePath(string? storageSourceId, string code, string barType)
+    {
+        var source = NormalizeStorageSourceId(storageSourceId);
+        return string.IsNullOrEmpty(source)
+            ? Path.Combine("bars", code, barType, "data.parquet")
+            : Path.Combine("bars", source, code, barType, "data.parquet");
+    }
+
+    private static string BuildTickRelativePath(string? storageSourceId, string code)
+    {
+        var source = NormalizeStorageSourceId(storageSourceId);
+        return string.IsNullOrEmpty(source)
+            ? Path.Combine("ticks", code, "data.parquet")
+            : Path.Combine("ticks", source, code, "data.parquet");
+    }
+
+    private IEnumerable<string> ResolveBarReadPaths(string? storageSourceId, string code, BarType barType)
+    {
+        var source = NormalizeStorageSourceId(storageSourceId);
+        if (!string.IsNullOrEmpty(source))
+        {
+            var namespaced = Path.Combine(_rootDirectory, BuildBarRelativePath(source, code, barType.Value));
+            if (File.Exists(namespaced))
+            {
+                yield return namespaced;
+                yield break;
+            }
+        }
+
+        var legacy = GetBarParquetPath(new InstrumentId(code), barType);
+        yield return legacy;
+    }
+
+    private IEnumerable<string> ResolveTickReadPaths(string? storageSourceId, string code)
+    {
+        var source = NormalizeStorageSourceId(storageSourceId);
+        if (!string.IsNullOrEmpty(source))
+        {
+            var namespaced = Path.Combine(_rootDirectory, BuildTickRelativePath(source, code));
+            if (File.Exists(namespaced))
+            {
+                yield return namespaced;
+                yield break;
+            }
+        }
+
+        yield return GetTickParquetPath(new InstrumentId(code));
+    }
 }
 
 public sealed record ParquetWriteResult(string ParquetPath, int ManifestVersion);

@@ -23,6 +23,24 @@ public sealed class BarStorageInstrumentResolverTests
 
         Assert.Contains("MTX", candidates, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("MTX-202701", candidates, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("MXFA7", candidates, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void REQ_QuoteManager_AC04_FubonSource_IncludesBrokerMonthCode()
+    {
+        var mapping = TaiwanFuturesSourceMappingDefaults.ResolveForSymbol("MTX", null);
+        var source = mapping.DataSources.First(d => d.SourceType == SymbolDataSourceType.BrokerFubon);
+        var candidates = BarStorageInstrumentResolver.GetReadCandidates(
+            "MTX",
+            null,
+            source,
+            mapping,
+            segmentExpiryYyyyMm: "202701",
+            asOfUtc: DateTimeOffset.UtcNow,
+            resolveFrontMonthOutright: null);
+
+        Assert.Contains("MXF", candidates, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("MXFA7", candidates, StringComparer.OrdinalIgnoreCase);
     }
 

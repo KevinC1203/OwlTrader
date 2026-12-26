@@ -31,6 +31,9 @@ public sealed record BarQuery
     public required UtcNanoseconds StartInclusive { get; init; }
 
     public required UtcNanoseconds EndExclusive { get; init; }
+
+    /// <summary>Optional QuoteManager source namespace (e.g. fubon, taifex, custom). Legacy flat layout is used when null.</summary>
+    public string? StorageSourceId { get; init; }
 }
 
 public sealed record TradeQuery
@@ -40,6 +43,8 @@ public sealed record TradeQuery
     public required UtcNanoseconds StartInclusive { get; init; }
 
     public required UtcNanoseconds EndExclusive { get; init; }
+
+    public string? StorageSourceId { get; init; }
 }
 
 public sealed record CatalogImportRequest
@@ -53,6 +58,11 @@ public sealed record CatalogImportRequest
     public required string SourceFilePath { get; init; }
 
     public InstrumentId? InstrumentId { get; init; }
+
+    /// <summary>Target QuoteManager namespace; defaults to custom for profile imports when null.</summary>
+    public string? StorageSourceId { get; init; }
+
+    public string? StorageSymbolCode { get; init; }
 }
 
 public sealed record CatalogValidationIssue(string Code, string Message, int? SourceLine = null);

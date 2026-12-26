@@ -5,6 +5,8 @@ import {
   formatBrokerSpecProvenance,
   formatContinuousBackfillSummaryMessage,
   mergeBrokerSpecIntoDraft,
+  resolveQuoteManagerStorageCode,
+  resolveQuoteManagerStorageSource,
   renderSymbolSettingsPage,
   shouldShowBrokerAutofillButton,
   sliceApiSearchMatchesForDisplay,
@@ -22,6 +24,22 @@ describe('symbolSettingsPage', () => {
       'afterhours',
     ]);
     expect(CONTINUOUS_BACKFILL_SESSION_OPTIONS[0].label).toBe('全盤');
+  });
+
+  it('REQ_QuoteManager_AC11_ResolvesStorageSourceFromMapping', () => {
+    const taifex = resolveQuoteManagerStorageSource({
+      dataSources: [{ priority: 1, sourceType: 'LocalTaifexRpt', symbolCode: 'MTX', enabled: true }],
+    });
+    expect(taifex.sourceId).toBe('taifex');
+    const fubon = resolveQuoteManagerStorageSource({
+      dataSources: [{ priority: 2, sourceType: 'BrokerFubon', symbolCode: 'MXFA7', enabled: true }],
+    });
+    expect(fubon.sourceId).toBe('fubon');
+    expect(resolveQuoteManagerStorageCode(
+      { dataSources: [{ priority: 1, sourceType: 'BrokerFubon', symbolCode: 'mxfa7', enabled: true }] },
+      'MTX',
+      'fubon',
+    )).toBe('MXFA7');
   });
 
   it('REQ_SymbolBrokerSpec_AC13_ShouldShowAutofillOnlyWhenSupported', () => {

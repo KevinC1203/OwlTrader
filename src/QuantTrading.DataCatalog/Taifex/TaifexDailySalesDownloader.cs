@@ -15,7 +15,7 @@ public sealed class TaifexDailySalesDownloader
         var fromHtml = TaifexDailyDownloadDiscovery.ParseDailyZipLinksFromHtml(listingHtml);
         if (fromHtml.Count >= Math.Min(maxTradingDays, 5))
         {
-            return fromHtml.Take(maxTradingDays).ToList();
+            return fromHtml.OrderBy(d => d).TakeLast(maxTradingDays).OrderByDescending(d => d).ToList();
         }
 
         var discovered = new List<DateOnly>();
@@ -47,7 +47,7 @@ public sealed class TaifexDailySalesDownloader
             discovered.Add(day);
         }
 
-        return discovered.OrderByDescending(d => d).Take(maxTradingDays).ToList();
+        return discovered.OrderBy(d => d).TakeLast(maxTradingDays).OrderByDescending(d => d).ToList();
     }
 
     public async Task<byte[]> DownloadDailyZipAsync(DateOnly tradingDay, CancellationToken cancellationToken)

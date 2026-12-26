@@ -45,21 +45,31 @@ public static class MultiSourceBarMerger
 
     private static List<Bar> MergePrimaryWithFallback(IReadOnlyList<IReadOnlyList<Bar>> sourcesByPriority)
     {
-        var primary = sourcesByPriority[0];
-        if (primary.Count > 0 || sourcesByPriority.Count == 1)
+        if (sourcesByPriority.Count == 0)
         {
-            return primary.ToList();
+            return [];
+        }
+
+        if (sourcesByPriority.Count == 1)
+        {
+            return sourcesByPriority[0].ToList();
+        }
+
+        var byTimestamp = new SortedDictionary<long, Bar>();
+        foreach (var bar in sourcesByPriority[0])
+        {
+            byTimestamp[bar.EndTimestamp.Value] = bar;
         }
 
         foreach (var fallback in sourcesByPriority.Skip(1))
         {
-            if (fallback.Count > 0)
+            foreach (var bar in fallback)
             {
-                return fallback.ToList();
+                byTimestamp.TryAdd(bar.EndTimestamp.Value, bar);
             }
         }
 
-        return [];
+        return byTimestamp.Values.ToList();
     }
 
     private static IReadOnlyList<Bar> Relabel(IReadOnlyList<Bar> bars, string instrumentId)

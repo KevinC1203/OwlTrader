@@ -47,7 +47,8 @@ public sealed class ParquetDataCatalog : IDataCatalog
             request.SourceFilePath,
             profileId: null,
             request.SourceFilePath,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            storageSourceId: null).ConfigureAwait(false);
     }
 
     public async Task<CatalogImportResult> ImportFromProfileAsync(
@@ -59,6 +60,17 @@ public sealed class ParquetDataCatalog : IDataCatalog
         var profile = ResolveProfile(request);
         var instrumentId = request.InstrumentId
             ?? throw new InvalidOperationException("InstrumentId is required for profile import.");
+        var storageCode = string.IsNullOrWhiteSpace(request.StorageSymbolCode)
+            ? instrumentId.Value
+            : request.StorageSymbolCode.Trim();
+        var storageSourceId = string.IsNullOrWhiteSpace(request.StorageSourceId)
+            ? null
+            : CatalogDataSourceIds.Normalize(request.StorageSourceId);
+        if (!string.IsNullOrWhiteSpace(request.StorageSymbolCode))
+        {
+            instrumentId = new InstrumentId(storageCode);
+        }
+
         var sourceLabel = Path.GetFileName(request.SourceFilePath);
 
         DelimitedParseResult parsed;
@@ -87,14 +99,30 @@ public sealed class ParquetDataCatalog : IDataCatalog
                 return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, null, 0);
             }
 
-            var write = await _store.WriteBarsAsync(
-                parsed.Bars,
-                instrumentId,
-                new BarType(profile.BarType!),
-                sourceLabel,
-                profile.ProfileId,
-                request.SourceFilePath,
-                cancellationToken).ConfigureAwait(false);
+            var barType = new BarType(profile.BarType!);
+            ParquetWriteResult write;
+            if (string.IsNullOrEmpty(storageSourceId))
+            {
+                write = await _store.WriteBarsAsync(
+                    parsed.Bars,
+                    instrumentId,
+                    barType,
+                    sourceLabel,
+                    profile.ProfileId,
+                    request.SourceFilePath,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                write = await _store.MergeBarsAsync(
+                    parsed.Bars,
+                    instrumentId,
+                    barType,
+                    sourceLabel,
+                    cancellationToken,
+                    storageSourceId).ConfigureAwait(false);
+            }
+
             return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, write.ParquetPath, write.ManifestVersion);
         }
         else
@@ -107,13 +135,27 @@ public sealed class ParquetDataCatalog : IDataCatalog
                 return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, null, 0);
             }
 
-            var write = await _store.WriteTicksAsync(
-                parsed.Ticks,
-                instrumentId,
-                sourceLabel,
-                profile.ProfileId,
-                request.SourceFilePath,
-                cancellationToken).ConfigureAwait(false);
+            ParquetWriteResult write;
+            if (string.IsNullOrEmpty(storageSourceId))
+            {
+                write = await _store.WriteTicksAsync(
+                    parsed.Ticks,
+                    instrumentId,
+                    sourceLabel,
+                    profile.ProfileId,
+                    request.SourceFilePath,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                write = await _store.MergeTicksAsync(
+                    parsed.Ticks,
+                    instrumentId,
+                    sourceLabel,
+                    cancellationToken,
+                    storageSourceId).ConfigureAwait(false);
+            }
+
             return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, write.ParquetPath, write.ManifestVersion);
         }
     }
@@ -129,28 +171,32 @@ public sealed class ParquetDataCatalog : IDataCatalog
     public Task<IReadOnlyList<Bar>> ReadAllBarsAsync(
         InstrumentId instrumentId,
         BarType barType,
-        CancellationToken cancellationToken) =>
-        _store.ReadAllBarsAsync(instrumentId, barType, cancellationToken);
+        CancellationToken cancellationToken,
+        string? storageSourceId = null) =>
+        _store.ReadAllBarsAsync(instrumentId, barType, cancellationToken, storageSourceId);
 
     public Task<IReadOnlyList<TradeTick>> ReadAllTicksAsync(
         InstrumentId instrumentId,
-        CancellationToken cancellationToken) =>
-        _store.ReadAllTicksAsync(instrumentId, cancellationToken);
+        CancellationToken cancellationToken,
+        string? storageSourceId = null) =>
+        _store.ReadAllTicksAsync(instrumentId, cancellationToken, storageSourceId);
 
     public Task<ParquetWriteResult> MergeBarsAsync(
         IReadOnlyList<Bar> bars,
         InstrumentId instrumentId,
         BarType barType,
         string sourceLabel,
-        CancellationToken cancellationToken) =>
-        _store.MergeBarsAsync(bars, instrumentId, barType, sourceLabel, cancellationToken);
+        CancellationToken cancellationToken,
+        string? storageSourceId = null) =>
+        _store.MergeBarsAsync(bars, instrumentId, barType, sourceLabel, cancellationToken, storageSourceId);
 
     public Task<ParquetWriteResult> MergeTicksAsync(
         IReadOnlyList<TradeTick> ticks,
         InstrumentId instrumentId,
         string sourceLabel,
-        CancellationToken cancellationToken) =>
-        _store.MergeTicksAsync(ticks, instrumentId, sourceLabel, cancellationToken);
+        CancellationToken cancellationToken,
+        string? storageSourceId = null) =>
+        _store.MergeTicksAsync(ticks, instrumentId, sourceLabel, cancellationToken, storageSourceId);
 
     private static void ValidateImportRequest(CatalogImportRequest request)
     {

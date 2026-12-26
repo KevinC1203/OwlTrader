@@ -4,6 +4,7 @@ using QuantTrading.Abstractions;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.Backtest.BarHistorical;
 using QuantTrading.Charts.Settings;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Execution;
@@ -17,8 +18,8 @@ public sealed class MergedSourceSymbolParityTests
         var env = ParityTestEnvironment.Create();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var ts = TaipeiNs(new DateOnly(2026, 12, 10), new TimeOnly(9, 1), tz);
-        env.Catalog.Add(MakeMinuteBar("MTX", ts, 17_001m));
-        env.Catalog.Add(MakeMinuteBar("MXF", ts, 17_002m));
+        env.Catalog.Add(MakeMinuteBar("MTX", ts, 17_001m), CatalogDataSourceIds.Taifex);
+        env.Catalog.Add(MakeMinuteBar("MXF", ts, 17_002m), CatalogDataSourceIds.Fubon);
 
         var config = new BarDataSeriesConfig("MTX", "1m", "both");
         var start = new UtcNanoseconds(ts.Value - 120_000_000_000L);
@@ -60,7 +61,7 @@ public sealed class MergedSourceSymbolParityTests
 
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var ts = TaipeiNs(new DateOnly(2026, 12, 10), new TimeOnly(9, 2), tz);
-        env.Catalog.Add(MakeMinuteBar("MXF", ts, 18_100m));
+        env.Catalog.Add(MakeMinuteBar("MXF", ts, 18_100m), CatalogDataSourceIds.Fubon);
 
         var start = new UtcNanoseconds(ts.Value - 120_000_000_000L);
         var end = new UtcNanoseconds(ts.Value + 120_000_000_000L);
@@ -252,9 +253,9 @@ public sealed class MergedSourceSymbolParityTests
 
     private sealed class MemoryBarCatalog : IDataCatalog
     {
-        private readonly List<Bar> _bars = [];
+        private readonly List<(string? StorageSourceId, Bar Bar)> _bars = [];
 
-        public void Add(Bar bar) => _bars.Add(bar);
+        public void Add(Bar bar, string? storageSourceId = null) => _bars.Add((storageSourceId, bar));
 
         public Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(InstrumentQuery query, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Instrument>>([]);
@@ -267,12 +268,26 @@ public sealed class MergedSourceSymbolParityTests
 
         public IAsyncEnumerable<Bar> ReadBarsAsync(BarQuery query, CancellationToken cancellationToken)
         {
-            var rows = _bars.Where(b =>
-                string.Equals(b.InstrumentId.Value, query.InstrumentId.Value, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(b.BarType.Value, query.BarType.Value, StringComparison.OrdinalIgnoreCase)
-                && b.StartTimestamp.Value < query.EndExclusive.Value
-                && b.EndTimestamp.Value > query.StartInclusive.Value);
+            var rows = _bars.Where(pair =>
+                MatchesStorage(query.StorageSourceId, pair.StorageSourceId)
+                && string.Equals(pair.Bar.InstrumentId.Value, query.InstrumentId.Value, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(pair.Bar.BarType.Value, query.BarType.Value, StringComparison.OrdinalIgnoreCase)
+                && pair.Bar.StartTimestamp.Value < query.EndExclusive.Value
+                && pair.Bar.EndTimestamp.Value > query.StartInclusive.Value)
+                .Select(pair => pair.Bar);
             return rows.OrderBy(b => b.EndTimestamp.Value).ToAsyncEnumerable();
+
+        static bool MatchesStorage(string? querySource, string? rowSource)
+        {
+            var q = CatalogDataSourceIds.Normalize(querySource);
+            var r = CatalogDataSourceIds.Normalize(rowSource);
+            if (string.IsNullOrEmpty(q))
+            {
+                return string.IsNullOrEmpty(r);
+            }
+
+            return string.Equals(q, r, StringComparison.OrdinalIgnoreCase);
+        }
         }
 
         public IAsyncEnumerable<TradeTick> ReadTradesAsync(TradeQuery query, CancellationToken cancellationToken) =>

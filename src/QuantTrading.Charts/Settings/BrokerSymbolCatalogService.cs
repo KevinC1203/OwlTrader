@@ -266,7 +266,10 @@ public sealed class BrokerSymbolCatalogService
                              ?? ResolveDisplayNameFromInstrumentId(id),
                          id => _marketData.LocalCatalog.TryGet(id)?.Product))
             {
-                if (!seen.Add(discovered.InstrumentId))
+                var storageKey = string.IsNullOrWhiteSpace(discovered.StorageSourceId)
+                    ? discovered.InstrumentId
+                    : $"{discovered.StorageSourceId}/{discovered.InstrumentId}";
+                if (!seen.Add(storageKey))
                 {
                     continue;
                 }
@@ -274,14 +277,16 @@ public sealed class BrokerSymbolCatalogService
                 var name = discovered.DisplayName
                     ?? _marketData.LocalCatalog.TryGet(discovered.InstrumentId)?.Name
                     ?? ResolveDisplayNameFromInstrumentId(discovered.InstrumentId);
+                var sourceId = string.IsNullOrWhiteSpace(discovered.StorageSourceId) ? "local" : discovered.StorageSourceId;
                 yield return (discovered.InstrumentId, name, new
                 {
                     symbol = discovered.InstrumentId,
                     exchange = "TAIFEX",
                     name,
                     assetClass = "futures",
-                    source = "local",
-                    sourceLabel = "本機",
+                    source = sourceId,
+                    sourceLabel = FormatCatalogStorageSourceLabel(discovered.StorageSourceId),
+                    storageSourceId = discovered.StorageSourceId,
                 });
             }
         }
@@ -499,4 +504,13 @@ public sealed class BrokerSymbolCatalogService
 
         return (symbol.Trim(), null);
     }
+
+    private static string FormatCatalogStorageSourceLabel(string? storageSourceId) =>
+        CatalogDataSourceIds.Normalize(storageSourceId) switch
+        {
+            CatalogDataSourceIds.Fubon => "富邦 API",
+            CatalogDataSourceIds.Taifex => "期交所",
+            CatalogDataSourceIds.Custom => "自訂",
+            _ => "本機",
+        };
 }

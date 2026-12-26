@@ -3,6 +3,7 @@ using System.Text;
 using QuantTrading.Application;
 using QuantTrading.Application.Taifex;
 using QuantTrading.DataCatalog;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.DataCatalog.Taifex;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
@@ -51,14 +52,18 @@ public sealed class TaifexDailySalesImportServiceTests
         Assert.True(summary.Succeeded);
         Assert.True(summary.TicksStored >= 2);
         Assert.True(summary.BarsStored >= 1);
-        Assert.Contains("TXFA6", summary.StoredInstrumentIds, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("TX-202601", summary.StoredInstrumentIds, StringComparer.OrdinalIgnoreCase);
 
-        var ticks = await catalog.ReadAllTicksAsync(new InstrumentId("TXFA6"), CancellationToken.None);
+        var ticks = await catalog.ReadAllTicksAsync(
+            new InstrumentId("TX-202601"),
+            CancellationToken.None,
+            CatalogDataSourceIds.Taifex);
         Assert.True(ticks.Count >= 2);
         var bars = await catalog.ReadAllBarsAsync(
-            new InstrumentId("TXFA6"),
+            new InstrumentId("TX-202601"),
             new BarType("1m"),
-            CancellationToken.None);
+            CancellationToken.None,
+            CatalogDataSourceIds.Taifex);
         Assert.NotEmpty(bars);
     }
 
@@ -101,9 +106,7 @@ public sealed class TaifexDailySalesImportServiceTests
         Assert.True(summary.Succeeded);
         Assert.Contains("讀取", summary.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("下載 0 日", summary.Message, StringComparison.Ordinal);
-        Assert.Contains(
-            summary.StoredInstrumentIds,
-            static id => id.StartsWith("MXF", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("MTX-202601", summary.StoredInstrumentIds, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]

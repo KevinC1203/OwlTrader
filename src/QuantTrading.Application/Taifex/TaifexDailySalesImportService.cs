@@ -1,6 +1,7 @@
 namespace QuantTrading.Application.Taifex;
 
 using QuantTrading.DataCatalog;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.DataCatalog.Taifex;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
@@ -300,16 +301,17 @@ public sealed class TaifexDailySalesImportService
                 continue;
             }
 
-            var tick = ToTradeTick(resolved.InstrumentId, row);
-            if (!ticksByInstrument.TryGetValue(resolved.InstrumentId, out var list))
+            var storageCode = resolved.StorageCode;
+            var tick = ToTradeTick(storageCode, row);
+            if (!ticksByInstrument.TryGetValue(storageCode, out var list))
             {
                 list = [];
-                ticksByInstrument[resolved.InstrumentId] = list;
+                ticksByInstrument[storageCode] = list;
             }
 
             list.Add(tick);
             _localCatalog.UpsertTaifexFuture(
-                resolved.InstrumentId,
+                resolved.BrokerMarketDataSymbol,
                 resolved.DisplayName,
                 resolved.MarketDataPrefix,
                 resolved.ExpiryYyyyMm);
@@ -317,14 +319,15 @@ public sealed class TaifexDailySalesImportService
 
         var tickCount = 0;
         var barCount = 0;
-        foreach (var (instrumentId, ticks) in ticksByInstrument)
+        foreach (var (storageCode, ticks) in ticksByInstrument)
         {
             var ordered = ticks.OrderBy(t => t.EventTimestamp.Value).ToList();
             await _catalog.MergeTicksAsync(
                 ordered,
-                new InstrumentId(instrumentId),
+                new InstrumentId(storageCode),
                 "taifex-daily-rpt",
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                CatalogDataSourceIds.Taifex).ConfigureAwait(false);
             tickCount += ordered.Count;
 
             var aggregator = new OneMinuteBarAggregator();
@@ -349,10 +352,11 @@ public sealed class TaifexDailySalesImportService
             {
                 await _catalog.MergeBarsAsync(
                     closedBars,
-                    new InstrumentId(instrumentId),
+                    new InstrumentId(storageCode),
                     BarAggregation.OneMinute,
                     "taifex-daily-rpt",
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    CatalogDataSourceIds.Taifex).ConfigureAwait(false);
                 barCount += closedBars.Count;
             }
         }

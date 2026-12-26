@@ -1464,6 +1464,39 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
         app.MapGet("/api/marketdata/backfill/status", () => WriteJson(marketData.GetBackfillStatus()));
 
+        app.MapPost("/api/marketdata/import", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var request = await JsonSerializer.DeserializeAsync<MarketDataManualImportRequest>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    return Results.BadRequest();
+                }
+
+                var profilesDir = CatalogImportApplicationService.DefaultImportProfilesDirectory(
+                    _desktop!.Settings.Layout.RepoRoot);
+                var result = await marketData.ImportManualAsync(request, profilesDir, ct).ConfigureAwait(false);
+                return WriteJson(new
+                {
+                    succeeded = result.Succeeded,
+                    acceptedRows = result.AcceptedRows,
+                    rejectedRows = result.RejectedRows,
+                    outputParquetPath = result.OutputParquetPath,
+                    manifestVersion = result.DatasetManifestVersion,
+                    issues = result.ValidationReport.Issues,
+                });
+            }
+            catch (Exception ex)
+            {
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Error, "MarketDataImport", ex.Message);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         app.MapPost("/api/marketdata/taifex/previous-30-days", async (HttpContext http, CancellationToken ct) =>
         {
             try
