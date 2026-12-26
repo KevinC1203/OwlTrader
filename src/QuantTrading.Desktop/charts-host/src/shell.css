@@ -343,6 +343,36 @@ body,
   font-weight: 600;
 }
 
+.owl-source-mapping__sub {
+  margin: 10px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.owl-source-mapping-table input,
+.owl-source-mapping-table select {
+  width: 100%;
+  max-width: 9rem;
+  box-sizing: border-box;
+  height: 26px;
+  font-size: 11px;
+}
+
+.owl-source-mapping__prio {
+  white-space: nowrap;
+  width: 4.5rem;
+}
+
+.owl-source-mapping__merge {
+  max-width: 22rem;
+  margin-bottom: 8px;
+}
+
+.owl-source-mapping__footer {
+  margin-top: 12px;
+  align-items: center;
+}
+
 .owl-continuous-inline {
   font-size: 11px;
   padding: 6px 8px;

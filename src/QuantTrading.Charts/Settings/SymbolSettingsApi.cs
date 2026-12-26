@@ -125,6 +125,37 @@ public static class SymbolSettingsApi
             continuousConfig = def.ContinuousConfig is null ? null : SymbolSettingsJson.FromContinuous(def.ContinuousConfig),
             isBuiltIn = def.IsBuiltIn,
             activeContract = active,
+            sourceMapping = SymbolSettingsJson.FromSourceMapping(store.GetEffectiveSourceMapping(def.Symbol)),
         };
+    }
+
+    public static object GetSourceMapping(SymbolSettingsStore store, string symbol)
+    {
+        _ = store.GetRequired(symbol);
+        return new
+        {
+            symbol = symbol.Trim().ToUpperInvariant(),
+            mapping = SymbolSettingsJson.FromSourceMapping(store.GetEffectiveSourceMapping(symbol)),
+            hasStoredOverride = store.TryGetStoredSourceMapping(symbol) is not null,
+        };
+    }
+
+    public static SymbolSourceMapping ParseSourceMapping(SymbolSettingsJson.SourceMappingDto dto) =>
+        SymbolSettingsJson.ToSourceMapping(dto);
+
+    public static async Task<SymbolSettingsJson.SourceMappingDto> DeserializeSourceMappingDtoAsync(
+        Stream body,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return doc.Deserialize<SymbolSettingsJson.SourceMappingDto>(SymbolSettingsJson.Options)
+                ?? throw new InvalidDataException("Request body is required.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Invalid JSON: {ex.Message}", ex);
+        }
     }
 }

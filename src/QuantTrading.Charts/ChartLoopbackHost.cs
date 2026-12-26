@@ -532,6 +532,58 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
+        app.MapGet("/api/symbols/{symbol}/source-mapping", (string symbol) =>
+        {
+            try
+            {
+                return WriteJson(SymbolSettingsApi.GetSourceMapping(store, symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        });
+
+        app.MapPut("/api/symbols/{symbol}/source-mapping", async (string symbol, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                _ = store.GetRequired(symbol);
+                var dto = await SymbolSettingsApi.DeserializeSourceMappingDtoAsync(http.Request.Body, ct).ConfigureAwait(false);
+                var mapping = SymbolSettingsApi.ParseSourceMapping(dto);
+                store.SaveSourceMapping(symbol, mapping);
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Info, "SymbolSettings", $"Updated source mapping for {symbol}.");
+                return WriteJson(SymbolSettingsApi.GetSourceMapping(store, symbol));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/symbols/{symbol}/source-mapping/apply-taiwan-presets", (string symbol) =>
+        {
+            try
+            {
+                _ = store.GetRequired(symbol);
+                var mapping = store.ApplyTaiwanFuturesPreset(symbol);
+                _runtimeLogs.LogSystem(RuntimeLogLevel.Info, "SymbolSettings", $"Applied Taiwan futures preset mapping for {symbol}.");
+                return WriteJson(new
+                {
+                    symbol = symbol.Trim().ToUpperInvariant(),
+                    mapping = SymbolSettingsJson.FromSourceMapping(mapping),
+                });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        });
+
         if (_brokerCatalog is not null)
         {
             var catalog = _brokerCatalog;

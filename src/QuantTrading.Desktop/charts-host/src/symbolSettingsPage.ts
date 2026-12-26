@@ -6,6 +6,16 @@ import {
   type SymbolSearchSource,
   type SymbolSearchMatch,
 } from './symbolSettingsSearch';
+import {
+  applyTaiwanFuturesPreset,
+  emptySourceMappingDraft,
+  fetchSourceMapping,
+  normalizeSourceMapping,
+  reorderDataSources,
+  saveSourceMapping,
+  type SourceMappingDto,
+} from './symbolSettingsSourceMapping';
+import { readSourceMappingFromDom, renderSourceMappingPanel } from './symbolSettingsSourceMappingUi';
 
 export type { SymbolSearchMatch } from './symbolSettingsSearch';
 
@@ -82,6 +92,7 @@ export type SymbolDto = {
   continuousConfig?: ContinuousDto | null;
   isBuiltIn?: boolean;
   activeContract?: ActiveContractDto | null;
+  sourceMapping?: SourceMappingDto | null;
 };
 
 export type ActiveContractDto = {
@@ -207,7 +218,7 @@ type PreviewRolloverResponse = {
   upcomingRollovers: RolloverScheduleEntryDto[];
 };
 
-type SettingsTab = 'spec' | 'sessions' | 'continuous' | 'taifex-data';
+type SettingsTab = 'spec' | 'sessions' | 'continuous' | 'taifex-data' | 'source-mapping';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -327,6 +338,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   let apiSearchResults: SymbolSearchMatch[] = [];
   let apiSearchHint = '';
   let apiSearchTimer: ReturnType<typeof setTimeout> | undefined;
+  let sourceMappingDraft: SourceMappingDto = emptySourceMappingDraft();
 
   const reloadList = async (): Promise<void> => {
     const payload = await getJson<SymbolListResponse>('/api/symbols');
@@ -349,6 +361,13 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       return;
     }
     draft = await getJson<SymbolDto>(`/api/symbols/${encodeURIComponent(selectedKey)}`);
+    sourceMappingDraft = normalizeSourceMapping(draft.sourceMapping);
+    try {
+      const mappingPayload = await fetchSourceMapping(selectedKey);
+      sourceMappingDraft = normalizeSourceMapping(mappingPayload.mapping);
+    } catch {
+      sourceMappingDraft = normalizeSourceMapping(draft.sourceMapping);
+    }
   };
 
   const loadBrokerCatalogStatus = async (): Promise<void> => {
@@ -588,6 +607,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="sessions" aria-pressed="${activeTab === 'sessions'}">交易時段</button>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="continuous" aria-pressed="${activeTab === 'continuous'}">連續期貨換倉</button>
             <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="taifex-data" aria-pressed="${activeTab === 'taifex-data'}">期交所成交</button>
+            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="source-mapping" aria-pressed="${activeTab === 'source-mapping'}">來源映射</button>
           </nav>
           <div class="owl-symbol-settings__toolbar-actions">
             ${readOnly ? '<span class="owl-muted">內建商品僅供參考，可「複製為自訂」後編輯</span>' : ''}
@@ -707,6 +727,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                 <div id="sym-preview-host" class="owl-muted"></div>
               </div>
             </div>
+          </section>
+          <section class="owl-symbol-settings__panel${activeTab === 'source-mapping' ? '' : ' owl-hidden'}" data-panel="source-mapping">
+            ${symCode && !isNew ? renderSourceMappingPanel(sourceMappingDraft, isNew || !symCode, symCode) : '<div class="owl-card"><p class="owl-muted">請先選擇或儲存商品，再設定來源映射。</p></div>'}
           </section>
           <section class="owl-symbol-settings__panel${activeTab === 'taifex-data' ? '' : ' owl-hidden'}" data-panel="taifex-data">
             <div class="owl-card">
@@ -835,7 +858,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
 
     document.querySelectorAll<HTMLButtonElement>('.owl-symbol-settings__tab').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (!(draft.isBuiltIn && !isNew)) {
+        if (activeTab === 'source-mapping') {
+          sourceMappingDraft = readSourceMappingFromDom();
+        } else if (!(draft.isBuiltIn && !isNew)) {
           draft = { ...draft, ...collectFromDom() };
         }
         activeTab = (btn.dataset.tab ?? 'spec') as SettingsTab;
@@ -926,6 +951,121 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     document.getElementById('sym-btn-taifex-download')?.addEventListener('click', () => void runTaifexImport(msg));
     document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
     document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
+
+    document.getElementById('sym-src-ext-add')?.addEventListener('click', () => {
+      sourceMappingDraft = {
+        ...readSourceMappingFromDom(),
+        externalCodes: [...(readSourceMappingFromDom().externalCodes ?? []), { sourceId: 'taifex', code: '', note: '' }],
+      };
+      paint();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-ext-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.extRemove ?? '-1');
+        const current = readSourceMappingFromDom();
+        const list = [...(current.externalCodes ?? [])];
+        if (idx >= 0) list.splice(idx, 1);
+        sourceMappingDraft = { ...current, externalCodes: list };
+        paint();
+      });
+    });
+    document.getElementById('sym-src-ds-add')?.addEventListener('click', () => {
+      const current = readSourceMappingFromDom();
+      const list = [...(current.dataSources ?? [])];
+      list.push({
+        priority: list.length + 1,
+        sourceType: 'LocalTaifexRpt',
+        symbolCode: symCode,
+        enabled: true,
+      });
+      sourceMappingDraft = { ...current, dataSources: list };
+      paint();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-ds-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.dsRemove ?? '-1');
+        const current = readSourceMappingFromDom();
+        const list = [...(current.dataSources ?? [])];
+        if (idx >= 0) list.splice(idx, 1);
+        sourceMappingDraft = { ...current, dataSources: list.map((r, i) => ({ ...r, priority: i + 1 })) };
+        paint();
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-ds-up]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.dsUp ?? '-1');
+        sourceMappingDraft = reorderDataSources(readSourceMappingFromDom(), idx, -1);
+        paint();
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-ds-down]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.dsDown ?? '-1');
+        sourceMappingDraft = reorderDataSources(readSourceMappingFromDom(), idx, 1);
+        paint();
+      });
+    });
+    document.getElementById('sym-src-exec-add')?.addEventListener('click', () => {
+      const current = readSourceMappingFromDom();
+      const list = [...(current.executionMappings ?? [])];
+      list.push({ adapterId: 'fubon', symbolCode: '', exchange: 'TAIFEX' });
+      sourceMappingDraft = { ...current, executionMappings: list };
+      paint();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-exec-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.execRemove ?? '-1');
+        const current = readSourceMappingFromDom();
+        const list = [...(current.executionMappings ?? [])];
+        if (idx >= 0) list.splice(idx, 1);
+        sourceMappingDraft = { ...current, executionMappings: list };
+        paint();
+      });
+    });
+    document.getElementById('sym-src-preset')?.addEventListener('click', () => {
+      const sym = symCode?.trim();
+      const srcMsg = document.getElementById('sym-src-msg');
+      if (!sym) return;
+      void (async () => {
+        try {
+          const result = await applyTaiwanFuturesPreset(sym);
+          sourceMappingDraft = normalizeSourceMapping(result.mapping);
+          if (srcMsg) {
+            srcMsg.textContent = '已套用台灣期貨預設對照（尚未儲存則請按「儲存來源映射」）。';
+            srcMsg.className = 'owl-muted';
+          }
+          void runApiSymbolSearch(apiSearchQuery);
+          paint();
+        } catch (err) {
+          if (srcMsg) {
+            srcMsg.textContent = String(err);
+            srcMsg.className = 'owl-error';
+          }
+        }
+      })();
+    });
+    document.getElementById('sym-src-save')?.addEventListener('click', () => {
+      const sym = symCode?.trim();
+      const srcMsg = document.getElementById('sym-src-msg');
+      if (!sym) return;
+      void (async () => {
+        try {
+          const body = readSourceMappingFromDom();
+          await saveSourceMapping(sym, body);
+          sourceMappingDraft = normalizeSourceMapping(body);
+          if (srcMsg) {
+            srcMsg.textContent = '來源映射已儲存，商品搜尋與圖表將使用新對照。';
+            srcMsg.className = 'owl-muted';
+          }
+          void runApiSymbolSearch(apiSearchQuery);
+        } catch (err) {
+          if (srcMsg) {
+            srcMsg.textContent = String(err);
+            srcMsg.className = 'owl-error';
+          }
+        }
+      })();
+    });
 
     if (apiSearchQuery.trim()) {
       void runApiSymbolSearch(apiSearchQuery);
