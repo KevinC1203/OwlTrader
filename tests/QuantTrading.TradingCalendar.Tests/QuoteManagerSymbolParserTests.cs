@@ -7,7 +7,7 @@ public class QuoteManagerSymbolParserTests
     [Theory]
     [InlineData("ESZ2026", "ES", 2026, 12)]
     [InlineData("ES Z 26", "ES", 2026, 12)]
-    [InlineData("TXF H 2026", "TXF", 2026, 3)]
+    [InlineData("TXF H 2026", "TXF", 2026, 8)]
     [InlineData("MXFA7", "MXF", 2027, 1)]
     [InlineData("TXFA7", "TXF", 2027, 1)]
     [InlineData("TX-202701", "TX", 2027, 1)]

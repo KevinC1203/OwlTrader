@@ -179,6 +179,8 @@ public static class SymbolSettingsApi
         sessionTimeZone = entry.SessionTimeZone,
         sessions = entry.Sessions.Select(SymbolSettingsJson.FromSession).ToList(),
         contractCodePrefix = entry.ContractCodePrefix,
+        monthCodeScheme = FuturesContractFormatJson.FormatMonthCodeScheme(entry.MonthCodeScheme),
+        yearFormat = FuturesContractFormatJson.FormatYearFormat(entry.YearFormat),
     };
 
     public static async Task<SymbolDictionaryEntry> DeserializeDictionaryEntryAsync(
@@ -205,6 +207,8 @@ public static class SymbolSettingsApi
             SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
             Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
             ContractCodePrefix = dto.ContractCodePrefix,
+            MonthCodeScheme = FuturesContractFormatJson.ParseMonthCodeScheme(dto.MonthCodeScheme),
+            YearFormat = FuturesContractFormatJson.ParseYearFormat(dto.YearFormat),
         };
     }
 
@@ -246,6 +250,10 @@ public static class SymbolSettingsApi
         public List<SymbolSettingsJson.SessionDto>? Sessions { get; init; }
 
         public string? ContractCodePrefix { get; init; }
+
+        public string? MonthCodeScheme { get; init; }
+
+        public string? YearFormat { get; init; }
     }
 }
 

@@ -13,7 +13,33 @@ export type SymbolDictionaryEntryDto = {
   sessionTimeZone?: string | null;
   sessions?: SessionDto[] | null;
   contractCodePrefix?: string | null;
+  monthCodeScheme?: string | null;
+  yearFormat?: string | null;
 };
+
+const MONTH_SCHEME_OPTIONS: { value: string; label: string }[] = [
+  { value: 'auto', label: '自動' },
+  { value: 'cme_f_to_z', label: 'F–Z（國際期貨 FGH..VXZ）' },
+  { value: 'taifex_a_to_l', label: 'A–L（期交所／富邦）' },
+  { value: 'numeric', label: '1–12（數字月份）' },
+];
+
+const YEAR_FORMAT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'auto', label: '自動（2027 / 27 / 7）' },
+  { value: 'four_digit', label: '4 碼（2027）' },
+  { value: 'two_digit', label: '2 碼（27）' },
+  { value: 'one_digit', label: '1 碼（7）' },
+];
+
+function renderSelectOptions(
+  options: { value: string; label: string }[],
+  selected: string | null | undefined,
+): string {
+  const sel = (selected ?? 'auto').toLowerCase();
+  return options
+    .map((o) => `<option value="${escapeAttr(o.value)}" ${o.value === sel ? 'selected' : ''}>${escapeHtml(o.label)}</option>`)
+    .join('');
+}
 
 type DictionaryListResponse = { entries?: SymbolDictionaryEntryDto[] };
 
@@ -182,6 +208,12 @@ export function renderDictionaryPanel(options: {
           <label class="owl-field"><span>單點價值</span><input id="sym-dict-bpv" type="number" step="any" value="${draft.bigPointValue ?? 0}" /></label>
           <label class="owl-field"><span>幣別</span><input id="sym-dict-currency" type="text" value="${escapeAttr(draft.currency ?? 'TWD')}" /></label>
           <label class="owl-field"><span>券商代碼前綴</span><input id="sym-dict-prefix" type="text" value="${escapeAttr(draft.contractCodePrefix ?? '')}" /></label>
+          <label class="owl-field"><span>合約月份規則</span>
+            <select id="sym-dict-month-scheme">${renderSelectOptions(MONTH_SCHEME_OPTIONS, draft.monthCodeScheme)}</select>
+          </label>
+          <label class="owl-field"><span>年份格式</span>
+            <select id="sym-dict-year-format">${renderSelectOptions(YEAR_FORMAT_OPTIONS, draft.yearFormat)}</select>
+          </label>
         </div>
         <div class="owl-actions">
           <button type="button" class="oac-btn" id="sym-dict-save">儲存字典</button>
@@ -226,5 +258,7 @@ export function readDictionaryFromDom(): SymbolDictionaryEntryDto {
     sessionTimeZone: 'Asia/Taipei',
     sessions: [],
     contractCodePrefix: q('sym-dict-prefix').trim().toUpperCase() || null,
+    monthCodeScheme: q('sym-dict-month-scheme').trim().toLowerCase() || 'auto',
+    yearFormat: q('sym-dict-year-format').trim().toLowerCase() || 'auto',
   };
 }

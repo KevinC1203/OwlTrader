@@ -20,6 +20,7 @@ public sealed class BarHistoricalLoader
     private readonly ContinuousBarStitcher? _continuousStitcher;
     private readonly ICanonicalSymbolMapper? _canonicalMapper;
     private readonly Func<string, DateTimeOffset, string?>? _resolveFrontMonthOutright;
+    private readonly Func<string, (string StorageSourceId, string SymbolCode)?>? _resolveBarStorageSlot;
 
     public BarHistoricalLoader(
         IDataCatalog catalog,
@@ -27,13 +28,15 @@ public sealed class BarHistoricalLoader
         Func<string, SymbolDefinition?>? symbolLookup = null,
         SymbolContinuousContractResolver? continuousResolver = null,
         ICanonicalSymbolMapper? canonicalMapper = null,
-        Func<string, DateTimeOffset, string?>? resolveFrontMonthOutright = null)
+        Func<string, DateTimeOffset, string?>? resolveFrontMonthOutright = null,
+        Func<string, (string StorageSourceId, string SymbolCode)?>? resolveBarStorageSlot = null)
     {
         _catalog = catalog;
         _holidays = holidays;
         _symbolLookup = symbolLookup;
         _canonicalMapper = canonicalMapper;
         _resolveFrontMonthOutright = resolveFrontMonthOutright;
+        _resolveBarStorageSlot = resolveBarStorageSlot;
         _continuousStitcher = continuousResolver is null
             ? null
             : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
@@ -92,6 +95,20 @@ public sealed class BarHistoricalLoader
                 .ConfigureAwait(false);
         }
 
+        var quoteManagerBars = await TryLoadQuoteManagerSlotAsync(
+                config,
+                symbolDef,
+                startInclusive,
+                endExclusive,
+                maxBars,
+                intervalMinutes,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (quoteManagerBars is { Count: > 0 })
+        {
+            return quoteManagerBars;
+        }
+
         if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
         {
             var stitched = (await _continuousStitcher.LoadAsync(
@@ -137,6 +154,40 @@ public sealed class BarHistoricalLoader
                 intervalMinutes,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<Bar>?> TryLoadQuoteManagerSlotAsync(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        if (_resolveBarStorageSlot is null)
+        {
+            return null;
+        }
+
+        var slot = _resolveBarStorageSlot(config.InstrumentId);
+        if (slot is null)
+        {
+            return null;
+        }
+
+        var storageConfig = config with { InstrumentId = slot.Value.SymbolCode };
+        var bars = await LoadOutrightExactInstrumentAsync(
+                storageConfig,
+                symbolDef ?? _symbolLookup?.Invoke(slot.Value.SymbolCode),
+                startInclusive,
+                endExclusive,
+                maxBars,
+                intervalMinutes,
+                cancellationToken,
+                slot.Value.StorageSourceId)
+            .ConfigureAwait(false);
+        return bars.Count > 0 ? bars : null;
     }
 
     private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(
@@ -249,6 +300,11 @@ public sealed class BarHistoricalLoader
             }
 
             return false;
+        }
+
+        if (canonicalDef is not null || _resolveBarStorageSlot?.Invoke(canonicalInstrumentId) is not null)
+        {
+            return enabled.Count > 0;
         }
 
         var only = enabled[0];
@@ -716,7 +772,7 @@ public sealed class BarHistoricalLoader
             .ConfigureAwait(false);
     }
 
-    private static bool ShouldUseStorageCandidateExpansion(string canonicalInstrumentId, string requestInstrumentId)
+    private bool ShouldUseStorageCandidateExpansion(string canonicalInstrumentId, string requestInstrumentId)
     {
         if (!string.Equals(canonicalInstrumentId, requestInstrumentId, StringComparison.OrdinalIgnoreCase))
         {
@@ -729,6 +785,11 @@ public sealed class BarHistoricalLoader
         }
 
         if (BarStorageInstrumentResolver.IsBrokerMonthContract(requestInstrumentId))
+        {
+            return false;
+        }
+
+        if (_resolveBarStorageSlot?.Invoke(canonicalInstrumentId) is not null)
         {
             return false;
         }

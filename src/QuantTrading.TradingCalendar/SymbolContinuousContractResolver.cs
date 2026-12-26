@@ -34,6 +34,7 @@ public sealed class SymbolContinuousContractResolver
         var tradingDay = CustomSessionFilter.GetTradingDate(asOfUtc, symbol.Sessions, symbol.SessionTimeZone, _holidays);
         var contracts = BuildContractSchedule(
             config,
+            symbol.Exchange,
             asOfLocal.Year - 1,
             asOfLocal.Year + 1);
         if (contracts.Count == 0)
@@ -59,7 +60,7 @@ public sealed class SymbolContinuousContractResolver
         var tz = ResolveTimeZone(symbol.SessionTimeZone);
         var fromYear = YearFromUtcNanoseconds(rangeStartInclusive, tz) - 1;
         var toYear = YearFromUtcNanoseconds(rangeEndExclusive, tz) + 1;
-        var contracts = BuildContractSchedule(config, fromYear, toYear);
+        var contracts = BuildContractSchedule(config, symbol.Exchange, fromYear, toYear);
         var segments = new List<ContinuousContractSegment>();
         for (var i = 0; i < contracts.Count; i++)
         {
@@ -100,7 +101,7 @@ public sealed class SymbolContinuousContractResolver
         }
 
         var config = symbol.ContinuousConfig;
-        var contracts = BuildContractSchedule(config, fromTradingDay.Year - 1, fromTradingDay.Year + 2);
+        var contracts = BuildContractSchedule(config, symbol.Exchange, fromTradingDay.Year - 1, fromTradingDay.Year + 2);
         var entries = new List<RolloverScheduleEntry>();
         foreach (var pair in contracts.Zip(contracts.Skip(1)))
         {
@@ -176,9 +177,13 @@ public sealed class SymbolContinuousContractResolver
         };
     }
 
-    private List<ContractScheduleRow> BuildContractSchedule(ContinuousFuturesConfig config, int minYear, int maxYear)
+    private List<ContractScheduleRow> BuildContractSchedule(
+        ContinuousFuturesConfig config,
+        string? exchange,
+        int minYear,
+        int maxYear)
     {
-        var months = CustomFuturesContractMonths.ResolveMonthNumbers(config);
+        var months = CustomFuturesContractMonths.ResolveMonthNumbers(config, exchange);
         var years = Enumerable.Range(minYear, Math.Max(1, maxYear - minYear + 1)).ToList();
         var rows = new List<ContractScheduleRow>();
         foreach (var year in years)

@@ -3,6 +3,7 @@ namespace QuantTrading.Charts.Settings;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public sealed class SymbolDictionaryStore
 {
@@ -156,9 +157,13 @@ public sealed class SymbolDictionaryStore
         public List<SymbolSettingsJson.SessionDto>? Sessions { get; init; }
 
         public string? ContractCodePrefix { get; init; }
+
+        public string? MonthCodeScheme { get; init; }
+
+        public string? YearFormat { get; init; }
     }
 
-    private static SymbolDictionaryEntry ToDomain(EntryDto dto) => new()
+    private static SymbolDictionaryEntry ToDomain(EntryDto dto) => ApplyFormatDefaults(new()
     {
         SymbolRoot = dto.SymbolRoot!.Trim().ToUpperInvariant(),
         DisplayName = dto.DisplayName,
@@ -173,7 +178,33 @@ public sealed class SymbolDictionaryStore
         SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
         Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
         ContractCodePrefix = dto.ContractCodePrefix,
-    };
+        MonthCodeScheme = FuturesContractFormatJson.ParseMonthCodeScheme(dto.MonthCodeScheme),
+        YearFormat = FuturesContractFormatJson.ParseYearFormat(dto.YearFormat),
+    });
+
+    private static SymbolDictionaryEntry ApplyFormatDefaults(SymbolDictionaryEntry entry)
+    {
+        if (entry.MonthCodeScheme is not FuturesMonthCodeScheme.Auto
+            && entry.YearFormat is not FuturesYearFormat.Auto)
+        {
+            return entry;
+        }
+
+        var preset = SymbolDictionaryDefaults.TaiwanFutures()
+            .FirstOrDefault(d => string.Equals(d.SymbolRoot, entry.SymbolRoot, StringComparison.OrdinalIgnoreCase));
+        if (preset is null)
+        {
+            return entry;
+        }
+
+        return entry with
+        {
+            MonthCodeScheme = entry.MonthCodeScheme is FuturesMonthCodeScheme.Auto
+                ? preset.MonthCodeScheme
+                : entry.MonthCodeScheme,
+            YearFormat = entry.YearFormat is FuturesYearFormat.Auto ? preset.YearFormat : entry.YearFormat,
+        };
+    }
 
     private static EntryDto FromDomain(SymbolDictionaryEntry entry) => new()
     {
@@ -188,5 +219,7 @@ public sealed class SymbolDictionaryStore
         SessionTimeZone = entry.SessionTimeZone,
         Sessions = entry.Sessions.Select(SymbolSettingsJson.FromSession).ToList(),
         ContractCodePrefix = entry.ContractCodePrefix,
+        MonthCodeScheme = FuturesContractFormatJson.FormatMonthCodeScheme(entry.MonthCodeScheme),
+        YearFormat = FuturesContractFormatJson.FormatYearFormat(entry.YearFormat),
     };
 }

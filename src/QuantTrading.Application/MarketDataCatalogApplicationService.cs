@@ -242,13 +242,32 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         }
     }
 
+    public Task EnsureHistoryAsync(
+        string instrumentId,
+        string interval,
+        long fromUtcSeconds,
+        long toUtcSeconds,
+        string? session,
+        CancellationToken cancellationToken) =>
+        EnsureHistoryAsync(
+            instrumentId,
+            interval,
+            fromUtcSeconds,
+            toUtcSeconds,
+            session,
+            cancellationToken,
+            storageSourceId: null,
+            storageSymbolCode: null);
+
     public async Task EnsureHistoryAsync(
         string instrumentId,
         string interval,
         long fromUtcSeconds,
         long toUtcSeconds,
         string? session,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId,
+        string? storageSymbolCode)
     {
         if (!_gateway.IsConnected
             || _localCatalog.TryGet(instrumentId) is null
@@ -274,6 +293,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 FromTaipei = from.ToString("yyyy-MM-dd"),
                 ToTaipei = to.ToString("yyyy-MM-dd"),
                 Session = session,
+                StorageSourceId = storageSourceId,
+                StorageSymbolCode = storageSymbolCode,
             },
             cancellationToken).ConfigureAwait(false);
     }

@@ -33,7 +33,8 @@ public sealed class ChartReadService
             symbolSettings?.CreateCanonicalMapper(),
             symbolSettings is null
                 ? null
-                : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            symbolSettings is null ? null : symbolSettings.TryResolveBarStorageSlot);
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }

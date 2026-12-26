@@ -50,7 +50,8 @@ public sealed class ChartStrategyService
             _symbolSettings?.CreateCanonicalMapper(),
             _symbolSettings is null
                 ? null
-                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            _symbolSettings is null ? null : _symbolSettings.TryResolveBarStorageSlot);
     }
 
     public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>

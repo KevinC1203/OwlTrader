@@ -43,7 +43,8 @@ public sealed class ChartPortfolioBacktestService
             _symbolSettings?.CreateCanonicalMapper(),
             _symbolSettings is null
                 ? null
-                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            _symbolSettings is null ? null : _symbolSettings.TryResolveBarStorageSlot);
         var service = new PortfolioBacktestService(
             loader,
             (id, parameters) => _catalog.Create(id, new Dictionary<string, string>(parameters, StringComparer.Ordinal)));

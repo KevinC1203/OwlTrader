@@ -240,7 +240,16 @@ public static class ChartHostFactory
             symbolSettings,
             symbol,
             DateTimeOffset.UtcNow) ?? symbol;
-        await marketData.EnsureHistoryAsync(backfillInstrument, interval, fromUtcSeconds, toUtcSeconds, session, cancellationToken)
+        var slot = symbolSettings.TryResolveBarStorageSlot(symbol);
+        await marketData.EnsureHistoryAsync(
+                backfillInstrument,
+                interval,
+                fromUtcSeconds,
+                toUtcSeconds,
+                session,
+                cancellationToken,
+                storageSourceId: slot?.StorageSourceId,
+                storageSymbolCode: slot?.SymbolCode ?? symbol)
             .ConfigureAwait(false);
     }
 

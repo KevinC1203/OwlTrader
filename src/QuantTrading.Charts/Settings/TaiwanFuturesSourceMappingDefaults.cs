@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts.Settings;
 
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.Domain;
 
 public static class TaiwanFuturesSourceMappingDefaults
@@ -21,6 +22,15 @@ public static class TaiwanFuturesSourceMappingDefaults
 
     public static SymbolSourceMapping ResolveForSymbol(string canonicalSymbol, SymbolDefinition? definition)
     {
+        if (definition is { StorageSourceId: { Length: > 0 } storage }
+            && !string.Equals(
+                CatalogDataSourceIds.Normalize(storage),
+                CatalogDataSourceIds.Taifex,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return new SymbolSourceMapping();
+        }
+
         if (TryGet(canonicalSymbol, out var preset))
         {
             return preset;

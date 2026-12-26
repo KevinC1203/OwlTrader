@@ -101,8 +101,10 @@ public sealed record ContinuousFuturesConfig
 
     public CustomFuturesRolloverMode RolloverMode { get; init; } = CustomFuturesRolloverMode.Legacy;
 
-    /// <summary>CME month letters (F,G,H,J,K,M,N,Q,U,V,X,Z) when set; otherwise <see cref="ContractMonths"/>.</summary>
+    /// <summary>Contract month letters when set; interpretation follows <see cref="MonthCodeScheme"/>.</summary>
     public IReadOnlyList<string> ContractMonthLetters { get; init; } = [];
+
+    public FuturesMonthCodeScheme MonthCodeScheme { get; init; } = FuturesMonthCodeScheme.Auto;
 
     public int TradingDaysPriorToExpiration { get; init; }
 
