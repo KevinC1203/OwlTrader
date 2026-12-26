@@ -101,8 +101,9 @@ public sealed class TaifexDailySalesImportServiceTests
         Assert.True(summary.Succeeded);
         Assert.Contains("讀取", summary.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("下載 0 日", summary.Message, StringComparison.Ordinal);
-        Assert.True(
-            summary.StoredInstrumentIds.Any(id => id.StartsWith("MXF", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains(
+            summary.StoredInstrumentIds,
+            static id => id.StartsWith("MXF", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
