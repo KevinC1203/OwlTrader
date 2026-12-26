@@ -178,6 +178,39 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         return null;
     }
 
+    /// <summary>Maps broker month-code prefix (e.g. MXF, TXF) to REQ-000 product code (MTX, TX).</summary>
+    public string? TryResolveCanonicalProductFromBrokerPrefix(string brokerPrefix)
+    {
+        if (string.IsNullOrWhiteSpace(brokerPrefix))
+        {
+            return null;
+        }
+
+        var prefix = brokerPrefix.Trim().ToUpperInvariant();
+        foreach (var (productCode, rules) in _products)
+        {
+            if (rules.BrokerMarketDataSymbol is { } marketData
+                && string.Equals(marketData, prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return productCode;
+            }
+
+            if (rules.BrokerReportSymbol is { } report
+                && string.Equals(report, prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return productCode;
+            }
+
+            if (rules.BrokerOrderSymbol is { } order
+                && string.Equals(order, prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return productCode;
+            }
+        }
+
+        return TaiwanFuturesExecutableInstrument.MapBrokerPrefixToCanonicalProduct(prefix);
+    }
+
     private static bool TryResolveProductCode(InstrumentId instrumentId, out string productCode)
     {
         var value = instrumentId.Value;

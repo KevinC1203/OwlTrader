@@ -6,6 +6,39 @@ namespace QuantTrading.DataCatalog.Tests;
 public sealed class ParquetMergeTests
 {
     [Fact]
+    public async Task REQ_Parity_AC10_ConcurrentMergeBars_SameParquetPath_DoesNotThrow()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "qt-merge-par-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var repoRoot = FindRepoRoot();
+            var catalog = new ParquetDataCatalog(new DataCatalogOptions
+            {
+                RootDirectory = root,
+                InstrumentsConfigPath = Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json"),
+            });
+            var instrument = new InstrumentId("MXFA7");
+            var barType = new BarType("1m");
+            var tasks = Enumerable.Range(0, 24).Select(i =>
+                catalog.MergeBarsAsync(
+                    [BarAt(instrument, (1_000_000_000_000L + i) * 1_000_000L, 10m + i)],
+                    instrument,
+                    barType,
+                    $"batch-{i}",
+                    CancellationToken.None));
+            await Task.WhenAll(tasks);
+
+            var bars = await catalog.ReadAllBarsAsync(instrument, barType, CancellationToken.None);
+            Assert.Equal(24, bars.Count);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task REQ012_AC03_MergeBars_KeepsPreviousRange()
     {
         var root = Path.Combine(Path.GetTempPath(), "qt-merge-" + Guid.NewGuid().ToString("N"));

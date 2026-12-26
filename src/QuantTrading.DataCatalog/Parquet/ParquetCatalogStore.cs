@@ -1,5 +1,6 @@
 namespace QuantTrading.DataCatalog.Storage;
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -12,6 +13,8 @@ using QuantTrading.Domain;
 
 public sealed class ParquetCatalogStore
 {
+    private static readonly SemaphoreSlim ManifestGate = new(1, 1);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> ParquetFileLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly JsonSerializerOptions ManifestJsonOptions = new() { WriteIndented = true };
     private static readonly ParquetSchema BarSchema = new(
         new DataField<string>("instrument_id"),
@@ -58,6 +61,39 @@ public sealed class ParquetCatalogStore
         ArgumentNullException.ThrowIfNull(bars);
         var relativePath = BuildBarRelativePath(storageSourceId, instrumentId.Value, barType.Value);
         var fullPath = Path.Combine(_rootDirectory, relativePath);
+        await ParquetFileLock(fullPath).WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteBarsUnlockedAsync(
+                bars,
+                instrumentId,
+                barType,
+                sourceLabel,
+                profileId,
+                sourceFilePath,
+                relativePath,
+                fullPath,
+                cancellationToken,
+                storageSourceId).ConfigureAwait(false);
+        }
+        finally
+        {
+            ParquetFileLock(fullPath).Release();
+        }
+    }
+
+    private async Task<ParquetWriteResult> WriteBarsUnlockedAsync(
+        IReadOnlyList<Bar> bars,
+        InstrumentId instrumentId,
+        BarType barType,
+        string sourceLabel,
+        string? profileId,
+        string sourceFilePath,
+        string relativePath,
+        string fullPath,
+        CancellationToken cancellationToken,
+        string? storageSourceId)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
         var instrumentValues = bars.Select(_ => instrumentId.Value).ToArray();
@@ -108,6 +144,9 @@ public sealed class ParquetCatalogStore
         return new ParquetWriteResult(fullPath, manifestVersion);
     }
 
+    private static SemaphoreSlim ParquetFileLock(string fullPath) =>
+        ParquetFileLocks.GetOrAdd(Path.GetFullPath(fullPath), _ => new SemaphoreSlim(1, 1));
+
     public async Task<ParquetWriteResult> WriteTicksAsync(
         IReadOnlyList<TradeTick> ticks,
         InstrumentId instrumentId,
@@ -120,6 +159,37 @@ public sealed class ParquetCatalogStore
         ArgumentNullException.ThrowIfNull(ticks);
         var relativePath = BuildTickRelativePath(storageSourceId, instrumentId.Value);
         var fullPath = Path.Combine(_rootDirectory, relativePath);
+        await ParquetFileLock(fullPath).WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteTicksUnlockedAsync(
+                ticks,
+                instrumentId,
+                sourceLabel,
+                profileId,
+                sourceFilePath,
+                relativePath,
+                fullPath,
+                cancellationToken,
+                storageSourceId).ConfigureAwait(false);
+        }
+        finally
+        {
+            ParquetFileLock(fullPath).Release();
+        }
+    }
+
+    private async Task<ParquetWriteResult> WriteTicksUnlockedAsync(
+        IReadOnlyList<TradeTick> ticks,
+        InstrumentId instrumentId,
+        string sourceLabel,
+        string? profileId,
+        string sourceFilePath,
+        string relativePath,
+        string fullPath,
+        CancellationToken cancellationToken,
+        string? storageSourceId)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
         var instrumentValues = ticks.Select(_ => instrumentId.Value).ToArray();
@@ -325,29 +395,40 @@ public sealed class ParquetCatalogStore
         string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(incoming);
-        var existing = await ReadAllBarsAsync(instrumentId, barType, cancellationToken, storageSourceId).ConfigureAwait(false);
-        var merged = new Dictionary<long, Bar>();
-        foreach (var bar in existing)
+        var relativePath = BuildBarRelativePath(storageSourceId, instrumentId.Value, barType.Value);
+        var writePath = Path.Combine(_rootDirectory, relativePath);
+        await ParquetFileLock(writePath).WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            merged[bar.StartTimestamp.Value] = bar;
-        }
+            var existing = await ReadAllBarsAsync(instrumentId, barType, cancellationToken, storageSourceId).ConfigureAwait(false);
+            var merged = new Dictionary<long, Bar>();
+            foreach (var bar in existing)
+            {
+                merged[bar.StartTimestamp.Value] = bar;
+            }
 
-        foreach (var bar in incoming)
+            foreach (var bar in incoming)
+            {
+                merged[bar.StartTimestamp.Value] = bar;
+            }
+
+            var ordered = merged.Values.OrderBy(b => b.StartTimestamp.Value).ToList();
+            return await WriteBarsUnlockedAsync(
+                ordered,
+                instrumentId,
+                barType,
+                sourceLabel,
+                profileId: "merge",
+                sourceFilePath: writePath,
+                relativePath,
+                writePath,
+                cancellationToken,
+                storageSourceId).ConfigureAwait(false);
+        }
+        finally
         {
-            merged[bar.StartTimestamp.Value] = bar;
+            ParquetFileLock(writePath).Release();
         }
-
-        var ordered = merged.Values.OrderBy(b => b.StartTimestamp.Value).ToList();
-        var writePath = Path.Combine(_rootDirectory, BuildBarRelativePath(storageSourceId, instrumentId.Value, barType.Value));
-        return await WriteBarsAsync(
-            ordered,
-            instrumentId,
-            barType,
-            sourceLabel,
-            profileId: "merge",
-            sourceFilePath: writePath,
-            cancellationToken,
-            storageSourceId).ConfigureAwait(false);
     }
 
     public async Task<ParquetWriteResult> MergeTicksAsync(
@@ -358,26 +439,37 @@ public sealed class ParquetCatalogStore
         string? storageSourceId = null)
     {
         ArgumentNullException.ThrowIfNull(incoming);
-        var existing = await ReadAllTicksAsync(instrumentId, cancellationToken, storageSourceId).ConfigureAwait(false);
-        var merged = new Dictionary<string, TradeTick>(StringComparer.Ordinal);
-        foreach (var tick in existing.Concat(incoming))
+        var relativePath = BuildTickRelativePath(storageSourceId, instrumentId.Value);
+        var writePath = Path.Combine(_rootDirectory, relativePath);
+        await ParquetFileLock(writePath).WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            merged[TickKey(tick)] = tick;
-        }
+            var existing = await ReadAllTicksAsync(instrumentId, cancellationToken, storageSourceId).ConfigureAwait(false);
+            var merged = new Dictionary<string, TradeTick>(StringComparer.Ordinal);
+            foreach (var tick in existing.Concat(incoming))
+            {
+                merged[TickKey(tick)] = tick;
+            }
 
-        var ordered = merged.Values
-            .OrderBy(t => t.EventTimestamp.Value)
-            .ThenBy(t => t.SourceSequence ?? 0)
-            .ToList();
-        var writePath = Path.Combine(_rootDirectory, BuildTickRelativePath(storageSourceId, instrumentId.Value));
-        return await WriteTicksAsync(
-            ordered,
-            instrumentId,
-            sourceLabel,
-            profileId: "merge",
-            sourceFilePath: writePath,
-            cancellationToken,
-            storageSourceId).ConfigureAwait(false);
+            var ordered = merged.Values
+                .OrderBy(t => t.EventTimestamp.Value)
+                .ThenBy(t => t.SourceSequence ?? 0)
+                .ToList();
+            return await WriteTicksUnlockedAsync(
+                ordered,
+                instrumentId,
+                sourceLabel,
+                profileId: "merge",
+                sourceFilePath: writePath,
+                relativePath,
+                writePath,
+                cancellationToken,
+                storageSourceId).ConfigureAwait(false);
+        }
+        finally
+        {
+            ParquetFileLock(writePath).Release();
+        }
     }
 
     private static string TickKey(TradeTick tick) =>
@@ -387,29 +479,52 @@ public sealed class ParquetCatalogStore
 
     private async Task<int> UpsertDatasetEntryAsync(CatalogDatasetEntry entry, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(_rootDirectory);
-        CatalogManifestDocument manifest;
-        if (File.Exists(ManifestPath))
+        await ManifestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await using var read = File.OpenRead(ManifestPath);
-            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
-                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+            var manifest = await ReadManifestUnlockedAsync(cancellationToken).ConfigureAwait(false);
+            manifest.Datasets.RemoveAll(d =>
+                string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
+                && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), NormalizeStorageSourceId(entry.StorageSourceId), StringComparison.Ordinal)
+                && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
+                && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
+            manifest.Datasets.Add(entry);
+            manifest.Version += 1;
+            await WriteManifestUnlockedAsync(manifest, cancellationToken).ConfigureAwait(false);
+            return manifest.Version;
         }
-        else
+        finally
         {
-            manifest = new CatalogManifestDocument();
+            ManifestGate.Release();
+        }
+    }
+
+    private async Task<CatalogManifestDocument> ReadManifestUnlockedAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(ManifestPath))
+        {
+            return new CatalogManifestDocument();
         }
 
-        manifest.Datasets.RemoveAll(d =>
-            string.Equals(d.InstrumentId, entry.InstrumentId, StringComparison.Ordinal)
-            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), NormalizeStorageSourceId(entry.StorageSourceId), StringComparison.Ordinal)
-            && string.Equals(d.Kind, entry.Kind, StringComparison.Ordinal)
-            && string.Equals(d.BarType, entry.BarType, StringComparison.Ordinal));
-        manifest.Datasets.Add(entry);
-        manifest.Version += 1;
-        await using var write = File.Create(ManifestPath);
-        await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
-        return manifest.Version;
+        await using var read = new FileStream(
+            ManifestPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read);
+        return await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
+            .ConfigureAwait(false) ?? new CatalogManifestDocument();
+    }
+
+    private async Task WriteManifestUnlockedAsync(CatalogManifestDocument manifest, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_rootDirectory);
+        var tempPath = ManifestPath + ".tmp";
+        await using (var write = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+        }
+
+        File.Move(tempPath, ManifestPath, overwrite: true);
     }
 
     private static async Task WriteSchemaAsync(
@@ -660,28 +775,22 @@ public sealed class ParquetCatalogStore
             File.Delete(fullPath);
         }
 
-        CatalogManifestDocument manifest;
-        if (File.Exists(ManifestPath))
+        await ManifestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await using var read = File.OpenRead(ManifestPath);
-            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
-                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+            var manifest = await ReadManifestUnlockedAsync(cancellationToken).ConfigureAwait(false);
+            manifest.Datasets.RemoveAll(d =>
+                string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase)
+                && (resolution is null
+                    || string.Equals(d.BarType, resolution, StringComparison.OrdinalIgnoreCase)));
+            manifest.Version += 1;
+            await WriteManifestUnlockedAsync(manifest, cancellationToken).ConfigureAwait(false);
         }
-        else
+        finally
         {
-            manifest = new CatalogManifestDocument();
-        }
-
-        manifest.Datasets.RemoveAll(d =>
-            string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase)
-            && (resolution is null
-                || string.Equals(d.BarType, resolution, StringComparison.OrdinalIgnoreCase)));
-        manifest.Version += 1;
-        await using (var write = File.Create(ManifestPath))
-        {
-            await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+            ManifestGate.Release();
         }
 
         TryDeleteEmptyParents(Path.GetDirectoryName(fullPath));

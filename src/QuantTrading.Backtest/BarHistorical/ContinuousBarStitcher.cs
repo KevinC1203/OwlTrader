@@ -79,7 +79,8 @@ public sealed class ContinuousBarStitcher
             prevRolloverTradingDay = segment.RolloverTradingDay;
         }
 
-        if (!usedMonthly)
+        if (!usedMonthly
+            && string.Equals(symbolDef.Symbol, root, StringComparison.OrdinalIgnoreCase))
         {
             var fallbackConfig = config with { InstrumentId = root };
             stitched = (await loadOutright(
@@ -121,27 +122,38 @@ public sealed class ContinuousBarStitcher
         Func<BarDataSeriesConfig, UtcNanoseconds, UtcNanoseconds, int?, CancellationToken, Task<IReadOnlyList<Bar>>> loadOutright,
         CancellationToken cancellationToken)
     {
-        foreach (var candidate in CandidateInstrumentIds(segment, rootSymbol))
+        var candidates = CandidateInstrumentIds(segment, rootSymbol).ToList();
+        var byEnd = new Dictionary<long, (Bar Bar, int WinPriority)>();
+        for (var i = 0; i < candidates.Count; i++)
         {
+            var candidate = candidates[i];
+            var winPriority = candidates.Count - i;
             var segmentConfig = config with
             {
                 InstrumentId = candidate,
                 SegmentExpiryYyyyMm = segment.ExpiryYyyyMm,
             };
-            var bars = (await loadOutright(
+            var bars = await loadOutright(
                     segmentConfig,
                     loadStartInclusive,
                     loadEndExclusive,
                     null,
-                    cancellationToken).ConfigureAwait(false)).ToList();
-            if (bars.Count > 0)
+                    cancellationToken)
+                .ConfigureAwait(false);
+            foreach (var bar in bars)
             {
-                bars.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
-                return bars;
+                var key = bar.EndTimestamp.Value;
+                if (!byEnd.TryGetValue(key, out var existing) || winPriority > existing.WinPriority)
+                {
+                    byEnd[key] = (bar, winPriority);
+                }
             }
         }
 
-        return [];
+        return byEnd.Values
+            .Select(pair => pair.Bar)
+            .OrderBy(b => b.EndTimestamp.Value)
+            .ToList();
     }
 
     internal static IEnumerable<string> CandidateInstrumentIds(ContinuousContractSegment segment, string rootSymbol)

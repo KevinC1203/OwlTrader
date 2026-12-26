@@ -409,7 +409,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                         symbol,
                         DateTimeOffset.UtcNow,
                         _desktop?.MarketData?.Catalog);
-                    var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+                    var slot = _symbolSettings?.TryResolveLiveQuotePersistenceSlot(
+                        symbol,
+                        DateTimeOffset.UtcNow,
+                        _desktop?.MarketData?.Catalog);
                     await marketData.SubscribeAsync(
                         symbol,
                         session,
@@ -1378,7 +1381,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     symbol,
                     DateTimeOffset.UtcNow,
                     _desktop?.MarketData?.Catalog);
-            var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+            var slot = _symbolSettings?.TryResolveLiveQuotePersistenceSlot(
+                symbol,
+                DateTimeOffset.UtcNow,
+                _desktop?.MarketData?.Catalog);
             await marketData.SubscribeAsync(
                 symbol,
                 session,
@@ -1724,7 +1730,10 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     body.InstrumentId,
                     DateTimeOffset.UtcNow,
                     _desktop?.MarketData?.Catalog);
-                var slot = _symbolSettings?.TryResolveBarStorageSlot(body.InstrumentId);
+                var slot = _symbolSettings?.TryResolveLiveQuotePersistenceSlot(
+                    body.InstrumentId,
+                    DateTimeOffset.UtcNow,
+                    _desktop?.MarketData?.Catalog);
                 await marketData.SubscribeAsync(
                     body.InstrumentId,
                     body.Session,

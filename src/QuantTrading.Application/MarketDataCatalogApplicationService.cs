@@ -395,6 +395,24 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _flushTimer?.Dispose();
+        lock (_gate)
+        {
+            foreach (var state in _live.Values)
+            {
+                if (state.LastMinute is { } minute)
+                {
+                    _pendingClosedBars.Add(minute with { IsClosed = true });
+                    state.LastMinute = null;
+                }
+
+                if (state.LastDaily is { } daily)
+                {
+                    _pendingClosedBars.Add(daily with { IsClosed = true });
+                    state.LastDaily = null;
+                }
+            }
+        }
+
         await FlushPendingAsync().ConfigureAwait(false);
         await _gateway.DisposeAsync().ConfigureAwait(false);
     }

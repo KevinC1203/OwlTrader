@@ -77,7 +77,7 @@ public static class TaiwanFuturesExecutableInstrument
             return true;
         }
 
-        var canonicalRoot = ResolveCanonicalProductRoot(parsed.SymbolRoot, symbolDef, dictionaryLookup);
+        var canonicalRoot = ResolveCanonicalProductRoot(s, parsed.SymbolRoot, symbolDef, dictionaryLookup, specifications);
         if (string.IsNullOrWhiteSpace(canonicalRoot))
         {
             return false;
@@ -107,25 +107,38 @@ public static class TaiwanFuturesExecutableInstrument
 
     public static bool IsBrokerMonthContract(string code)
     {
-        if (string.IsNullOrWhiteSpace(code) || code.Length < 3 || !char.IsDigit(code[^1]))
+        if (string.IsNullOrWhiteSpace(code))
         {
             return false;
         }
 
-        var letter = code[^2];
-        if (letter is < 'A' or > 'Z')
+        var s = code.Trim().ToUpperInvariant();
+        if (s.Length < 3 || s.All(char.IsDigit))
         {
             return false;
         }
 
-        var scheme = FuturesMonthCodeSchemeResolver.ResolveForSymbol(code);
-        return QuoteManagerSymbolParser.Parse(
-            code,
+        var dash = s.IndexOf('-', StringComparison.Ordinal);
+        if (dash > 0 && dash < s.Length - 1)
+        {
+            var tail = s[(dash + 1)..];
+            if (tail.Length == 6 && tail.All(char.IsDigit))
+            {
+                return false;
+            }
+        }
+
+        var scheme = FuturesMonthCodeSchemeResolver.ResolveForSymbol(s);
+        var parsed = QuoteManagerSymbolParser.Parse(
+            s,
             new QuoteManagerSymbolParser.QuoteManagerSymbolParseOptions
             {
                 ReferenceYear = DateTime.UtcNow.Year,
                 MonthScheme = scheme,
-            }).IsFuturesContract;
+            });
+        return parsed.IsFuturesContract
+            && parsed.ExpiryYear is >= 1990
+            && parsed.ExpiryMonth is >= 1 and <= 12;
     }
 
     public static bool IsAllDigitStock(string symbol) =>
@@ -168,11 +181,13 @@ public static class TaiwanFuturesExecutableInstrument
     }
 
     private static string? ResolveCanonicalProductRoot(
+        string normalizedSymbol,
         string parserRoot,
         SymbolDefinition? symbolDef,
-        Func<string, SymbolDictionaryEntry?>? dictionaryLookup)
+        Func<string, SymbolDictionaryEntry?>? dictionaryLookup,
+        TaifexInstrumentSpecificationSource? specifications = null)
     {
-        if (symbolDef?.SymbolRoot is { Length: > 0 } root && !symbolDef.IsContinuous)
+        if (symbolDef?.SymbolRoot is { Length: > 0 } root && !symbolDef.IsContinuous && !IsBrokerMonthContract(normalizedSymbol))
         {
             if (!string.Equals(root, parserRoot, StringComparison.OrdinalIgnoreCase))
             {
@@ -180,24 +195,24 @@ public static class TaiwanFuturesExecutableInstrument
             }
         }
 
-        if (dictionaryLookup is not null)
+        if (specifications?.TryResolveCanonicalProductFromBrokerPrefix(parserRoot) is { } fromSpecs)
         {
-            foreach (var entry in EnumerateDictionaryByPrefix(dictionaryLookup, parserRoot))
-            {
-                return entry.SymbolRoot;
-            }
+            return fromSpecs;
         }
 
-        return parserRoot switch
+        return MapBrokerPrefixToCanonicalProduct(parserRoot);
+    }
+
+    internal static string MapBrokerPrefixToCanonicalProduct(string parserRoot) =>
+        parserRoot.Trim().ToUpperInvariant() switch
         {
             "MXF" => "MTX",
             "TXF" => "TX",
             "TMF" => "TMF",
-            "EXF" => "EX",
-            "FXF" => "FX",
-            _ => parserRoot,
+            "EXF" => "TE",
+            "FXF" => "TF",
+            _ => parserRoot.Trim().ToUpperInvariant(),
         };
-    }
 
     private static string? ResolveBrokerPrefix(string canonicalProduct, Func<string, SymbolDictionaryEntry?>? dictionaryLookup)
     {
@@ -218,19 +233,4 @@ public static class TaiwanFuturesExecutableInstrument
         };
     }
 
-    private static IEnumerable<SymbolDictionaryEntry> EnumerateDictionaryByPrefix(
-        Func<string, SymbolDictionaryEntry?> dictionaryLookup,
-        string parserRoot)
-    {
-        foreach (var root in new[] { parserRoot, "MTX", "TX", "TMF", "EX", "FX", "MXF", "TXF" })
-        {
-            var entry = dictionaryLookup(root);
-            if (entry is not null
-                && !string.IsNullOrWhiteSpace(entry.ContractCodePrefix)
-                && string.Equals(entry.ContractCodePrefix, parserRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                yield return entry;
-            }
-        }
-    }
 }

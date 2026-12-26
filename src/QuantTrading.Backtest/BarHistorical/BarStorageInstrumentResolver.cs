@@ -218,14 +218,6 @@ public static class BarStorageInstrumentResolver
         return TryParseExpiryFromOutright(outright ?? string.Empty);
     }
 
-    internal static bool IsBrokerMonthContract(string code)
-    {
-        if (code.Length < 4)
-        {
-            return false;
-        }
-
-        var c = code[^2];
-        return c is >= 'A' and <= 'L' && char.IsDigit(code[^1]);
-    }
+    internal static bool IsBrokerMonthContract(string code) =>
+        TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(code);
 }

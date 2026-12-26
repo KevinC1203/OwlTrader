@@ -77,6 +77,47 @@ public sealed class SymbolSettingsStore
         }
     }
 
+    /// <summary>
+    /// Live quote persistence for continuous symbols targets the active monthly contract in the same storage source
+    /// (never the continuous/root slot) so stitched history is not shadowed by a few live bars.
+    /// </summary>
+    public (string StorageSourceId, string SymbolCode)? TryResolveLiveQuotePersistenceSlot(
+        string symbol,
+        DateTimeOffset asOfUtc,
+        Abstractions.IDataCatalog? metricsCatalog = null)
+    {
+        if (string.IsNullOrWhiteSpace(symbol))
+        {
+            return null;
+        }
+
+        var def = TryGet(symbol.Trim());
+        if (def is not { IsContinuous: true })
+        {
+            return TryResolveBarStorageSlot(symbol);
+        }
+
+        var storageSlot = TryResolveBarStorageSlot(symbol);
+        var active = CreateContinuousResolver(metricsCatalog).ResolveActiveContract(def, asOfUtc);
+        var sourceId = storageSlot?.StorageSourceId;
+        if (string.IsNullOrWhiteSpace(sourceId))
+        {
+            sourceId = CatalogDataSourceIds.Normalize(def.StorageSourceId);
+        }
+
+        if (string.IsNullOrWhiteSpace(sourceId))
+        {
+            sourceId = CatalogDataSourceIds.Taifex;
+        }
+        var code = active.BrokerMarketDataSymbol ?? active.CanonicalContractId;
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return storageSlot;
+        }
+
+        return (sourceId, code.Trim().ToUpperInvariant());
+    }
+
     public TaifexInstrumentSpecificationSource? TryCreateInstrumentSpecifications()
     {
         if (!File.Exists(_instrumentsPath))
