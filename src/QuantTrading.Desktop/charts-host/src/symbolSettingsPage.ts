@@ -9,18 +9,19 @@ import {
   slotQueryForSymbol,
 } from './symbolSettingsQmApi';
 import {
+  computeQmNavCounts,
   filterAndSortQmRows,
   renderQmEditDialogShell,
   renderQmEventLog,
-  renderQmFilterPane,
   renderQmSimpleModal,
-  renderQmTable,
   renderQmToolbar,
+  renderQmWorkspace,
   type QmCategoryFilter,
   type QmEditTab,
   type QmFindColumn,
   type QmSortKey,
 } from './symbolSettingsQuoteManagerLayout';
+import { bindQmDropdowns } from './symbolSettingsQmDropdown';
 import {
   SYMBOL_SEARCH_SOURCE_OPTIONS,
   buildSymbolSearchQueryParams,
@@ -35,13 +36,13 @@ import {
   parseSymbolListCsv,
   readDictionaryFromDom,
   renderDictionaryPanel,
+  renderSymbolListImportPanel,
   saveDictionaryEntry,
   deleteDictionaryEntry,
   type SymbolDictionaryEntryDto,
 } from './symbolSettingsDictionary';
 import {
   STORAGE_SOURCE_EDIT_OPTIONS,
-  STORAGE_SOURCE_FILTER_OPTIONS,
   renderLegacyMappingReadOnly,
   resolveEffectiveStorageSourceId,
   resolveQuoteManagerApiSymbolCode,
@@ -51,7 +52,9 @@ import {
   type StorageSourceFilter,
 } from './symbolSettingsQuoteManager';
 import {
+  bindCustomFuturesCopyButton,
   bindCustomFuturesLivePreview,
+  defaultNewContinuousConfig,
   readContractMonthLettersFromDom,
   renderCustomFuturesSection,
   updateCustomFuturesEncodedPreview,
@@ -408,7 +411,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   let qmFindColumn: QmFindColumn = 'all';
   let qmSortKey: QmSortKey = 'symbol';
   let qmSortDir: 'asc' | 'desc' = 'asc';
+  let qmExpandedSources: string[] = ['fubon', 'taifex', 'custom'];
   let logCollapsed = false;
+  let dropdownCleanup: (() => void) | null = null;
   const slotCache: Record<string, string> = {};
   let brokerCatalog: BrokerCatalogStatus = { supported: false, connected: false };
   let brokerSpecNote = '';
@@ -906,7 +911,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       });
     } else if (overlay === 'dictionary') {
       modalHtml = renderQmSimpleModal(
-        'Symbol Dictionary',
+        'Symbol Dictionary（根代碼字典）',
         renderDictionaryPanel({
           entries: dictionaryEntries,
           selectedRoot: dictionarySelectedRoot,
@@ -917,18 +922,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         }),
       );
     } else if (overlay === 'import-list') {
-      modalHtml = renderQmSimpleModal(
-        '匯入商品清單',
-        `<div class="owl-card owl-dictionary__bulk">
-          <p class="owl-muted">欄位：SymbolName, DataSource, SymbolRoot, DisplayName, ExecutionSymbol</p>
-          <textarea id="sym-bulk-csv" rows="8" placeholder="SymbolName,DataSource,SymbolRoot,DisplayName,ExecutionSymbol"></textarea>
-          <label class="owl-field"><span>預設 DataSource</span>
-            <select id="sym-bulk-default"><option value="custom">custom</option><option value="fubon">fubon</option><option value="taifex">taifex</option></select>
-          </label>
-          <button type="button" class="oac-btn" id="sym-bulk-import">匯入</button>
-          <div id="sym-bulk-msg" class="owl-muted"></div>
-        </div>`,
-      );
+      modalHtml = renderQmSimpleModal('批次匯入商品清單 (CSV)', renderSymbolListImportPanel());
     } else if (overlay === 'taifex') {
       modalHtml = renderQmSimpleModal(
         '期交所 RPT',
@@ -942,10 +936,10 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         </div>`,
       );
     } else if (overlay === 'data-sources') {
-      modalHtml = renderQmSimpleModal('Data Sources', `<pre id="qm-data-sources-body" class="owl-qm__pre">載入中…</pre>`);
+      modalHtml = renderQmSimpleModal('Data Sources（資料來源狀態）', `<pre id="qm-data-sources-body" class="owl-qm__pre">載入中…</pre>`);
     } else if (overlay === 'session-templates') {
       modalHtml = renderQmSimpleModal(
-        'Session Templates',
+        'Session Templates（交易時段範本）',
         `<div id="qm-session-templates-host" class="owl-muted">載入中…</div>
          <label class="owl-field"><span>範本 JSON (PUT)</span><textarea id="qm-session-template-json" rows="6"></textarea></label>
          <label class="owl-field"><span>範本 ID</span><input id="qm-session-template-id" type="text" /></label>
@@ -954,12 +948,29 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     }
 
     const hasSelection = Boolean(selectedKey);
+    const navCounts = computeQmNavCounts(symbols);
     shell!.innerHTML = `
       ${renderQmToolbar(hasSelection)}
-      <div class="owl-qm__workspace">
-        ${renderQmFilterPane({ sourceFilter: qmSourceFilter, categoryFilter: qmCategoryFilter, findQuery: qmFindQuery, findColumn: qmFindColumn })}
-        ${renderQmTable({ rows: tableRows, selectedSymbol: selectedKey, sortKey: qmSortKey, sortDir: qmSortDir })}
-      </div>
+      ${renderQmWorkspace({
+        rows: tableRows,
+        selectedSymbol: selectedKey,
+        sortKey: qmSortKey,
+        sortDir: qmSortDir,
+        nav: {
+          counts: navCounts,
+          sourceFilter: qmSourceFilter,
+          categoryFilter: qmCategoryFilter,
+          expandedSources: qmExpandedSources,
+        },
+        find: {
+          findQuery: qmFindQuery,
+          findColumn: qmFindColumn,
+          visibleCount: sorted.length,
+          totalCount: symbols.length,
+          sourceFilter: qmSourceFilter,
+          categoryFilter: qmCategoryFilter,
+        },
+      })}
       ${renderQmEventLog(logCollapsed, eventLog.renderHtml())}
       ${modalHtml}`;
 
@@ -1011,9 +1022,15 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         <label class="owl-field"><span>根商品 (rootSymbol)</span><input id="sym-cont-root" type="text" value="${escapeAttr(cont.rootSymbol ?? '')}" ${roText} /></label>
         <label class="owl-field"><span>券商代碼前綴</span><input id="sym-cont-prefix" type="text" value="${escapeAttr(cont.contractCodePrefix ?? '')}" ${roText} /></label>
         <label class="owl-field"><span>契約月份 (1–12)</span><input id="sym-cont-months" type="text" value="${escapeAttr(monthsStr)}" placeholder="3, 6, 9, 12" ${roText} /></label>
-        <label class="owl-field"><span>rolloverRuleType</span>
+        <label class="owl-field"><span>換倉規則類型</span>
           <select id="sym-roll-type" ${ro}>
-            ${['NthWeekdayOfMonth', 'DaysBeforeExpiry', 'FixedDayOfMonth'].map((k) => `<option value="${k}" ${ruleType === k ? 'selected' : ''}>${k}</option>`).join('')}
+            ${[
+              { v: 'NthWeekdayOfMonth', l: '每月第 N 個星期' },
+              { v: 'DaysBeforeExpiry', l: '到期前交易日' },
+              { v: 'FixedDayOfMonth', l: '每月固定日' },
+            ]
+              .map((o) => `<option value="${o.v}" ${ruleType === o.v ? 'selected' : ''}>${escapeHtml(o.l)}</option>`)
+              .join('')}
           </select>
         </label>
         <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>第 N 個星期</span><input id="sym-nth-n" type="number" value="${cont.nthWeekday?.nth ?? 3}" ${roText} /></label>
@@ -1111,16 +1128,32 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   }
 
   function bindUi(): void {
+    dropdownCleanup?.();
+    dropdownCleanup = bindQmDropdowns(shell!);
+
     const msg = document.getElementById('sym-msg');
 
-    document.getElementById('qm-filter-source')?.addEventListener('change', (ev) => {
-      qmSourceFilter = (ev.target as HTMLSelectElement).value as StorageSourceFilter;
-      paint();
+    shell!.querySelectorAll<HTMLButtonElement>('.owl-qm__nav-item[data-qm-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nav = btn.dataset.qmNav;
+        if (nav === 'all') {
+          qmSourceFilter = '';
+          qmCategoryFilter = '';
+        } else if (nav === 'source') {
+          const src = btn.dataset.source ?? '';
+          qmSourceFilter = src as StorageSourceFilter;
+          qmCategoryFilter = '';
+          if (!qmExpandedSources.includes(src)) {
+            qmExpandedSources = [...qmExpandedSources, src];
+          }
+        } else if (nav === 'category') {
+          qmSourceFilter = (btn.dataset.source ?? '') as StorageSourceFilter;
+          qmCategoryFilter = (btn.dataset.category ?? '') as QmCategoryFilter;
+        }
+        paint();
+      });
     });
-    document.getElementById('qm-filter-category')?.addEventListener('change', (ev) => {
-      qmCategoryFilter = (ev.target as HTMLSelectElement).value as QmCategoryFilter;
-      paint();
-    });
+
     document.getElementById('qm-find-query')?.addEventListener('input', (ev) => {
       qmFindQuery = (ev.target as HTMLInputElement).value;
       paint();
@@ -1189,7 +1222,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       selectedKey = '';
       draft = defaultSymbolDraft();
       draft.isContinuous = true;
-      draft.continuousConfig = CONTINUOUS_PRESETS[0].apply(null);
+      draft.continuousConfig = defaultNewContinuousConfig();
       draft.symbolRoot = draft.continuousConfig?.rootSymbol ?? 'TX';
       brokerSpecNote = '';
       void openEdit(undefined, 'custom-futures');
@@ -1204,7 +1237,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       void deleteSymbol(msg);
     });
 
-    document.getElementById('qm-btn-import')?.addEventListener('click', () => {
+    document.getElementById('qm-btn-import-data')?.addEventListener('click', () => {
       if (!selectedKey) return;
       void (async () => {
         await loadSelected();
@@ -1236,7 +1269,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       })();
     });
 
-    document.getElementById('qm-btn-export')?.addEventListener('click', () => {
+    document.getElementById('qm-btn-export-data')?.addEventListener('click', () => {
       const row = selectedListRow();
       if (!row) return;
       void (async () => {
@@ -1375,6 +1408,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       }
       updateCustomFuturesEncodedPreview(draft);
     });
+    bindCustomFuturesCopyButton();
 
     document.getElementById('sym-cf-symbol-root')?.addEventListener('input', () => {
       const cf = (document.getElementById('sym-cf-symbol-root') as HTMLInputElement | null)?.value ?? '';

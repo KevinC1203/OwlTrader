@@ -18,6 +18,39 @@ export const CUSTOM_FUTURES_EVENT_METRICS = [
 
 export const CUSTOM_FUTURES_BACK_ADJUSTMENT = ['None', 'AbsoluteDifference', 'Ratio'] as const;
 
+const ROLLOVER_MODE_LABELS: Record<CustomFuturesRolloverMode, string> = {
+  Time: '依時間 (Time)',
+  Event: '依量能或未平倉 (Event)',
+  Legacy: '舊版規則 (Legacy)',
+};
+
+const BACK_ADJUSTMENT_LABELS: Record<(typeof CUSTOM_FUTURES_BACK_ADJUSTMENT)[number], string> = {
+  None: '不調整',
+  AbsoluteDifference: '價差平移 (Absolute)',
+  Ratio: '比例調整 (Ratio)',
+};
+
+const EVENT_METRIC_LABELS: Record<(typeof CUSTOM_FUTURES_EVENT_METRICS)[number], string> = {
+  Volume: '成交量',
+  OpenInterest: '未平倉量',
+  OpenInterestOrVolume: '未平倉或成交量',
+  OpenInterestAndVolume: '未平倉且成交量',
+};
+
+export function defaultNewContinuousConfig(): ContinuousDto {
+  return {
+    rootSymbol: 'TX',
+    contractMonths: [3, 6, 9, 12],
+    contractMonthLetters: ['H', 'M', 'U', 'Z'],
+    contractCodePrefix: 'TXF',
+    rolloverMode: 'Time',
+    contractRankNearest: 1,
+    tradingDaysPriorToExpiration: 2,
+    offsetMonthsPrior: 0,
+    backAdjustmentMode: 'None',
+  };
+}
+
 const FORBIDDEN_ROOT = /[;:=_]/;
 
 export function validateCustomFuturesSymbolRoot(root: string | null | undefined): { ok: boolean; message: string } {
@@ -80,7 +113,7 @@ export function encodeCustomFuturesSymbolCode(symbol: SymbolDto): string {
       ? (cfg.contractMonthLetters ?? []).map((l) => l.trim().toUpperCase()).join(',')
       : resolveMonthNumbers(cfg).join(',');
   const adj = formatAdjustment(cfg.backAdjustmentMode);
-  const roll = (cfg.rolloverMode ?? 'Legacy') as CustomFuturesRolloverMode;
+  const roll = (cfg.rolloverMode ?? 'Time') as CustomFuturesRolloverMode;
   let tail = '';
   switch (roll) {
     case 'Time':
@@ -123,7 +156,7 @@ export function readCustomFuturesFieldsFromDom(
   if (!continuous) {
     return { ...base, isContinuous: false, continuousConfig: null };
   }
-  const rolloverMode = (q('sym-cf-rollover-mode') || 'Legacy') as CustomFuturesRolloverMode;
+  const rolloverMode = (q('sym-cf-rollover-mode') || 'Time') as CustomFuturesRolloverMode;
   const root = q('sym-cf-symbol-root').trim().toUpperCase() || continuous.rootSymbol || null;
   return {
     ...base,
@@ -171,7 +204,7 @@ export function renderCustomFuturesSection(options: RenderCustomFuturesOptions):
   const { draft, readOnly, storageSourceLabel, encodedFromApi, stitchWarnings, legacyRolloverHtml, downloadActionsHtml } =
     options;
   const cont = draft.continuousConfig ?? {};
-  const rolloverMode = (cont.rolloverMode ?? 'Legacy') as CustomFuturesRolloverMode;
+  const rolloverMode = (cont.rolloverMode ?? 'Time') as CustomFuturesRolloverMode;
   const selectedLetters = new Set((cont.contractMonthLetters ?? []).map((l) => l.trim().toUpperCase()));
   if (selectedLetters.size === 0 && (cont.contractMonths ?? []).length > 0) {
     for (const m of cont.contractMonths ?? []) {
@@ -203,57 +236,60 @@ export function renderCustomFuturesSection(options: RenderCustomFuturesOptions):
 
   return `
     <div class="owl-card owl-custom-futures">
-      <h2>Custom Futures（連續期貨）</h2>
+      <h2>連續期貨（Custom Futures）</h2>
       <label class="owl-check"><input id="sym-is-continuous" type="checkbox" ${draft.isContinuous ? 'checked' : ''} ${ro}/> 啟用連續期貨（合成契約）</label>
       <div id="sym-continuous-fields" class="${draft.isContinuous ? '' : 'owl-hidden'}">
         <div class="owl-grid owl-cf-identity">
-          <label class="owl-field"><span>storageSourceId</span><input id="sym-cf-storage-source" type="text" value="${escapeAttr(storageId)}" readonly /></label>
-          <label class="owl-field"><span>symbol</span><input type="text" value="${escapeAttr(draft.symbol ?? '')}" readonly /></label>
-          <label class="owl-field${rootValidation.ok ? '' : ' owl-field--error'}"><span>symbolRoot</span>
+          <label class="owl-field"><span>資料來源</span><input id="sym-cf-storage-source" type="text" value="${escapeAttr(storageId)}" readonly /></label>
+          <label class="owl-field"><span>商品代碼</span><input type="text" value="${escapeAttr(draft.symbol ?? '')}" readonly /></label>
+          <label class="owl-field${rootValidation.ok ? '' : ' owl-field--error'}"><span>根代碼 (Symbol Root)</span>
             <input id="sym-cf-symbol-root" type="text" value="${escapeAttr(draft.symbolRoot ?? cont.rootSymbol ?? '')}" ${roText} />
             ${rootValidation.ok ? '' : `<span class="owl-error owl-cf-inline-msg">${escapeHtml(rootValidation.message)}</span>`}
           </label>
         </div>
         <p class="owl-muted">來源：<strong>${escapeHtml(storageSourceLabel)}</strong></p>
-        <label class="owl-field owl-cf-encoded"><span>customFuturesSymbolCode（唯讀）</span>
-          <textarea id="sym-cf-encoded" rows="2" readonly>${escapeHtml(encoded)}</textarea>
+        <label class="owl-field owl-cf-encoded"><span>連續合約編碼 (SymbolCode，唯讀)</span>
+          <div class="owl-cf-encoded-row">
+            <input id="sym-cf-encoded" class="owl-cf-encoded-input" type="text" readonly value="${escapeAttr(encoded)}" />
+            <button type="button" class="oac-btn owl-btn-compact" id="sym-cf-copy-encoded" title="複製 SymbolCode">複製</button>
+          </div>
         </label>
         <div class="owl-grid">
-          <label class="owl-field"><span>rolloverMode</span>
+          <label class="owl-field"><span>換倉模式</span>
             <select id="sym-cf-rollover-mode" ${ro}>
-              ${CUSTOM_FUTURES_ROLLOVER_MODES.map((m) => `<option value="${m}" ${rolloverMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${CUSTOM_FUTURES_ROLLOVER_MODES.map((m) => `<option value="${m}" ${rolloverMode === m ? 'selected' : ''}>${ROLLOVER_MODE_LABELS[m]}</option>`).join('')}
             </select>
           </label>
-          <label class="owl-field"><span>contractRankNearest</span><input id="sym-cf-rank" type="number" min="1" max="99" value="${cont.contractRankNearest ?? 1}" ${roText} /></label>
-          <label class="owl-field"><span>backAdjustmentMode</span>
+          <label class="owl-field"><span>目標近月順位（1 = 近月、2 = 次近月）</span><input id="sym-cf-rank" type="number" min="1" max="99" value="${cont.contractRankNearest ?? 1}" ${roText} /></label>
+          <label class="owl-field"><span>歷史價差調整 (Back Adjustment)</span>
             <select id="sym-cf-back-adj" ${ro}>
               ${CUSTOM_FUTURES_BACK_ADJUSTMENT.map((m) => {
                 const cur = cont.backAdjustmentMode === 'Difference' ? 'AbsoluteDifference' : (cont.backAdjustmentMode ?? 'None');
-                return `<option value="${m}" ${cur === m ? 'selected' : ''}>${m}</option>`;
+                return `<option value="${m}" ${cur === m ? 'selected' : ''}>${BACK_ADJUSTMENT_LABELS[m]}</option>`;
               }).join('')}
             </select>
           </label>
         </div>
         <div class="owl-cf-month-host">
-          <span class="owl-cf-month-label">contractMonthLetters (F–Z)</span>
+          <span class="owl-cf-month-label">納入合約月份</span>
           <div id="sym-cf-month-letters" class="owl-cf-month-grid">${monthBoxes}</div>
         </div>
         <div class="owl-grid sym-cf-roll-time${rolloverMode === 'Time' ? '' : ' owl-hidden'}">
-          <label class="owl-field"><span>tradingDaysPriorToExpiration</span><input id="sym-cf-trading-days" type="number" min="0" max="99" value="${cont.tradingDaysPriorToExpiration ?? 0}" ${roText} /></label>
-          <label class="owl-field"><span>offsetMonthsPrior</span><input id="sym-cf-offset-months" type="number" min="0" max="9" value="${cont.offsetMonthsPrior ?? 0}" ${roText} /></label>
+          <label class="owl-field"><span>到期前交易日數</span><input id="sym-cf-trading-days" type="number" min="0" max="99" value="${cont.tradingDaysPriorToExpiration ?? 0}" ${roText} /></label>
+          <label class="owl-field"><span>提前月數</span><input id="sym-cf-offset-months" type="number" min="0" max="9" value="${cont.offsetMonthsPrior ?? 0}" ${roText} /></label>
         </div>
         <div class="owl-grid sym-cf-roll-event${rolloverMode === 'Event' ? '' : ' owl-hidden'}">
-          <label class="owl-field"><span>daysOfHigher</span><input id="sym-cf-days-higher" type="number" min="1" max="9" value="${cont.daysOfHigher ?? 1}" ${roText} /></label>
-          <label class="owl-field"><span>eventMetric</span>
+          <label class="owl-field"><span>連續優勢天數</span><input id="sym-cf-days-higher" type="number" min="1" max="9" value="${cont.daysOfHigher ?? 1}" ${roText} /></label>
+          <label class="owl-field"><span>量能指標</span>
             <select id="sym-cf-event-metric" ${ro}>
-              ${CUSTOM_FUTURES_EVENT_METRICS.map((m) => `<option value="${m}" ${(cont.eventMetric ?? 'Volume') === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${CUSTOM_FUTURES_EVENT_METRICS.map((m) => `<option value="${m}" ${(cont.eventMetric ?? 'Volume') === m ? 'selected' : ''}>${EVENT_METRIC_LABELS[m]}</option>`).join('')}
             </select>
           </label>
         </div>
-        <details class="sym-cf-legacy${rolloverMode === 'Legacy' ? ' sym-cf-legacy--open' : ''}" ${rolloverMode === 'Legacy' ? 'open' : ''}>
-          <summary>Legacy 換倉規則</summary>
+        <div class="sym-cf-legacy owl-card${rolloverMode === 'Legacy' ? '' : ' owl-hidden'}">
+          <h3 class="owl-cf-sub">舊版換倉規則 (Legacy)</h3>
           ${legacyRolloverHtml}
-        </details>
+        </div>
         <div class="owl-cf-stitch-warnings">
           <h3 class="owl-cf-sub">底層契約警示</h3>
           ${warningsHtml}
@@ -275,17 +311,30 @@ export function bindCustomFuturesLivePreview(onUpdate: () => void): void {
     const mode = (ev.target as HTMLSelectElement).value;
     document.querySelectorAll<HTMLElement>('.sym-cf-roll-time').forEach((n) => n.classList.toggle('owl-hidden', mode !== 'Time'));
     document.querySelectorAll<HTMLElement>('.sym-cf-roll-event').forEach((n) => n.classList.toggle('owl-hidden', mode !== 'Event'));
-    const legacy = document.querySelector<HTMLDetailsElement>('.sym-cf-legacy');
-    if (legacy) {
-      legacy.open = mode === 'Legacy';
-    }
+    document.querySelectorAll<HTMLElement>('.sym-cf-legacy').forEach((n) => n.classList.toggle('owl-hidden', mode !== 'Legacy'));
   });
 }
 
 export function updateCustomFuturesEncodedPreview(symbol: SymbolDto): void {
-  const el = document.getElementById('sym-cf-encoded') as HTMLTextAreaElement | null;
+  const el = document.getElementById('sym-cf-encoded') as HTMLInputElement | null;
   if (!el) {
     return;
   }
   el.value = encodeCustomFuturesSymbolCode(symbol);
+}
+
+export function bindCustomFuturesCopyButton(): void {
+  document.getElementById('sym-cf-copy-encoded')?.addEventListener('click', async () => {
+    const el = document.getElementById('sym-cf-encoded') as HTMLInputElement | null;
+    const text = el?.value ?? '';
+    if (!text) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      el?.select();
+      document.execCommand('copy');
+    }
+  });
 }

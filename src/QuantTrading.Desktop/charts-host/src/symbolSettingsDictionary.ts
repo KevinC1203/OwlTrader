@@ -151,7 +151,10 @@ export function renderDictionaryPanel(options: {
     .map((e) => {
       const r = e.symbolRoot ?? '';
       const sel = !isNew && r === selectedRoot;
-      return `<li><button type="button" class="owl-dictionary__item${sel ? ' is-selected' : ''}" data-dict-root="${escapeAttr(r)}">${escapeHtml(r)}<span class="owl-symbol-settings__item-sub">${escapeHtml(e.displayName ?? '')}</span></button></li>`;
+      return `<li><button type="button" class="owl-dictionary__item${sel ? ' is-selected' : ''}" data-dict-root="${escapeAttr(r)}">
+        <span class="owl-dictionary__root">${escapeHtml(r)}</span>
+        <span class="owl-dictionary__name">${escapeHtml(e.displayName ?? '')}</span>
+      </button></li>`;
     })
     .join('');
   const statusCls = statusMessage ? (statusOk ? 'owl-ok' : 'owl-error') : 'owl-muted';
@@ -186,25 +189,27 @@ export function renderDictionaryPanel(options: {
         </div>
         <div id="sym-dict-msg" class="${statusCls}">${escapeHtml(statusMessage)}</div>
       </div>
-      <div class="owl-card owl-dictionary__bulk">
-        <h2>批次 CSV 匯入商品清單</h2>
+    </div>`;
+}
+
+export function renderSymbolListImportPanel(): string {
+  return `<div class="owl-card owl-dictionary__bulk">
         <p class="owl-muted">欄位：SymbolName, DataSource, SymbolRoot, DisplayName, ExecutionSymbol（第一列可為標題）。</p>
         <label class="owl-field"><span>CSV 內容</span>
-          <textarea id="sym-bulk-csv" rows="6" placeholder="SymbolName,DataSource,SymbolRoot,DisplayName,ExecutionSymbol&#10;TXFA7,fubon,TX,臺指期貨,TXFA7"></textarea>
+          <textarea id="sym-bulk-csv" rows="10" placeholder="SymbolName,DataSource,SymbolRoot,DisplayName,ExecutionSymbol&#10;TXFA7,fubon,TX,臺指期貨,TXFA7"></textarea>
         </label>
-        <label class="owl-field"><span>預設 DataSource</span>
+        <label class="owl-field"><span>預設資料來源</span>
           <select id="sym-bulk-default">
-            <option value="custom">custom</option>
-            <option value="fubon">fubon</option>
-            <option value="taifex">taifex</option>
+            <option value="custom">自訂 (custom)</option>
+            <option value="fubon">富邦 API (fubon)</option>
+            <option value="taifex">期交所 RPT (taifex)</option>
           </select>
         </label>
         <div class="owl-actions">
           <button type="button" class="oac-btn" id="sym-bulk-import">匯入</button>
         </div>
         <div id="sym-bulk-msg" class="owl-muted"></div>
-      </div>
-    </div>`;
+      </div>`;
 }
 
 export function readDictionaryFromDom(): SymbolDictionaryEntryDto {
