@@ -412,11 +412,13 @@ public sealed class BarHistoricalLoader
         List<Bar> raw;
         if (ChartBarInterval.IsWeekly(config.Interval))
         {
-            raw = await LoadWeeklyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+            raw = await LoadWeeklyAsync(config, startInclusive, endExclusive, cancellationToken, storageSourceId)
+                .ConfigureAwait(false);
         }
         else if (string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
         {
-            raw = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+            raw = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken, storageSourceId)
+                .ConfigureAwait(false);
         }
         else
         {
@@ -485,14 +487,16 @@ public sealed class BarHistoricalLoader
         BarDataSeriesConfig config,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         var daily = await ReadBarsAsync(
             config.InstrumentId,
             BarAggregation.OneDay,
             startInclusive,
             endExclusive,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            storageSourceId).ConfigureAwait(false);
 
         if (daily.Count == 0)
         {
@@ -501,7 +505,8 @@ public sealed class BarHistoricalLoader
                 BarAggregation.OneMinute,
                 startInclusive,
                 endExclusive,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                storageSourceId).ConfigureAwait(false);
             oneMinute.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
             return BarResampler.Resample(oneMinute, 24 * 60, config.Session, _holidays).ToList();
         }
@@ -537,18 +542,21 @@ public sealed class BarHistoricalLoader
         BarDataSeriesConfig config,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         var daily = await ReadBarsAsync(
             config.InstrumentId,
             BarAggregation.OneDay,
             startInclusive,
             endExclusive,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            storageSourceId).ConfigureAwait(false);
 
         if (daily.Count == 0)
         {
-            daily = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+            daily = await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken, storageSourceId)
+                .ConfigureAwait(false);
         }
         else
         {

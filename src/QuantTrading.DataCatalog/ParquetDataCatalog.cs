@@ -99,15 +99,30 @@ public sealed class ParquetDataCatalog : IDataCatalog
                 return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, null, 0);
             }
 
-            var write = await _store.WriteBarsAsync(
-                parsed.Bars,
-                instrumentId,
-                new BarType(profile.BarType!),
-                sourceLabel,
-                profile.ProfileId,
-                request.SourceFilePath,
-                cancellationToken,
-                storageSourceId).ConfigureAwait(false);
+            var barType = new BarType(profile.BarType!);
+            ParquetWriteResult write;
+            if (string.IsNullOrEmpty(storageSourceId))
+            {
+                write = await _store.WriteBarsAsync(
+                    parsed.Bars,
+                    instrumentId,
+                    barType,
+                    sourceLabel,
+                    profile.ProfileId,
+                    request.SourceFilePath,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                write = await _store.MergeBarsAsync(
+                    parsed.Bars,
+                    instrumentId,
+                    barType,
+                    sourceLabel,
+                    cancellationToken,
+                    storageSourceId).ConfigureAwait(false);
+            }
+
             return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, write.ParquetPath, write.ManifestVersion);
         }
         else
@@ -120,14 +135,27 @@ public sealed class ParquetDataCatalog : IDataCatalog
                 return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, null, 0);
             }
 
-            var write = await _store.WriteTicksAsync(
-                parsed.Ticks,
-                instrumentId,
-                sourceLabel,
-                profile.ProfileId,
-                request.SourceFilePath,
-                cancellationToken,
-                storageSourceId).ConfigureAwait(false);
+            ParquetWriteResult write;
+            if (string.IsNullOrEmpty(storageSourceId))
+            {
+                write = await _store.WriteTicksAsync(
+                    parsed.Ticks,
+                    instrumentId,
+                    sourceLabel,
+                    profile.ProfileId,
+                    request.SourceFilePath,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                write = await _store.MergeTicksAsync(
+                    parsed.Ticks,
+                    instrumentId,
+                    sourceLabel,
+                    cancellationToken,
+                    storageSourceId).ConfigureAwait(false);
+            }
+
             return BuildResult(parsed.AcceptedRows, parsed.RejectedRows, issues, write.ParquetPath, write.ManifestVersion);
         }
     }

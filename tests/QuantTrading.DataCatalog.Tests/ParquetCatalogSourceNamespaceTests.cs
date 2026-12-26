@@ -151,6 +151,64 @@ public sealed class ParquetCatalogSourceNamespaceTests
             InstrumentsConfigPath = Path.Combine(FindRepoRoot(), "docs", "config", "instruments.taifex.json"),
         });
 
+    [Fact]
+    public async Task REQ_QuoteManager_AC08_NamespacedCsvImport_MergesWithoutWipingExisting()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var repoRoot = FindRepoRoot();
+            var profilePath = Path.Combine(
+                repoRoot,
+                "docs",
+                "config",
+                "templates",
+                "import-profiles",
+                "bar-1m-start-ns.csv.json");
+            var catalog = CreateCatalog(root);
+            var existing = MakeBar("MXFA7", new UtcNanoseconds(1_000_000_000_000L), 50m);
+            await catalog.MergeBarsAsync(
+                [existing],
+                new InstrumentId("MXFA7"),
+                new BarType("1m"),
+                "seed",
+                CancellationToken.None,
+                CatalogDataSourceIds.Fubon);
+
+            var csvPath = Path.Combine(root, "import-one.csv");
+            await File.WriteAllLinesAsync(csvPath,
+            [
+                "start_ns,open,high,low,close,volume",
+                "2000000000000,300,301,299,300,1",
+            ]);
+
+            var result = await catalog.ImportFromProfileAsync(
+                new CatalogImportRequest
+                {
+                    ProfilePath = profilePath,
+                    SourceFilePath = csvPath,
+                    InstrumentId = new InstrumentId("MXFA7"),
+                    StorageSourceId = CatalogDataSourceIds.Fubon,
+                    StorageSymbolCode = "MXFA7",
+                },
+                CancellationToken.None);
+
+            Assert.True(result.Succeeded);
+            var bars = await catalog.ReadAllBarsAsync(
+                new InstrumentId("MXFA7"),
+                new BarType("1m"),
+                CancellationToken.None,
+                CatalogDataSourceIds.Fubon);
+            Assert.Equal(2, bars.Count);
+            Assert.Contains(bars, b => b.Close.Value == 50m);
+            Assert.Contains(bars, b => b.Close.Value == 300m);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
