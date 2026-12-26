@@ -3,9 +3,18 @@ import {
   SYMBOL_SEARCH_SOURCE_OPTIONS,
   buildSymbolSearchQueryParams,
   formatSymbolSearchHitSecondary,
+  mappedSourceBadgeLabels,
   type SymbolSearchSource,
   type SymbolSearchMatch,
 } from './symbolSettingsSearch';
+import {
+  MAPPING_SAVED_MESSAGE,
+  PRESET_APPLIED_SAVED_MESSAGE,
+  addDataSourceRow,
+  applyPresetAndNormalize,
+  resolveActiveSymbolCode,
+  saveMappingAndNormalize,
+} from './symbolSettingsSourceMappingActions';
 import {
   applyTaiwanFuturesPreset,
   emptySourceMappingDraft,
@@ -450,7 +459,10 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       .map((row) => {
         const code = row.symbol ?? '';
         const sub = formatSymbolSearchHitSecondary(row);
-        return `<li><button type="button" class="owl-symbol-settings__search-hit" data-search-sym="${escapeAttr(code)}">${escapeHtml(code)} <span class="owl-symbol-settings__item-sub">${escapeHtml(sub)}</span></button></li>`;
+        const mapBadges = mappedSourceBadgeLabels(row)
+          .map((label) => `<span class="owl-symbol-settings__badge owl-symbol-settings__badge--map">${escapeHtml(label)}</span>`)
+          .join(' ');
+        return `<li><button type="button" class="owl-symbol-settings__search-hit" data-search-sym="${escapeAttr(code)}">${escapeHtml(code)} ${mapBadges}<span class="owl-symbol-settings__item-sub">${escapeHtml(sub)}</span></button></li>`;
       })
       .join('');
     host.querySelectorAll<HTMLButtonElement>('[data-search-sym]').forEach((btn) => {
@@ -812,6 +824,14 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     return rows;
   }
 
+  const activeSymbolCode = (): string =>
+    resolveActiveSymbolCode({
+      draftSymbol: draft.symbol,
+      selectedKey,
+      isNew,
+      domSymbol: collectFromDom().symbol,
+    });
+
   function bindUi(): void {
     const msg = document.getElementById('sym-msg');
     document.getElementById('sym-filter')?.addEventListener('input', (ev) => {
@@ -970,15 +990,8 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       });
     });
     document.getElementById('sym-src-ds-add')?.addEventListener('click', () => {
-      const current = readSourceMappingFromDom();
-      const list = [...(current.dataSources ?? [])];
-      list.push({
-        priority: list.length + 1,
-        sourceType: 'LocalTaifexRpt',
-        symbolCode: symCode,
-        enabled: true,
-      });
-      sourceMappingDraft = { ...current, dataSources: list };
+      const sym = activeSymbolCode();
+      sourceMappingDraft = addDataSourceRow(readSourceMappingFromDom(), sym);
       paint();
     });
     document.querySelectorAll<HTMLButtonElement>('[data-ds-remove]').forEach((btn) => {
@@ -1023,15 +1036,14 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       });
     });
     document.getElementById('sym-src-preset')?.addEventListener('click', () => {
-      const sym = symCode?.trim();
+      const sym = activeSymbolCode();
       const srcMsg = document.getElementById('sym-src-msg');
       if (!sym) return;
       void (async () => {
         try {
-          const result = await applyTaiwanFuturesPreset(sym);
-          sourceMappingDraft = normalizeSourceMapping(result.mapping);
+          sourceMappingDraft = await applyPresetAndNormalize(sym);
           if (srcMsg) {
-            srcMsg.textContent = '已套用台灣期貨預設對照（尚未儲存則請按「儲存來源映射」）。';
+            srcMsg.textContent = PRESET_APPLIED_SAVED_MESSAGE;
             srcMsg.className = 'owl-muted';
           }
           void runApiSymbolSearch(apiSearchQuery);
@@ -1045,19 +1057,19 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       })();
     });
     document.getElementById('sym-src-save')?.addEventListener('click', () => {
-      const sym = symCode?.trim();
+      const sym = activeSymbolCode();
       const srcMsg = document.getElementById('sym-src-msg');
       if (!sym) return;
       void (async () => {
         try {
           const body = readSourceMappingFromDom();
-          await saveSourceMapping(sym, body);
-          sourceMappingDraft = normalizeSourceMapping(body);
+          sourceMappingDraft = await saveMappingAndNormalize(sym, body);
           if (srcMsg) {
-            srcMsg.textContent = '來源映射已儲存，商品搜尋與圖表將使用新對照。';
+            srcMsg.textContent = MAPPING_SAVED_MESSAGE;
             srcMsg.className = 'owl-muted';
           }
           void runApiSymbolSearch(apiSearchQuery);
+          paint();
         } catch (err) {
           if (srcMsg) {
             srcMsg.textContent = String(err);

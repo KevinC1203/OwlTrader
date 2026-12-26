@@ -75,7 +75,8 @@ export function renderSourceMappingPanel(mapping: SourceMappingDto, readOnly: bo
   return `
     <div class="owl-card owl-source-mapping">
       <h2>來源映射 · ${escapeHtml(symbol)}</h2>
-      <p class="owl-muted">將期交所、富邦與本機資料代碼對應到同一個內部商品（${escapeHtml(symbol)}），並設定歷史資料合併與下單代碼。</p>
+      <p class="owl-muted">對照 TAIFEX／富邦／本機代碼，合併歷史資料並設定下單代碼。</p>
+      <div class="owl-source-mapping__scroll">
       <h3 class="owl-source-mapping__sub">外部代碼對照</h3>
       <table class="owl-table owl-source-mapping-table">
         <thead><tr><th>來源</th><th>外部代碼</th><th>備註</th><th></th></tr></thead>
@@ -101,6 +102,7 @@ export function renderSourceMappingPanel(mapping: SourceMappingDto, readOnly: bo
         <tbody id="sym-src-exec-body">${execRows || `<tr><td colspan="4" class="owl-muted">尚無對應</td></tr>`}</tbody>
       </table>
       <div class="owl-actions">${readOnly ? '' : '<button type="button" class="oac-btn" id="sym-src-exec-add">+ 新增對應</button>'}</div>
+      </div>
 
       <div class="owl-actions owl-source-mapping__footer">
         <button type="button" class="oac-btn" id="sym-src-preset" ${!symbol || readOnly ? 'disabled' : ''}>套用台灣期貨預設對照</button>

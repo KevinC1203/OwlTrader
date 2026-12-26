@@ -6,6 +6,7 @@ export type SymbolSearchMatch = {
   source?: string | null;
   sourceLabel?: string | null;
   resolvedSymbol?: string | null;
+  mappedSources?: string[] | null;
 };
 
 export const SYMBOL_SEARCH_SOURCE_OPTIONS = [
@@ -56,4 +57,9 @@ export function formatSymbolSearchHitSecondary(row: SymbolSearchMatch): string {
   const tag = formatSymbolSearchSourceLabel(row.source, row.sourceLabel);
   const parts = [name, ex, tag].filter((p) => p.length > 0);
   return parts.join(' · ');
+}
+
+export function mappedSourceBadgeLabels(row: SymbolSearchMatch): string[] {
+  const labels = row.mappedSources ?? [];
+  return labels.filter((label) => (label?.trim().length ?? 0) > 0).map((label) => label.trim());
 }
