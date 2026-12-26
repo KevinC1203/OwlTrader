@@ -138,21 +138,23 @@ public static partial class QuoteManagerSymbolParser
             return null;
         }
 
-        var yearMatch = YearSuffixPattern().Match(core);
-        if (!yearMatch.Success)
+        if (core.All(char.IsDigit))
         {
             return null;
         }
 
-        var yearToken = yearMatch.Groups["year"].Value;
-        var head = core[..^yearToken.Length];
-        if (head.Length < 2)
+        if (!TryExtractTrailingYearToken(core, out var yearToken, out var head))
         {
             return null;
         }
 
         var monthToken = head[^1].ToString();
         var root = head[..^1];
+        if (string.IsNullOrEmpty(root) || !root.Any(char.IsLetter))
+        {
+            return null;
+        }
+
         var scheme = ResolveScheme(options, root);
         if (!TryResolveMonth(monthToken, scheme, out var month))
         {
@@ -302,21 +304,6 @@ public static partial class QuoteManagerSymbolParser
             return false;
         }
 
-        if (format == FuturesYearFormat.FourDigit && token.Length != 4)
-        {
-            return false;
-        }
-
-        if (format == FuturesYearFormat.TwoDigit && token.Length != 2)
-        {
-            return false;
-        }
-
-        if (format == FuturesYearFormat.OneDigit && token.Length != 1)
-        {
-            return false;
-        }
-
         year = token.Length switch
         {
             4 => parsed,
@@ -325,6 +312,32 @@ public static partial class QuoteManagerSymbolParser
             _ => 0,
         };
         return year >= 1990 && year <= 2099;
+    }
+
+    /// <summary>Prefer 4-digit years (ESZ2026) before 1-digit broker codes (MXFA7).</summary>
+    private static bool TryExtractTrailingYearToken(string core, out string yearToken, out string head)
+    {
+        yearToken = string.Empty;
+        head = string.Empty;
+        foreach (var length in new[] { 4, 2, 1 })
+        {
+            if (core.Length < length + 2)
+            {
+                continue;
+            }
+
+            var candidate = core[^length..];
+            if (!candidate.All(char.IsDigit))
+            {
+                continue;
+            }
+
+            yearToken = candidate;
+            head = core[..^length];
+            return true;
+        }
+
+        return false;
     }
 
     public static ParseResult ParseForDictionary(
@@ -372,6 +385,4 @@ public static partial class QuoteManagerSymbolParser
     [GeneratedRegex(@"(?<suffix>(?:[/-][A-Z0-9]{2,}))$", RegexOptions.CultureInvariant)]
     private static partial Regex SuffixPattern();
 
-    [GeneratedRegex(@"(?<year>\d{1,4})$", RegexOptions.CultureInvariant)]
-    private static partial Regex YearSuffixPattern();
 }
