@@ -30,7 +30,10 @@ public sealed class ChartReadService
             holidays,
             symbolSettings is null ? null : symbolSettings.TryGet,
             symbolSettings?.CreateContinuousResolver(),
-            symbolSettings?.CreateCanonicalMapper());
+            symbolSettings?.CreateCanonicalMapper(),
+            symbolSettings is null
+                ? null
+                : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }

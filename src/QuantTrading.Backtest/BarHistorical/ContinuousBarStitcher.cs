@@ -123,7 +123,11 @@ public sealed class ContinuousBarStitcher
     {
         foreach (var candidate in CandidateInstrumentIds(segment, rootSymbol))
         {
-            var segmentConfig = config with { InstrumentId = candidate };
+            var segmentConfig = config with
+            {
+                InstrumentId = candidate,
+                SegmentExpiryYyyyMm = segment.ExpiryYyyyMm,
+            };
             var bars = (await loadOutright(
                     segmentConfig,
                     loadStartInclusive,

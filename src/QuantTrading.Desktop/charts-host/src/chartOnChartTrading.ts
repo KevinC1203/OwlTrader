@@ -304,8 +304,9 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
         const side = net > 0 ? 'SELL' : 'BUY';
         const qty = Math.abs(net);
         try {
+          const execSymbol = (pos as { executionSymbol?: string } | undefined)?.executionSymbol;
           await orderFeed.place({
-            symbol: pos?.symbol ?? opts.getSymbol(),
+            symbol: execSymbol ?? opts.getSymbol(),
             exchange: opts.getExchange(),
             side,
             type: 'MARKET',
@@ -393,8 +394,8 @@ export function mountChartOnChartTrading(opts: ChartOnChartTradingOptions): Char
       const exchange = opts.getExchange();
       const scoped = filterSnapshotForSymbol(snapshot, symbol);
       tradeController.reconcile(
-        toTradeTierOrders(scoped.orders, exchange),
-        toTradeTierPositions(scoped.positions, exchange),
+        toTradeTierOrders(scoped.orders, exchange, symbol),
+        toTradeTierPositions(scoped.positions, exchange, symbol),
         { symbol, exchange },
       );
       const ltp = lastDepth?.ltp ?? lastLtp;

@@ -326,12 +326,17 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             var snapshot = await _trade
                 .GetSnapshotAsync(new QuantTrading.Domain.AccountId(accountId), ct)
                 .ConfigureAwait(false);
+            var chartSymbol = http.Request.Query["chartSymbol"].ToString();
+            var symbolScope = string.IsNullOrWhiteSpace(chartSymbol) || _symbolSettings is null
+                ? null
+                : ChartSymbolScopeHelper.TryBuildScope(_symbolSettings, chartSymbol, DateTimeOffset.UtcNow);
             return WriteJson(new
             {
                 orders = snapshot.Orders,
                 positions = snapshot.Positions,
                 fills = snapshot.Fills,
                 syncWarning = snapshot.SyncWarning,
+                symbolScope,
             });
         });
 

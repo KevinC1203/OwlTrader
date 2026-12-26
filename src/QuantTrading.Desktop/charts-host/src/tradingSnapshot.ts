@@ -4,6 +4,13 @@ export interface TradingSnapshot {
   positions: readonly ChartPositionRow[];
   fills: readonly ChartFillRow[];
   syncWarning?: string | null;
+  symbolScope?: ChartSymbolScope | null;
+}
+
+export interface ChartSymbolScope {
+  chartSymbol: string;
+  aliases: readonly string[];
+  executableSymbol?: string | null;
 }
 
 export interface ChartOrderRow {

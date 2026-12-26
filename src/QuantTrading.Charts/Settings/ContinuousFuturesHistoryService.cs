@@ -173,7 +173,10 @@ public static class ContinuousFuturesHistoryService
                 holidays,
                 _ => symbol,
                 resolver,
-                symbolSettings?.CreateCanonicalMapper());
+                symbolSettings?.CreateCanonicalMapper(),
+                symbolSettings is null
+                    ? null
+                    : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
             var bars = await loader.LoadAsync(
                 new BarDataSeriesConfig(symbol.Symbol, request.Kind == "1d" ? "1d" : "1m", request.Session!),
                 rangeStart,

@@ -47,7 +47,10 @@ public sealed class ChartStrategyService
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
             _symbolSettings?.CreateContinuousResolver(),
-            _symbolSettings?.CreateCanonicalMapper());
+            _symbolSettings?.CreateCanonicalMapper(),
+            _symbolSettings is null
+                ? null
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
     }
 
     public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>

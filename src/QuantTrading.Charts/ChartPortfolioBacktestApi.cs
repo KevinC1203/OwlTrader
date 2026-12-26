@@ -40,7 +40,10 @@ public sealed class ChartPortfolioBacktestService
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
             _symbolSettings?.CreateContinuousResolver(),
-            _symbolSettings?.CreateCanonicalMapper());
+            _symbolSettings?.CreateCanonicalMapper(),
+            _symbolSettings is null
+                ? null
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
         var service = new PortfolioBacktestService(
             loader,
             (id, parameters) => _catalog.Create(id, new Dictionary<string, string>(parameters, StringComparer.Ordinal)));

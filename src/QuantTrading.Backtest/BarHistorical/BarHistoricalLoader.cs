@@ -8,7 +8,8 @@ using QuantTrading.TradingCalendar;
 public sealed record BarDataSeriesConfig(
     string InstrumentId,
     string Interval,
-    string Session);
+    string Session,
+    string? SegmentExpiryYyyyMm = null);
 
 public sealed class BarHistoricalLoader
 {
@@ -17,18 +18,21 @@ public sealed class BarHistoricalLoader
     private readonly Func<string, SymbolDefinition?>? _symbolLookup;
     private readonly ContinuousBarStitcher? _continuousStitcher;
     private readonly ICanonicalSymbolMapper? _canonicalMapper;
+    private readonly Func<string, DateTimeOffset, string?>? _resolveFrontMonthOutright;
 
     public BarHistoricalLoader(
         IDataCatalog catalog,
         TradingCalendar.TaifexHolidayCalendar? holidays = null,
         Func<string, SymbolDefinition?>? symbolLookup = null,
         SymbolContinuousContractResolver? continuousResolver = null,
-        ICanonicalSymbolMapper? canonicalMapper = null)
+        ICanonicalSymbolMapper? canonicalMapper = null,
+        Func<string, DateTimeOffset, string?>? resolveFrontMonthOutright = null)
     {
         _catalog = catalog;
         _holidays = holidays;
         _symbolLookup = symbolLookup;
         _canonicalMapper = canonicalMapper;
+        _resolveFrontMonthOutright = resolveFrontMonthOutright;
         _continuousStitcher = continuousResolver is null
             ? null
             : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
@@ -69,13 +73,15 @@ public sealed class BarHistoricalLoader
                     intervalMinutes,
                     ct)
                 .ConfigureAwait(false);
-            if (merged is not null)
+            if (merged is { Count: > 0 })
             {
                 return merged;
             }
 
             return await LoadOutrightAsync(
                     seriesConfig,
+                    canonicalInstrumentId,
+                    canonicalDef,
                     ResolveOutrightSymbolDefinition(seriesConfig.InstrumentId, canonicalInstrumentId, canonicalDef),
                     start,
                     end,
@@ -114,13 +120,15 @@ public sealed class BarHistoricalLoader
                 intervalMinutes,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (multiSource is not null)
+        if (multiSource is { Count: > 0 })
         {
             return multiSource;
         }
 
         return await LoadOutrightAsync(
                 config,
+                canonicalInstrumentId,
+                symbolDef,
                 symbolDef,
                 startInclusive,
                 endExclusive,
@@ -153,10 +161,12 @@ public sealed class BarHistoricalLoader
         if (enabled.Count == 1)
         {
             var only = enabled[0];
-            var seriesConfig = config with { InstrumentId = only.SymbolCode };
-            var bars = await LoadOutrightAsync(
-                    seriesConfig,
-                    _symbolLookup?.Invoke(only.SymbolCode),
+            var bars = await LoadSingleSourceWithCandidatesAsync(
+                    config,
+                    canonicalInstrumentId,
+                    canonicalDef,
+                    only,
+                    mapping,
                     startInclusive,
                     endExclusive,
                     maxBars,
@@ -169,10 +179,12 @@ public sealed class BarHistoricalLoader
         var series = new List<IReadOnlyList<Bar>>();
         foreach (var source in enabled)
         {
-            var seriesConfig = config with { InstrumentId = source.SymbolCode };
-            var bars = await LoadOutrightAsync(
-                    seriesConfig,
-                    _symbolLookup?.Invoke(source.SymbolCode),
+            var bars = await LoadSingleSourceWithCandidatesAsync(
+                    config,
+                    canonicalInstrumentId,
+                    canonicalDef,
+                    source,
+                    mapping,
                     startInclusive,
                     endExclusive,
                     maxBars,
@@ -242,6 +254,12 @@ public sealed class BarHistoricalLoader
                 return true;
             }
 
+            if (!string.IsNullOrWhiteSpace(root)
+                && BarStorageInstrumentResolver.IsInstrumentUnderContinuousRoot(requestInstrumentId, root, canonicalDef))
+            {
+                return true;
+            }
+
             return false;
         }
 
@@ -254,7 +272,120 @@ public sealed class BarHistoricalLoader
         return !string.Equals(only.SymbolCode, canonicalInstrumentId, StringComparison.OrdinalIgnoreCase);
     }
 
+    private async Task<IReadOnlyList<Bar>> LoadSingleSourceWithCandidatesAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        SymbolDataSourceEntry source,
+        SymbolSourceMapping mapping,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        var asOf = DateTimeOffset.FromUnixTimeMilliseconds(startInclusive.Value / 1_000_000L);
+        var candidates = BarStorageInstrumentResolver.GetReadCandidates(
+            canonicalInstrumentId,
+            canonicalDef,
+            source,
+            mapping,
+            config.SegmentExpiryYyyyMm,
+            asOf,
+            _resolveFrontMonthOutright);
+
+        foreach (var candidate in candidates)
+        {
+            var seriesConfig = config with { InstrumentId = candidate };
+            var bars = await LoadOutrightExactInstrumentAsync(
+                    seriesConfig,
+                    _symbolLookup?.Invoke(candidate),
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (bars.Count > 0)
+            {
+                return bars;
+            }
+        }
+
+        return [];
+    }
+
     private async Task<IReadOnlyList<Bar>> LoadOutrightAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        config = ResolveContinuousDataInstrument(config, symbolDef);
+        List<Bar> raw;
+        if (ChartBarInterval.IsWeekly(config.Interval))
+        {
+            raw = ShouldUseStorageCandidateExpansion(canonicalInstrumentId, config.InstrumentId)
+                ? await LoadWeeklyWithCandidatesAsync(
+                    config,
+                    canonicalInstrumentId,
+                    canonicalDef,
+                    startInclusive,
+                    endExclusive,
+                    cancellationToken).ConfigureAwait(false)
+                : await LoadWeeklyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+        }
+        else if (string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = ShouldUseStorageCandidateExpansion(canonicalInstrumentId, config.InstrumentId)
+                ? await LoadDailyWithCandidatesAsync(
+                    config,
+                    canonicalInstrumentId,
+                    canonicalDef,
+                    symbolDef,
+                    startInclusive,
+                    endExclusive,
+                    cancellationToken).ConfigureAwait(false)
+                : await LoadDailyAsync(config, startInclusive, endExclusive, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            raw = await ReadMinuteBarsWithFallbackCandidatesAsync(
+                config,
+                canonicalInstrumentId,
+                canonicalDef,
+                symbolDef,
+                startInclusive,
+                endExclusive,
+                cancellationToken).ConfigureAwait(false);
+
+            raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+
+            if (ChartBarInterval.RequiresResample(config.Interval))
+            {
+                raw = BarResampler.Resample(raw, intervalMinutes, config.Session, _holidays).ToList();
+                raw = ApplySessionFilter(raw, config, symbolDef);
+            }
+            else
+            {
+                raw = ApplySessionFilter(raw, config, symbolDef);
+            }
+        }
+
+        if (maxBars is > 0 && raw.Count > maxBars.Value)
+        {
+            raw = raw.Skip(raw.Count - maxBars.Value).ToList();
+        }
+
+        return raw;
+    }
+
+    private async Task<IReadOnlyList<Bar>> LoadOutrightExactInstrumentAsync(
         BarDataSeriesConfig config,
         SymbolDefinition? symbolDef,
         UtcNanoseconds startInclusive,
@@ -276,20 +407,8 @@ public sealed class BarHistoricalLoader
         else
         {
             var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
-            var query = new BarQuery
-            {
-                InstrumentId = new InstrumentId(config.InstrumentId),
-                BarType = storageType,
-                StartInclusive = startInclusive,
-                EndExclusive = endExclusive,
-            };
-
-            raw = [];
-            await foreach (var bar in _catalog.ReadBarsAsync(query, cancellationToken).ConfigureAwait(false))
-            {
-                raw.Add(bar);
-            }
-
+            raw = await ReadBarsAsync(config.InstrumentId, storageType, startInclusive, endExclusive, cancellationToken)
+                .ConfigureAwait(false);
             raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
 
             if (ChartBarInterval.RequiresResample(config.Interval))
@@ -309,6 +428,42 @@ public sealed class BarHistoricalLoader
         }
 
         return raw;
+    }
+
+    private async Task<List<Bar>> LoadDailyWithCandidatesAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var daily = await LoadBarsWithStorageCandidatesAsync(
+            config,
+            canonicalInstrumentId,
+            canonicalDef,
+            BarAggregation.OneDay,
+            startInclusive,
+            endExclusive,
+            cancellationToken).ConfigureAwait(false);
+
+        if (daily.Count == 0)
+        {
+            var oneMinute = await ReadMinuteBarsWithFallbackCandidatesAsync(
+                config,
+                canonicalInstrumentId,
+                canonicalDef,
+                symbolDef,
+                startInclusive,
+                endExclusive,
+                cancellationToken).ConfigureAwait(false);
+            oneMinute.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+            return BarResampler.Resample(oneMinute, 24 * 60, config.Session, _holidays).ToList();
+        }
+
+        daily.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
+        return daily;
     }
 
     private async Task<List<Bar>> LoadDailyAsync(
@@ -338,6 +493,29 @@ public sealed class BarHistoricalLoader
 
         daily.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
         return daily;
+    }
+
+    private async Task<List<Bar>> LoadWeeklyWithCandidatesAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var daily = await LoadDailyWithCandidatesAsync(
+            config,
+            canonicalInstrumentId,
+            canonicalDef,
+            _symbolLookup?.Invoke(config.InstrumentId),
+            startInclusive,
+            endExclusive,
+            cancellationToken).ConfigureAwait(false);
+
+        var weekly = BarWeeklyResampler.Aggregate(daily);
+        return weekly
+            .Where(b => b.StartTimestamp.Value < endExclusive.Value && b.EndTimestamp.Value > startInclusive.Value)
+            .ToList();
     }
 
     private async Task<List<Bar>> LoadWeeklyAsync(
@@ -390,6 +568,137 @@ public sealed class BarHistoricalLoader
         }
 
         return bars;
+    }
+
+    private async Task<List<Bar>> ReadMinuteBarsWithFallbackCandidatesAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
+        if (_canonicalMapper is null || !ShouldUseStorageCandidateExpansion(canonicalInstrumentId, config.InstrumentId))
+        {
+            return await ReadBarsAsync(config.InstrumentId, storageType, startInclusive, endExclusive, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var mapping = _canonicalMapper.GetEffectiveMapping(canonicalInstrumentId);
+        var enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
+        if (enabled.Count == 0)
+        {
+            return await ReadBarsAsync(config.InstrumentId, storageType, startInclusive, endExclusive, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var asOf = DateTimeOffset.FromUnixTimeMilliseconds(startInclusive.Value / 1_000_000L);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in enabled)
+        {
+            var candidates = BarStorageInstrumentResolver.GetReadCandidates(
+                canonicalInstrumentId,
+                canonicalDef,
+                source,
+                mapping,
+                config.SegmentExpiryYyyyMm,
+                asOf,
+                _resolveFrontMonthOutright);
+            foreach (var candidate in candidates)
+            {
+                if (!seen.Add(candidate))
+                {
+                    continue;
+                }
+
+                var bars = await ReadBarsAsync(candidate, storageType, startInclusive, endExclusive, cancellationToken)
+                    .ConfigureAwait(false);
+                if (bars.Count > 0)
+                {
+                    return bars;
+                }
+            }
+        }
+
+        return await ReadBarsAsync(config.InstrumentId, storageType, startInclusive, endExclusive, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<List<Bar>> LoadBarsWithStorageCandidatesAsync(
+        BarDataSeriesConfig config,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        BarType barType,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        CancellationToken cancellationToken)
+    {
+        if (_canonicalMapper is null || !ShouldUseStorageCandidateExpansion(canonicalInstrumentId, config.InstrumentId))
+        {
+            return await ReadBarsAsync(config.InstrumentId, barType, startInclusive, endExclusive, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var mapping = _canonicalMapper.GetEffectiveMapping(canonicalInstrumentId);
+        var enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
+        if (enabled.Count == 0)
+        {
+            return await ReadBarsAsync(config.InstrumentId, barType, startInclusive, endExclusive, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var asOf = DateTimeOffset.FromUnixTimeMilliseconds(startInclusive.Value / 1_000_000L);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in enabled)
+        {
+            var candidates = BarStorageInstrumentResolver.GetReadCandidates(
+                canonicalInstrumentId,
+                canonicalDef,
+                source,
+                mapping,
+                config.SegmentExpiryYyyyMm,
+                asOf,
+                _resolveFrontMonthOutright);
+            foreach (var candidate in candidates)
+            {
+                if (!seen.Add(candidate))
+                {
+                    continue;
+                }
+
+                var bars = await ReadBarsAsync(candidate, barType, startInclusive, endExclusive, cancellationToken)
+                    .ConfigureAwait(false);
+                if (bars.Count > 0)
+                {
+                    return bars;
+                }
+            }
+        }
+
+        return await ReadBarsAsync(config.InstrumentId, barType, startInclusive, endExclusive, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static bool ShouldUseStorageCandidateExpansion(string canonicalInstrumentId, string requestInstrumentId)
+    {
+        if (!string.Equals(canonicalInstrumentId, requestInstrumentId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (requestInstrumentId.Contains('-', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (BarStorageInstrumentResolver.IsBrokerMonthContract(requestInstrumentId))
+        {
+            return false;
+        }
+
+        return !requestInstrumentId.All(char.IsDigit);
     }
 
     private static BarDataSeriesConfig ResolveContinuousDataInstrument(
