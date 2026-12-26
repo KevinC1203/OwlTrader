@@ -12,6 +12,7 @@ public sealed class ChartReadService
     private readonly BarHistoricalLoader _barLoader;
     private readonly Func<string, string, long, long, string?, CancellationToken, Task>? _ensureHistory;
     private readonly Func<string, IReadOnlyList<ChartSymbolEntry>>? _extraSearch;
+    private readonly IDataCatalog _catalog;
     private readonly Settings.SymbolSettingsStore? _symbolSettings;
 
     public ChartReadService(
@@ -23,17 +24,19 @@ public sealed class ChartReadService
         Settings.SymbolSettingsStore? symbolSettings = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
+        _catalog = catalog;
         _instruments = instruments ?? throw new ArgumentNullException(nameof(instruments));
         _symbolSettings = symbolSettings;
         _barLoader = new BarHistoricalLoader(
             catalog,
             holidays,
             symbolSettings is null ? null : symbolSettings.TryGet,
-            symbolSettings?.CreateContinuousResolver(),
+            symbolSettings?.CreateContinuousResolver(catalog),
             symbolSettings?.CreateCanonicalMapper(),
             symbolSettings is null
                 ? null
-                : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            symbolSettings is null ? null : symbolSettings.TryResolveBarStorageSlot);
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }
@@ -218,7 +221,7 @@ public sealed class ChartReadService
 
         try
         {
-            var resolution = _symbolSettings.CreateContinuousResolver()
+            var resolution = _symbolSettings.CreateContinuousResolver(_catalog)
                 .ResolveActiveContract(def, DateTimeOffset.UtcNow);
             var hint = $"{resolution.RolloverTradingDay:yyyy-MM-dd} {resolution.RolloverTime:HH:mm}";
             return (true, resolution.BrokerMarketDataSymbol ?? resolution.OutrightInstrumentId, hint);

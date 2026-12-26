@@ -127,6 +127,21 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
             return null;
         }
 
+        var value = instrumentId.Value;
+        var dash = value.IndexOf('-', StringComparison.Ordinal);
+        if (dash > 0 && dash < value.Length - 1)
+        {
+            var expiryYyyyMm = value[(dash + 1)..];
+            if (expiryYyyyMm.Length == 6 && expiryYyyyMm.All(char.IsDigit))
+            {
+                var prefix = rules.BrokerMarketDataSymbol ?? rules.BrokerOrderSymbol;
+                if (!string.IsNullOrWhiteSpace(prefix))
+                {
+                    return TaifexBrokerContractCodec.FormatMarketDataSymbol(prefix, expiryYyyyMm);
+                }
+            }
+        }
+
         return rules.BrokerMarketDataSymbol ?? rules.BrokerOrderSymbol;
     }
 

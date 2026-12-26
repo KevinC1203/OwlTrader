@@ -2,6 +2,7 @@ namespace QuantTrading.TradingCalendar;
 
 using System.Globalization;
 using System.Text.RegularExpressions;
+using QuantTrading.Domain;
 
 /// <summary>
 /// MultiCharts QuoteManager-style symbol root and contract month/year parsing.
@@ -15,7 +16,24 @@ public static partial class QuoteManagerSymbolParser
         int? ExpiryMonth,
         string? Suffix);
 
-    private static readonly Dictionary<char, int> LetterMonth = new()
+    public sealed class QuoteManagerSymbolParseOptions
+    {
+        public int ReferenceYear { get; init; }
+
+        public FuturesMonthCodeScheme MonthScheme { get; init; } = FuturesMonthCodeScheme.Auto;
+
+        public string? SymbolRootHint { get; init; }
+
+        public string? Exchange { get; init; }
+
+        public string? StorageSourceId { get; init; }
+
+        public FuturesYearFormat YearFormat { get; init; } = FuturesYearFormat.Auto;
+
+        public SymbolDictionaryEntry? DictionaryEntry { get; init; }
+    }
+
+    private static readonly Dictionary<char, int> CmeLetterMonth = new()
     {
         ['F'] = 1,
         ['G'] = 2,
@@ -31,24 +49,28 @@ public static partial class QuoteManagerSymbolParser
         ['Z'] = 12,
     };
 
-    private static readonly Dictionary<string, int> AbbrevMonth = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<char, int> TaifexLetterMonth = new()
     {
-        ["JAN"] = 1,
-        ["FEB"] = 2,
-        ["MAR"] = 3,
-        ["APR"] = 4,
-        ["MAY"] = 5,
-        ["JUN"] = 6,
-        ["JUL"] = 7,
-        ["AUG"] = 8,
-        ["SEP"] = 9,
-        ["OCT"] = 10,
-        ["NOV"] = 11,
-        ["DEC"] = 12,
+        ['A'] = 1,
+        ['B'] = 2,
+        ['C'] = 3,
+        ['D'] = 4,
+        ['E'] = 5,
+        ['F'] = 6,
+        ['G'] = 7,
+        ['H'] = 8,
+        ['I'] = 9,
+        ['J'] = 10,
+        ['K'] = 11,
+        ['L'] = 12,
     };
 
-    public static ParseResult Parse(string symbolName, int referenceYear = 0)
+    public static ParseResult Parse(string symbolName, int referenceYear = 0) =>
+        Parse(symbolName, new QuoteManagerSymbolParseOptions { ReferenceYear = referenceYear });
+
+    public static ParseResult Parse(string symbolName, QuoteManagerSymbolParseOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(symbolName))
         {
             throw new ArgumentException("Symbol name is required.", nameof(symbolName));
@@ -60,7 +82,7 @@ public static partial class QuoteManagerSymbolParser
             raw = raw[1..];
         }
 
-        var dashYyyymm = TryParseRootDashYyyymm(raw);
+        var dashYyyymm = TryParseRootSeparatorYyyymm(raw);
         if (dashYyyymm is not null)
         {
             return dashYyyymm;
@@ -68,14 +90,14 @@ public static partial class QuoteManagerSymbolParser
 
         if (!raw.Contains(' ', StringComparison.Ordinal))
         {
-            var tight = TryParseConcatenatedContract(raw, referenceYear);
+            var tight = TryParseConcatenatedContract(raw, options);
             if (tight is not null)
             {
                 return tight;
             }
         }
 
-        var template = TryParseTemplate(raw, referenceYear);
+        var template = TryParseTemplate(raw, options);
         if (template is not null)
         {
             return template;
@@ -84,7 +106,7 @@ public static partial class QuoteManagerSymbolParser
         return new ParseResult(raw, IsFuturesContract: false, null, null, null);
     }
 
-    private static ParseResult? TryParseConcatenatedContract(string raw, int referenceYear)
+    private static ParseResult? TryParseConcatenatedContract(string raw, QuoteManagerSymbolParseOptions options)
     {
         var suffix = string.Empty;
         var core = raw;
@@ -100,27 +122,61 @@ public static partial class QuoteManagerSymbolParser
             return null;
         }
 
-        var yearMatch = YearSuffixPattern().Match(core);
-        if (!yearMatch.Success)
+        if (core.All(char.IsDigit))
         {
             return null;
         }
 
-        var yearToken = yearMatch.Groups["year"].Value;
-        var head = core[..^yearToken.Length];
-        if (head.Length < 2)
+        var compact = core.Replace("_", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal);
+        if (compact.Length != core.Length)
+        {
+            var fromSeparators = TryParseConcatenatedCompact(compact, options, suffix);
+            if (fromSeparators is not null)
+            {
+                return fromSeparators;
+            }
+        }
+
+        var yearFirst = TryParseRootSuffixYyyymm(compact);
+        if (yearFirst is not null)
+        {
+            return yearFirst with { Suffix = string.IsNullOrEmpty(suffix) ? null : suffix };
+        }
+
+        return TryParseConcatenatedCompact(compact, options, suffix);
+    }
+
+    private static ParseResult? TryParseConcatenatedCompact(
+        string compact,
+        QuoteManagerSymbolParseOptions options,
+        string suffix)
+    {
+        if (compact.Length < 3 || compact.All(char.IsDigit))
+        {
+            return null;
+        }
+
+        if (!TryExtractTrailingYearToken(compact, out var yearToken, out var head))
         {
             return null;
         }
 
         var monthToken = head[^1].ToString();
         var root = head[..^1];
-        if (!TryResolveMonth(monthToken, out var month))
+        if (string.IsNullOrEmpty(root) || !root.Any(char.IsLetter))
         {
             return null;
         }
 
-        if (!TryResolveYear(yearToken, referenceYear, out var year))
+        var scheme = ResolveScheme(options, root);
+        if (!TryResolveMonth(monthToken, scheme, out var month))
+        {
+            return null;
+        }
+
+        var yearFormat = ResolveYearFormat(options, root);
+        if (!TryResolveYear(yearToken, options.ReferenceYear, yearFormat, out var year))
         {
             return null;
         }
@@ -130,9 +186,14 @@ public static partial class QuoteManagerSymbolParser
 
     public static string InferSymbolRoot(string symbolName) => Parse(symbolName).SymbolRoot;
 
-    private static ParseResult? TryParseRootDashYyyymm(string raw)
+    private static ParseResult? TryParseRootSeparatorYyyymm(string raw) =>
+        TryParseRootYyyymmGroups(RootSeparatorYyyymmPattern().Match(raw));
+
+    private static ParseResult? TryParseRootSuffixYyyymm(string compact) =>
+        TryParseRootYyyymmGroups(RootTightYyyymmPattern().Match(compact));
+
+    private static ParseResult? TryParseRootYyyymmGroups(Match m)
     {
-        var m = RootDashYyyymmPattern().Match(raw);
         if (!m.Success)
         {
             return null;
@@ -150,7 +211,7 @@ public static partial class QuoteManagerSymbolParser
         return new ParseResult(root, true, year, month, null);
     }
 
-    private static ParseResult? TryParseTemplate(string raw, int referenceYear)
+    private static ParseResult? TryParseTemplate(string raw, QuoteManagerSymbolParseOptions options)
     {
         var m = FuturesTemplatePattern().Match(raw);
         if (!m.Success)
@@ -162,13 +223,15 @@ public static partial class QuoteManagerSymbolParser
         var monthToken = m.Groups["month"].Value;
         var yearToken = m.Groups["year"].Value;
         var suffix = m.Groups["suffix"].Success ? m.Groups["suffix"].Value : null;
+        var scheme = ResolveScheme(options, root);
 
-        if (!TryResolveMonth(monthToken, out var month))
+        if (!TryResolveMonth(monthToken, scheme, out var month))
         {
             return null;
         }
 
-        if (!TryResolveYear(yearToken, referenceYear, out var year))
+        var yearFormat = ResolveYearFormat(options, root);
+        if (!TryResolveYear(yearToken, options.ReferenceYear, yearFormat, out var year))
         {
             return null;
         }
@@ -176,35 +239,71 @@ public static partial class QuoteManagerSymbolParser
         return new ParseResult(root, true, year, month, suffix);
     }
 
-    private static bool TryResolveMonth(string token, out int month)
+    private static FuturesMonthCodeScheme ResolveScheme(QuoteManagerSymbolParseOptions options, string parsedRoot)
     {
-        month = 0;
-        if (token.Length == 1 && LetterMonth.TryGetValue(token[0], out month))
+        if (options.MonthScheme is not FuturesMonthCodeScheme.Auto)
         {
-            return true;
+            return options.MonthScheme;
         }
 
-        if (token.Length == 1 && TryResolveTaiwanMonthLetter(token[0], out month))
+        if (options.DictionaryEntry is not null)
         {
-            return true;
+            return FuturesContractFormatResolver.ResolveMonthScheme(
+                parsedRoot,
+                options.DictionaryEntry);
         }
 
-        if (token.Length == 3 && AbbrevMonth.TryGetValue(token, out month))
-        {
-            return true;
-        }
-
-        if (token.Length == 2
-            && int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out month)
-            && month is >= 1 and <= 12)
-        {
-            return true;
-        }
-
-        return false;
+        return FuturesMonthCodeSchemeResolver.Resolve(
+            FuturesMonthCodeScheme.Auto,
+            options.SymbolRootHint ?? parsedRoot,
+            options.Exchange,
+            options.StorageSourceId);
     }
 
-    private static bool TryResolveYear(string token, int referenceYear, out int year)
+    private static FuturesYearFormat ResolveYearFormat(QuoteManagerSymbolParseOptions options, string parsedRoot)
+    {
+        if (options.YearFormat is not FuturesYearFormat.Auto)
+        {
+            return options.YearFormat;
+        }
+
+        if (options.DictionaryEntry is not null)
+        {
+            return FuturesContractFormatResolver.ResolveYearFormat(parsedRoot, options.DictionaryEntry);
+        }
+
+        return FuturesContractFormatResolver.ResolveYearFormat(
+            parsedRoot,
+            exchangeOverride: options.Exchange);
+    }
+
+    private static bool TryResolveMonth(string token, FuturesMonthCodeScheme scheme, out int month)
+    {
+        month = 0;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        var t = token.Trim().ToUpperInvariant();
+
+        if (t.Length != 1)
+        {
+            return false;
+        }
+
+        var letter = t[0];
+        return scheme switch
+        {
+            FuturesMonthCodeScheme.Numeric => false,
+            FuturesMonthCodeScheme.TaifexAToL => TaifexLetterMonth.TryGetValue(letter, out month),
+            FuturesMonthCodeScheme.CmeFToZ => CmeLetterMonth.TryGetValue(letter, out month),
+            FuturesMonthCodeScheme.Auto => false,
+            _ => false,
+        };
+    }
+
+    private static bool TryResolveYear(string token, int referenceYear, FuturesYearFormat format, out int year)
     {
         year = 0;
         if (!int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
@@ -222,17 +321,47 @@ public static partial class QuoteManagerSymbolParser
         return year >= 1990 && year <= 2099;
     }
 
-    private static bool TryResolveTaiwanMonthLetter(char letter, out int month)
+    /// <summary>Prefer 4-digit years (ESZ2026) before 1-digit broker codes (MXFA7).</summary>
+    private static bool TryExtractTrailingYearToken(string core, out string yearToken, out string head)
     {
-        month = 0;
-        if (letter is < 'A' or > 'L')
+        yearToken = string.Empty;
+        head = string.Empty;
+        foreach (var length in new[] { 4, 2, 1 })
         {
-            return false;
+            if (core.Length < length + 2)
+            {
+                continue;
+            }
+
+            var candidate = core[^length..];
+            if (!candidate.All(char.IsDigit))
+            {
+                continue;
+            }
+
+            yearToken = candidate;
+            head = core[..^length];
+            return true;
         }
 
-        month = letter - 'A' + 1;
-        return true;
+        return false;
     }
+
+    public static ParseResult ParseForDictionary(
+        string symbolName,
+        SymbolDictionaryEntry dictionaryEntry,
+        int referenceYear = 0) =>
+        Parse(
+            symbolName,
+            new QuoteManagerSymbolParseOptions
+            {
+                ReferenceYear = referenceYear,
+                DictionaryEntry = dictionaryEntry,
+                SymbolRootHint = dictionaryEntry.SymbolRoot,
+                Exchange = dictionaryEntry.Exchange,
+                MonthScheme = dictionaryEntry.MonthCodeScheme,
+                YearFormat = dictionaryEntry.YearFormat,
+            });
 
     public static int ResolveOneDigitYear(int digit, int referenceYear)
     {
@@ -252,17 +381,18 @@ public static partial class QuoteManagerSymbolParser
         return candidate;
     }
 
-    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)-(?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
-    private static partial Regex RootDashYyyymmPattern();
+    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)[-_](?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex RootSeparatorYyyymmPattern();
+
+    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)(?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex RootTightYyyymmPattern();
 
     [GeneratedRegex(
-        @"^(?<root>[A-Z][A-Z0-9]*)\s*(?<month>[FGHJKMNQUVXZ]|[A-L]|\d{2}|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*(?<year>\d{1,4})(?<suffix>(?:[/-][A-Z0-9]{2,}))?$",
+        @"^(?<root>[A-Z][A-Z0-9]*)\s*(?<month>[FGHJKMNQUVXZ]|[A-L])\s*(?<year>\d{1,4})(?<suffix>(?:[/-][A-Z0-9]{2,}))?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex FuturesTemplatePattern();
 
-    [GeneratedRegex(@"(?<suffix>(?:[/-][A-Z0-9]{2,}))$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<suffix>/[A-Z0-9]{2,})$", RegexOptions.CultureInvariant)]
     private static partial Regex SuffixPattern();
 
-    [GeneratedRegex(@"(?<year>\d{1,4})$", RegexOptions.CultureInvariant)]
-    private static partial Regex YearSuffixPattern();
 }

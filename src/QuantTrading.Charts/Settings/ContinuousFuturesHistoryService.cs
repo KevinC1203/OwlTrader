@@ -126,6 +126,7 @@ public static class ContinuousFuturesHistoryService
         foreach (var segment in segments)
         {
             var instrument = BuildFubonEntry(symbol, segment);
+            var storageSlot = symbolSettings?.TryResolveBarStorageSlot(symbol.Symbol);
             var segmentRequest = new BackfillRequest
             {
                 InstrumentId = instrument.InstrumentId,
@@ -133,6 +134,8 @@ public static class ContinuousFuturesHistoryService
                 FromTaipei = ToTaipeiDate(segment.SegmentStartInclusive).ToString("yyyy-MM-dd"),
                 ToTaipei = ToTaipeiDateInclusive(segment.SegmentEndExclusive).ToString("yyyy-MM-dd"),
                 Session = request.Session,
+                StorageSourceId = storageSlot?.StorageSourceId ?? request.StorageSourceId,
+                StorageSymbolCode = segment.CanonicalSymbol,
             };
 
             try
@@ -176,7 +179,8 @@ public static class ContinuousFuturesHistoryService
                 symbolSettings?.CreateCanonicalMapper(),
                 symbolSettings is null
                     ? null
-                    : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                    : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+                symbolSettings is null ? null : symbolSettings.TryResolveBarStorageSlot);
             var bars = await loader.LoadAsync(
                 new BarDataSeriesConfig(symbol.Symbol, request.Kind == "1d" ? "1d" : "1m", request.Session!),
                 rangeStart,

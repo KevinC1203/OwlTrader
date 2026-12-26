@@ -46,11 +46,12 @@ public sealed class ChartStrategyService
             _dataCatalog,
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
-            _symbolSettings?.CreateContinuousResolver(),
+            _symbolSettings?.CreateContinuousResolver(_dataCatalog),
             _symbolSettings?.CreateCanonicalMapper(),
             _symbolSettings is null
                 ? null
-                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            _symbolSettings is null ? null : _symbolSettings.TryResolveBarStorageSlot);
     }
 
     public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>
@@ -64,7 +65,8 @@ public sealed class ChartStrategyService
         var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
             _symbolSettings,
             entry.InstrumentId,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            metricsCatalog: _dataCatalog);
         return resolved ?? execSymbol;
     }
 

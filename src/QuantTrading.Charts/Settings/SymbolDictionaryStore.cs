@@ -3,6 +3,7 @@ namespace QuantTrading.Charts.Settings;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using QuantTrading.Domain;
+using QuantTrading.TradingCalendar;
 
 public sealed class SymbolDictionaryStore
 {
@@ -156,24 +157,66 @@ public sealed class SymbolDictionaryStore
         public List<SymbolSettingsJson.SessionDto>? Sessions { get; init; }
 
         public string? ContractCodePrefix { get; init; }
+
+        public string? MonthCodeScheme { get; init; }
+
+        public string? YearFormat { get; init; }
     }
 
-    private static SymbolDictionaryEntry ToDomain(EntryDto dto) => new()
+    private static SymbolDictionaryEntry ToDomain(EntryDto dto)
     {
-        SymbolRoot = dto.SymbolRoot!.Trim().ToUpperInvariant(),
-        DisplayName = dto.DisplayName,
-        AssetClass = Enum.TryParse<SymbolAssetClass>(dto.AssetClass, ignoreCase: true, out var ac)
-            ? ac
-            : SymbolAssetClass.Futures,
-        Exchange = string.IsNullOrWhiteSpace(dto.Exchange) ? "TAIFEX" : dto.Exchange.Trim().ToUpperInvariant(),
-        Currency = string.IsNullOrWhiteSpace(dto.Currency) ? "TWD" : dto.Currency.Trim().ToUpperInvariant(),
-        PriceScaleDenominator = dto.PriceScaleDenominator <= 0 ? 1 : dto.PriceScaleDenominator,
-        MinMovement = dto.MinMovement <= 0 ? 1 : dto.MinMovement,
-        BigPointValue = dto.BigPointValue,
-        SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
-        Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
-        ContractCodePrefix = dto.ContractCodePrefix,
-    };
+        var monthSpecified = !string.IsNullOrWhiteSpace(dto.MonthCodeScheme);
+        var yearSpecified = !string.IsNullOrWhiteSpace(dto.YearFormat);
+        return ApplyFormatDefaults(
+            new()
+            {
+                SymbolRoot = dto.SymbolRoot!.Trim().ToUpperInvariant(),
+                DisplayName = dto.DisplayName,
+                AssetClass = Enum.TryParse<SymbolAssetClass>(dto.AssetClass, ignoreCase: true, out var ac)
+                    ? ac
+                    : SymbolAssetClass.Futures,
+                Exchange = string.IsNullOrWhiteSpace(dto.Exchange) ? "TAIFEX" : dto.Exchange.Trim().ToUpperInvariant(),
+                Currency = string.IsNullOrWhiteSpace(dto.Currency) ? "TWD" : dto.Currency.Trim().ToUpperInvariant(),
+                PriceScaleDenominator = dto.PriceScaleDenominator <= 0 ? 1 : dto.PriceScaleDenominator,
+                MinMovement = dto.MinMovement <= 0 ? 1 : dto.MinMovement,
+                BigPointValue = dto.BigPointValue,
+                SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
+                Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
+                ContractCodePrefix = dto.ContractCodePrefix,
+                MonthCodeScheme = FuturesContractFormatJson.ParseMonthCodeScheme(dto.MonthCodeScheme),
+                YearFormat = FuturesContractFormatJson.ParseYearFormat(dto.YearFormat),
+            },
+            monthSpecified,
+            yearSpecified);
+    }
+
+    private static SymbolDictionaryEntry ApplyFormatDefaults(
+        SymbolDictionaryEntry entry,
+        bool monthSchemeSpecified,
+        bool yearFormatSpecified)
+    {
+        if (monthSchemeSpecified && yearFormatSpecified)
+        {
+            return entry;
+        }
+
+        var preset = SymbolDictionaryDefaults.TaiwanFutures()
+            .FirstOrDefault(d => string.Equals(d.SymbolRoot, entry.SymbolRoot, StringComparison.OrdinalIgnoreCase));
+        if (preset is null)
+        {
+            return entry;
+        }
+
+        return entry with
+        {
+            MonthCodeScheme = monthSchemeSpecified || entry.MonthCodeScheme is not FuturesMonthCodeScheme.Auto
+                ? entry.MonthCodeScheme
+                : preset.MonthCodeScheme,
+            YearFormat = yearFormatSpecified || entry.YearFormat is not FuturesYearFormat.Auto
+                ? entry.YearFormat
+                : preset.YearFormat,
+        };
+    }
 
     private static EntryDto FromDomain(SymbolDictionaryEntry entry) => new()
     {
@@ -188,5 +231,7 @@ public sealed class SymbolDictionaryStore
         SessionTimeZone = entry.SessionTimeZone,
         Sessions = entry.Sessions.Select(SymbolSettingsJson.FromSession).ToList(),
         ContractCodePrefix = entry.ContractCodePrefix,
+        MonthCodeScheme = FuturesContractFormatJson.FormatMonthCodeScheme(entry.MonthCodeScheme),
+        YearFormat = FuturesContractFormatJson.FormatYearFormat(entry.YearFormat),
     };
 }

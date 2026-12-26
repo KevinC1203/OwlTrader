@@ -7,15 +7,18 @@ public sealed class SymbolContinuousContractResolver
     private readonly TaifexHolidayCalendar _holidays;
     private readonly TaifexContractRollover? _taifexRollover;
     private readonly IReadOnlyDictionary<string, string> _marketDataPrefixByRoot;
+    private readonly ContinuousDailyMetricsLoader? _dailyMetricsLoader;
 
     public SymbolContinuousContractResolver(
         TaifexHolidayCalendar holidays,
         TaifexContractRollover? taifexRollover = null,
-        IReadOnlyDictionary<string, string>? marketDataPrefixByRoot = null)
+        IReadOnlyDictionary<string, string>? marketDataPrefixByRoot = null,
+        ContinuousDailyMetricsLoader? dailyMetricsLoader = null)
     {
         _holidays = holidays;
         _taifexRollover = taifexRollover;
         _marketDataPrefixByRoot = marketDataPrefixByRoot ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        _dailyMetricsLoader = dailyMetricsLoader;
     }
 
     public ActiveContractResolution ResolveActiveContract(SymbolDefinition symbol, DateTimeOffset asOfUtc)
@@ -33,7 +36,9 @@ public sealed class SymbolContinuousContractResolver
         var asOfLocal = TimeZoneInfo.ConvertTime(asOfUtc, tz);
         var tradingDay = CustomSessionFilter.GetTradingDate(asOfUtc, symbol.Sessions, symbol.SessionTimeZone, _holidays);
         var contracts = BuildContractSchedule(
+            symbol,
             config,
+            symbol.Exchange,
             asOfLocal.Year - 1,
             asOfLocal.Year + 1);
         if (contracts.Count == 0)
@@ -59,15 +64,17 @@ public sealed class SymbolContinuousContractResolver
         var tz = ResolveTimeZone(symbol.SessionTimeZone);
         var fromYear = YearFromUtcNanoseconds(rangeStartInclusive, tz) - 1;
         var toYear = YearFromUtcNanoseconds(rangeEndExclusive, tz) + 1;
-        var contracts = BuildContractSchedule(config, fromYear, toYear);
+        var contracts = BuildContractSchedule(symbol, config, symbol.Exchange, fromYear, toYear);
         var segments = new List<ContinuousContractSegment>();
-        for (var i = 0; i < contracts.Count; i++)
+        var rank = Math.Max(1, config.ContractRankNearest);
+        for (var i = 0; i + rank - 1 < contracts.Count; i++)
         {
-            var row = contracts[i];
+            var row = contracts[i + rank - 1];
+            var boundary = contracts[i];
             var prevRollover = i == 0
                 ? new UtcNanoseconds(0)
                 : StitchHandoffUtc(symbol, contracts[i - 1], stitchSession);
-            var thisRollover = StitchHandoffUtc(symbol, row, stitchSession);
+            var thisRollover = StitchHandoffUtc(symbol, boundary, stitchSession);
             var segmentStart = MaxUtc(prevRollover, rangeStartInclusive);
             var segmentEnd = MinUtc(thisRollover, rangeEndExclusive);
             if (segmentStart.Value >= segmentEnd.Value)
@@ -100,7 +107,7 @@ public sealed class SymbolContinuousContractResolver
         }
 
         var config = symbol.ContinuousConfig;
-        var contracts = BuildContractSchedule(config, fromTradingDay.Year - 1, fromTradingDay.Year + 2);
+        var contracts = BuildContractSchedule(symbol, config, symbol.Exchange, fromTradingDay.Year - 1, fromTradingDay.Year + 2);
         var entries = new List<RolloverScheduleEntry>();
         foreach (var pair in contracts.Zip(contracts.Skip(1)))
         {
@@ -136,14 +143,18 @@ public sealed class SymbolContinuousContractResolver
         ContinuousFuturesConfig config,
         DateTimeOffset asOfLocal)
     {
+        var rank = Math.Max(1, config.ContractRankNearest);
         for (var i = 0; i < contracts.Count; i++)
         {
-            var row = contracts[i];
-            var rolloverInstant = row.RolloverTradingDay.ToDateTime(config.RolloverTime);
+            var boundary = contracts[i];
+            var rolloverInstant = boundary.RolloverTradingDay.ToDateTime(config.RolloverTime);
             var rolloverOffset = new DateTimeOffset(rolloverInstant, asOfLocal.Offset);
             if (asOfLocal < rolloverOffset)
             {
-                var next = i + 1 < contracts.Count ? contracts[i + 1] : null;
+                var activeIndex = Math.Min(i + rank - 1, contracts.Count - 1);
+                var row = contracts[activeIndex];
+                var nextIndex = activeIndex + 1;
+                var next = nextIndex < contracts.Count ? contracts[nextIndex] : null;
                 return new ActiveContractResolution
                 {
                     ContinuousSymbol = continuousSymbol,
@@ -176,9 +187,14 @@ public sealed class SymbolContinuousContractResolver
         };
     }
 
-    private List<ContractScheduleRow> BuildContractSchedule(ContinuousFuturesConfig config, int minYear, int maxYear)
+    private List<ContractScheduleRow> BuildContractSchedule(
+        SymbolDefinition? symbol,
+        ContinuousFuturesConfig config,
+        string? exchange,
+        int minYear,
+        int maxYear)
     {
-        var months = CustomFuturesContractMonths.ResolveMonthNumbers(config);
+        var months = CustomFuturesContractMonths.ResolveMonthNumbers(config, exchange);
         var years = Enumerable.Range(minYear, Math.Max(1, maxYear - minYear + 1)).ToList();
         var rows = new List<ContractScheduleRow>();
         foreach (var year in years)
@@ -193,7 +209,39 @@ public sealed class SymbolContinuousContractResolver
         }
 
         rows = rows.OrderBy(r => r.ExpiryYyyyMm, StringComparer.Ordinal).ToList();
+        ApplyEventRollovers(symbol, config, rows);
         return rows;
+    }
+
+    private void ApplyEventRollovers(
+        SymbolDefinition? symbol,
+        ContinuousFuturesConfig config,
+        List<ContractScheduleRow> rows)
+    {
+        if (config.RolloverMode != CustomFuturesRolloverMode.Event || _dailyMetricsLoader is null || rows.Count < 2)
+        {
+            return;
+        }
+
+        var storageSource = string.IsNullOrWhiteSpace(symbol?.StorageSourceId)
+            ? "custom"
+            : symbol.StorageSourceId.Trim().ToLowerInvariant();
+
+        for (var i = 0; i < rows.Count - 1; i++)
+        {
+            var current = rows[i];
+            var next = rows[i + 1];
+            var currentId = $"{config.RootSymbol}-{current.ExpiryYyyyMm}";
+            var nextId = $"{config.RootSymbol}-{next.ExpiryYyyyMm}";
+            var eventDay = CustomFuturesRolloverEngine.ResolveEventRolloverTradingDay(
+                current.LastTradingDay,
+                current.RolloverTradingDay,
+                _dailyMetricsLoader(currentId, storageSource),
+                _dailyMetricsLoader(nextId, storageSource),
+                config,
+                _holidays);
+            rows[i] = current with { RolloverTradingDay = eventDay };
+        }
     }
 
     private DateOnly ResolveLastTradingDay(ContinuousFuturesConfig config, int year, int month, string expiryYyyyMm)
@@ -222,7 +270,7 @@ public sealed class SymbolContinuousContractResolver
 
     private DateOnly ResolveRolloverTradingDay(ContinuousFuturesConfig config, DateOnly lastTradingDay)
     {
-        if (config.RolloverMode == CustomFuturesRolloverMode.Time)
+        if (config.RolloverMode is CustomFuturesRolloverMode.Time or CustomFuturesRolloverMode.Event)
         {
             return CustomFuturesRolloverEngine.ResolveTimeRolloverTradingDay(lastTradingDay, config, _holidays);
         }

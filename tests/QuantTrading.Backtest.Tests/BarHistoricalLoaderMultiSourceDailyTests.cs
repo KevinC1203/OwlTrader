@@ -147,7 +147,8 @@ public sealed class BarHistoricalLoaderMultiSourceDailyTests
                 Store.TryGet,
                 Store.CreateContinuousResolver(),
                 Store.CreateCanonicalMapper(),
-                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf));
+                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf),
+                Store.TryResolveBarStorageSlot);
         }
 
         private static string RepoRoot() =>

@@ -145,6 +145,8 @@ public static class SymbolSettingsJson
 
         public List<string>? ContractMonthLetters { get; init; }
 
+        public string? MonthCodeScheme { get; init; }
+
         public int TradingDaysPriorToExpiration { get; init; }
 
         public int OffsetMonthsPrior { get; init; }
@@ -306,6 +308,7 @@ public static class SymbolSettingsJson
             ContractRankNearest = dto.ContractRankNearest <= 0 ? 1 : dto.ContractRankNearest,
             RolloverMode = ParseCustomFuturesRolloverMode(dto.RolloverMode),
             ContractMonthLetters = (dto.ContractMonthLetters ?? []).Select(l => l.Trim().ToUpperInvariant()).ToList(),
+            MonthCodeScheme = ParseMonthCodeScheme(dto.MonthCodeScheme),
             TradingDaysPriorToExpiration = dto.TradingDaysPriorToExpiration,
             OffsetMonthsPrior = dto.OffsetMonthsPrior,
             DaysOfHigher = dto.DaysOfHigher <= 0 ? 1 : dto.DaysOfHigher,
@@ -346,6 +349,7 @@ public static class SymbolSettingsJson
         ContractRankNearest = config.ContractRankNearest,
         RolloverMode = config.RolloverMode.ToString(),
         ContractMonthLetters = config.ContractMonthLetters.ToList(),
+        MonthCodeScheme = config.MonthCodeScheme.ToString(),
         TradingDaysPriorToExpiration = config.TradingDaysPriorToExpiration,
         OffsetMonthsPrior = config.OffsetMonthsPrior,
         DaysOfHigher = config.DaysOfHigher,
@@ -380,6 +384,11 @@ public static class SymbolSettingsJson
             ContinuousBackAdjustmentMode.Difference => "AbsoluteDifference",
             _ => mode.ToString(),
         };
+
+    private static FuturesMonthCodeScheme ParseMonthCodeScheme(string? raw) =>
+        Enum.TryParse<FuturesMonthCodeScheme>(raw, ignoreCase: true, out var scheme)
+            ? scheme
+            : FuturesMonthCodeScheme.Auto;
 
     private static CustomFuturesRolloverMode ParseCustomFuturesRolloverMode(string? raw) =>
         Enum.TryParse<CustomFuturesRolloverMode>(raw, ignoreCase: true, out var value)

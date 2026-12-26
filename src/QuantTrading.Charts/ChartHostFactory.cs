@@ -185,7 +185,8 @@ public static class ChartHostFactory
         var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
             symbolSettings,
             symbol,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            metricsCatalog: marketData?.Catalog);
         if (!string.IsNullOrWhiteSpace(resolved))
         {
             return resolved;
@@ -225,7 +226,7 @@ public static class ChartHostFactory
         {
             await ContinuousFuturesHistoryService.EnsureContinuousHistoryAsync(
                 marketData,
-                symbolSettings.CreateContinuousResolver(),
+                symbolSettings.CreateContinuousResolver(marketData.Catalog),
                 continuousDef,
                 interval,
                 fromUtcSeconds,
@@ -239,8 +240,18 @@ public static class ChartHostFactory
         var backfillInstrument = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
             symbolSettings,
             symbol,
-            DateTimeOffset.UtcNow) ?? symbol;
-        await marketData.EnsureHistoryAsync(backfillInstrument, interval, fromUtcSeconds, toUtcSeconds, session, cancellationToken)
+            DateTimeOffset.UtcNow,
+            marketData.Catalog) ?? symbol;
+        var slot = symbolSettings.TryResolveBarStorageSlot(symbol);
+        await marketData.EnsureHistoryAsync(
+                backfillInstrument,
+                interval,
+                fromUtcSeconds,
+                toUtcSeconds,
+                session,
+                cancellationToken,
+                storageSourceId: slot?.StorageSourceId,
+                storageSymbolCode: slot?.SymbolCode ?? symbol)
             .ConfigureAwait(false);
     }
 

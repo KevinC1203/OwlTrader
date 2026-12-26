@@ -16,26 +16,28 @@ public static class SymbolSettingsExecutionHelper
     public static string? TryResolveOutrightInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,
-        DateTimeOffset asOfUtc)
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog = null)
     {
         if (store?.TryGet(logicalSymbol) is not { IsContinuous: true } def)
         {
             return null;
         }
 
-        var active = store.CreateContinuousResolver().ResolveActiveContract(def, asOfUtc);
+        var active = store.CreateContinuousResolver(metricsCatalog).ResolveActiveContract(def, asOfUtc);
         return active.OutrightInstrumentId;
     }
 
     /// <summary>
     /// Resolves a canonical or logical symbol to the internal outright instrument used for orders
-    /// (e.g. MTX → MTX-202701). Shared by manual/on-chart orders and strategy live routing.
+    /// (e.g. MTX → MTX-202701, MXFA7 → MTX-202701). Shared by manual/on-chart orders and strategy live routing.
     /// </summary>
     public static string? TryResolveExecutableInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,
         DateTimeOffset asOfUtc,
-        string adapterId = "fubon")
+        string adapterId = "fubon",
+        IDataCatalog? metricsCatalog = null)
     {
         if (string.IsNullOrWhiteSpace(logicalSymbol))
         {
@@ -43,15 +45,64 @@ public static class SymbolSettingsExecutionHelper
         }
 
         var symbol = logicalSymbol.Trim();
-        if (IsExplicitOutrightOrStock(symbol, store))
+        var def = store?.TryGet(symbol);
+        var specs = store?.TryCreateInstrumentSpecifications();
+        Func<string, SymbolDictionaryEntry?>? dictionary = store?.Dictionary is null
+            ? null
+            : store.Dictionary.TryGet;
+
+        var mapper = store?.CreateCanonicalMapper();
+        var configuredExecution = !string.IsNullOrWhiteSpace(def?.ExecutionSymbol)
+            ? def.ExecutionSymbol!.Trim()
+            : mapper?.TryResolveExecutionSymbol(symbol, adapterId);
+        if (!string.IsNullOrWhiteSpace(configuredExecution)
+            && (TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(configuredExecution)
+                || TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(configuredExecution)))
+        {
+            if (TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                    configuredExecution,
+                    asOfUtc,
+                    out var fromConfigured,
+                    symbolDef: null,
+                    dictionary,
+                    specs))
+            {
+                return fromConfigured;
+            }
+
+            return null;
+        }
+
+        if (TaiwanFuturesExecutableInstrument.IsAllDigitStock(symbol))
         {
             return symbol;
         }
 
-        var continuous = TryResolveOutrightInstrumentId(store, symbol, asOfUtc);
-        if (continuous is not null)
+        if (TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(symbol)
+            && TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                symbol, asOfUtc, out var explicitOutright, def, dictionary, specs))
         {
-            return continuous;
+            return explicitOutright;
+        }
+
+        if (TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(symbol)
+            && TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                symbol, asOfUtc, out var brokerOutright, def, dictionary, specs))
+        {
+            return brokerOutright;
+        }
+
+        if (def is { IsContinuous: true })
+        {
+            return TryResolveOutrightInstrumentId(store, symbol, asOfUtc, metricsCatalog);
+        }
+
+        if (def is { StorageSourceId: { Length: > 0 } source }
+            && !string.Equals(source, "taifex", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(source, "fubon", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(def.ExecutionSymbol))
+        {
+            return null;
         }
 
         return store?.TryResolveFrontMonthOutright(symbol, asOfUtc, adapterId);
@@ -60,7 +111,8 @@ public static class SymbolSettingsExecutionHelper
     public static string? TryResolveMarketDataInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,
-        DateTimeOffset asOfUtc)
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog = null)
     {
         if (string.IsNullOrWhiteSpace(logicalSymbol))
         {
@@ -68,20 +120,37 @@ public static class SymbolSettingsExecutionHelper
         }
 
         var symbol = logicalSymbol.Trim();
+        var def = store?.TryGet(symbol);
+        var specs = store?.TryCreateInstrumentSpecifications();
+        Func<string, SymbolDictionaryEntry?>? dictionary = store?.Dictionary is null
+            ? null
+            : store.Dictionary.TryGet;
         var mapper = store?.CreateCanonicalMapper();
+
+        if (TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(symbol))
+        {
+            var broker = TaiwanFuturesExecutableInstrument.TryCanonicalOutrightToBrokerMonthCode(
+                symbol,
+                dictionary,
+                specs);
+            if (!string.IsNullOrWhiteSpace(broker))
+            {
+                return broker;
+            }
+        }
 
         if (store?.TryGet(symbol) is { IsContinuous: true } continuousDef)
         {
-            var active = store.CreateContinuousResolver().ResolveActiveContract(continuousDef, asOfUtc);
+            var active = store.CreateContinuousResolver(metricsCatalog).ResolveActiveContract(continuousDef, asOfUtc);
             var fromSources = TryResolveBrokerMarketDataPrefix(mapper, symbol);
             if (fromSources is not null
-                && !IsBrokerMonthContract(fromSources)
-                && TryParseOutrightExpiry(active.OutrightInstrumentId, out var expiry))
+                && !TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(fromSources)
+                && TaiwanFuturesExecutableInstrument.TryParseCanonicalOutright(active.CanonicalContractId, out _, out var expiry))
             {
                 return TaifexBrokerContractCodec.FormatMarketDataSymbol(fromSources, expiry);
             }
 
-            return active.BrokerMarketDataSymbol ?? active.OutrightInstrumentId;
+            return active.BrokerMarketDataSymbol ?? active.CanonicalContractId;
         }
 
         var brokerPrefix = SelectEnabledBrokerDataSourceCode(mapper, symbol)
@@ -91,13 +160,14 @@ public static class SymbolSettingsExecutionHelper
             return null;
         }
 
-        if (IsBrokerMonthContract(brokerPrefix))
+        if (TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(brokerPrefix))
         {
             return brokerPrefix;
         }
 
-        var outright = TryResolveExecutableInstrumentId(store, symbol, asOfUtc);
-        if (outright is not null && TryParseOutrightExpiry(outright, out var yyyyMm))
+        var outright = TryResolveExecutableInstrumentId(store, symbol, asOfUtc, metricsCatalog: metricsCatalog);
+        if (outright is not null
+            && TaiwanFuturesExecutableInstrument.TryParseCanonicalOutright(outright, out _, out var yyyyMm))
         {
             return TaifexBrokerContractCodec.FormatMarketDataSymbol(brokerPrefix, yyyyMm);
         }
@@ -125,44 +195,4 @@ public static class SymbolSettingsExecutionHelper
     private static string? TryResolveBrokerMarketDataPrefix(ICanonicalSymbolMapper? mapper, string canonicalSymbol) =>
         SelectEnabledBrokerDataSourceCode(mapper, canonicalSymbol)
         ?? TryResolveBrokerExecutionSymbol(mapper, canonicalSymbol);
-
-    private static bool IsExplicitOutrightOrStock(string symbol, SymbolSettingsStore? store)
-    {
-        var dash = symbol.IndexOf('-', StringComparison.Ordinal);
-        if (dash > 0 && dash < symbol.Length - 1)
-        {
-            return true;
-        }
-
-        if (symbol.Length > 0 && symbol.All(char.IsDigit))
-        {
-            return true;
-        }
-
-        return store?.TryGet(symbol) is { AssetClass: SymbolAssetClass.Stock };
-    }
-
-    private static bool TryParseOutrightExpiry(string outrightInstrumentId, out string expiryYyyyMm)
-    {
-        expiryYyyyMm = string.Empty;
-        var dash = outrightInstrumentId.IndexOf('-', StringComparison.Ordinal);
-        if (dash <= 0 || dash >= outrightInstrumentId.Length - 1)
-        {
-            return false;
-        }
-
-        expiryYyyyMm = outrightInstrumentId[(dash + 1)..];
-        return expiryYyyyMm.Length == 6;
-    }
-
-    private static bool IsBrokerMonthContract(string code)
-    {
-        if (code.Length < 4)
-        {
-            return false;
-        }
-
-        var c = code[^2];
-        return c is >= 'A' and <= 'L' && char.IsDigit(code[^1]);
-    }
 }

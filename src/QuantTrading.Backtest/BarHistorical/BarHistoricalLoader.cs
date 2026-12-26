@@ -20,6 +20,7 @@ public sealed class BarHistoricalLoader
     private readonly ContinuousBarStitcher? _continuousStitcher;
     private readonly ICanonicalSymbolMapper? _canonicalMapper;
     private readonly Func<string, DateTimeOffset, string?>? _resolveFrontMonthOutright;
+    private readonly Func<string, (string StorageSourceId, string SymbolCode)?>? _resolveBarStorageSlot;
 
     public BarHistoricalLoader(
         IDataCatalog catalog,
@@ -27,13 +28,15 @@ public sealed class BarHistoricalLoader
         Func<string, SymbolDefinition?>? symbolLookup = null,
         SymbolContinuousContractResolver? continuousResolver = null,
         ICanonicalSymbolMapper? canonicalMapper = null,
-        Func<string, DateTimeOffset, string?>? resolveFrontMonthOutright = null)
+        Func<string, DateTimeOffset, string?>? resolveFrontMonthOutright = null,
+        Func<string, (string StorageSourceId, string SymbolCode)?>? resolveBarStorageSlot = null)
     {
         _catalog = catalog;
         _holidays = holidays;
         _symbolLookup = symbolLookup;
         _canonicalMapper = canonicalMapper;
         _resolveFrontMonthOutright = resolveFrontMonthOutright;
+        _resolveBarStorageSlot = resolveBarStorageSlot;
         _continuousStitcher = continuousResolver is null
             ? null
             : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
@@ -56,6 +59,11 @@ public sealed class BarHistoricalLoader
             ? continuous.Symbol
             : config.InstrumentId;
 
+        var requestSlot = TryGetStrictStorageSlot(config.InstrumentId);
+        var continuousSlot = symbolDef is { IsContinuous: true }
+            ? TryGetStrictStorageSlot(canonicalInstrumentId) ?? requestSlot
+            : null;
+
         async Task<IReadOnlyList<Bar>> LoadOutrightChainAsync(
             BarDataSeriesConfig seriesConfig,
             UtcNanoseconds start,
@@ -64,6 +72,23 @@ public sealed class BarHistoricalLoader
             CancellationToken ct)
         {
             var canonicalDef = _symbolLookup?.Invoke(canonicalInstrumentId) ?? symbolDef;
+            if (continuousSlot is not null)
+            {
+                return await LoadOutrightExactInstrumentAsync(
+                        seriesConfig,
+                        ResolveOutrightSymbolDefinition(
+                            seriesConfig.InstrumentId,
+                            canonicalInstrumentId,
+                            canonicalDef),
+                        start,
+                        end,
+                        max,
+                        intervalMinutes,
+                        ct,
+                        continuousSlot.Value.StorageSourceId)
+                    .ConfigureAwait(false);
+            }
+
             var merged = await TryLoadMultiSourceAsync(
                     seriesConfig,
                     canonicalInstrumentId,
@@ -92,6 +117,38 @@ public sealed class BarHistoricalLoader
                 .ConfigureAwait(false);
         }
 
+        if (requestSlot is not null && symbolDef is not { IsContinuous: true })
+        {
+            return await LoadStrictStorageSlotAsync(
+                    config,
+                    symbolDef,
+                    requestSlot.Value,
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (requestSlot is not null && symbolDef is { IsContinuous: true })
+        {
+            var directSlotBars = await LoadStrictStorageSlotAsync(
+                    config,
+                    symbolDef,
+                    requestSlot.Value,
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (directSlotBars.Count > 0)
+            {
+                return directSlotBars;
+            }
+        }
+
         if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
         {
             var stitched = (await _continuousStitcher.LoadAsync(
@@ -108,7 +165,20 @@ public sealed class BarHistoricalLoader
                 stitched = ApplySessionFilter(stitched, config, symbolDef);
             }
 
-            return stitched;
+            if (continuousSlot is not null)
+            {
+                return stitched;
+            }
+
+            if (stitched.Count > 0)
+            {
+                return stitched;
+            }
+        }
+
+        if (requestSlot is not null)
+        {
+            return [];
         }
 
         var multiSource = await TryLoadMultiSourceAsync(
@@ -137,6 +207,39 @@ public sealed class BarHistoricalLoader
                 intervalMinutes,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private (string StorageSourceId, string SymbolCode)? TryGetStrictStorageSlot(string instrumentId) =>
+        _resolveBarStorageSlot?.Invoke(instrumentId);
+
+    private async Task<IReadOnlyList<Bar>> LoadStrictStorageSlotAsync(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef,
+        (string StorageSourceId, string SymbolCode) slot,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        var storageConfig = config with { InstrumentId = slot.SymbolCode };
+        var bars = await LoadOutrightExactInstrumentAsync(
+            storageConfig,
+            symbolDef ?? _symbolLookup?.Invoke(slot.SymbolCode),
+            startInclusive,
+            endExclusive,
+            maxBars,
+            intervalMinutes,
+            cancellationToken,
+            slot.StorageSourceId).ConfigureAwait(false);
+        if (bars.Count == 0
+            || string.Equals(config.InstrumentId, slot.SymbolCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return bars;
+        }
+
+        var canonicalId = new InstrumentId(config.InstrumentId);
+        return bars.Select(b => b with { InstrumentId = canonicalId }).ToList();
     }
 
     private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(
@@ -249,6 +352,11 @@ public sealed class BarHistoricalLoader
             }
 
             return false;
+        }
+
+        if (canonicalDef is not null || _resolveBarStorageSlot?.Invoke(canonicalInstrumentId) is not null)
+        {
+            return enabled.Count > 0;
         }
 
         var only = enabled[0];
@@ -716,7 +824,7 @@ public sealed class BarHistoricalLoader
             .ConfigureAwait(false);
     }
 
-    private static bool ShouldUseStorageCandidateExpansion(string canonicalInstrumentId, string requestInstrumentId)
+    private bool ShouldUseStorageCandidateExpansion(string canonicalInstrumentId, string requestInstrumentId)
     {
         if (!string.Equals(canonicalInstrumentId, requestInstrumentId, StringComparison.OrdinalIgnoreCase))
         {
@@ -729,6 +837,11 @@ public sealed class BarHistoricalLoader
         }
 
         if (BarStorageInstrumentResolver.IsBrokerMonthContract(requestInstrumentId))
+        {
+            return false;
+        }
+
+        if (_resolveBarStorageSlot?.Invoke(canonicalInstrumentId) is not null)
         {
             return false;
         }

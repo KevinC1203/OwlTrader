@@ -39,11 +39,12 @@ public sealed class ChartPortfolioBacktestService
             _dataCatalog,
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
-            _symbolSettings?.CreateContinuousResolver(),
+            _symbolSettings?.CreateContinuousResolver(_dataCatalog),
             _symbolSettings?.CreateCanonicalMapper(),
             _symbolSettings is null
                 ? null
-                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                : (sym, asOf) => _symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+            _symbolSettings is null ? null : _symbolSettings.TryResolveBarStorageSlot);
         var service = new PortfolioBacktestService(
             loader,
             (id, parameters) => _catalog.Create(id, new Dictionary<string, string>(parameters, StringComparer.Ordinal)));
@@ -76,7 +77,8 @@ public sealed class ChartPortfolioBacktestService
             ExecutionInstrumentId = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
                 _symbolSettings,
                 run.InstrumentId,
-                DateTimeOffset.UtcNow) ?? run.ExecutionInstrumentId,
+                DateTimeOffset.UtcNow,
+                metricsCatalog: _dataCatalog) ?? run.ExecutionInstrumentId,
             StartInclusive = new UtcNanoseconds(start),
             EndExclusive = new UtcNanoseconds(end),
         };

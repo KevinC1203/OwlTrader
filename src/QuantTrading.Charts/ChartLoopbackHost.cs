@@ -332,7 +332,11 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             var chartSymbol = http.Request.Query["chartSymbol"].ToString();
             var symbolScope = string.IsNullOrWhiteSpace(chartSymbol) || _symbolSettings is null
                 ? null
-                : ChartSymbolScopeHelper.TryBuildScope(_symbolSettings, chartSymbol, DateTimeOffset.UtcNow);
+                : ChartSymbolScopeHelper.TryBuildScope(
+                    _symbolSettings,
+                    chartSymbol,
+                    DateTimeOffset.UtcNow,
+                    _desktop?.MarketData?.Catalog);
             return WriteJson(new
             {
                 orders = snapshot.Orders,
@@ -403,8 +407,16 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
                         _symbolSettings,
                         symbol,
-                        DateTimeOffset.UtcNow);
-                    await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
+                        DateTimeOffset.UtcNow,
+                        _desktop?.MarketData?.Catalog);
+                    var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+                    await marketData.SubscribeAsync(
+                        symbol,
+                        session,
+                        brokerId,
+                        slot?.StorageSourceId,
+                        slot?.SymbolCode,
+                        ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException)
                 {
@@ -1310,7 +1322,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
                     _symbolSettings,
                     symbol,
-                    DateTimeOffset.UtcNow);
+                    DateTimeOffset.UtcNow,
+                    _desktop?.MarketData?.Catalog);
                 if (!string.IsNullOrWhiteSpace(brokerId))
                 {
                     var mapped = _marketDepth.TryGet(brokerId);
@@ -1363,8 +1376,16 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 : SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
                     _symbolSettings,
                     symbol,
-                    DateTimeOffset.UtcNow);
-            await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
+                    DateTimeOffset.UtcNow,
+                    _desktop?.MarketData?.Catalog);
+            var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+            await marketData.SubscribeAsync(
+                symbol,
+                session,
+                brokerId,
+                slot?.StorageSourceId,
+                slot?.SymbolCode,
+                ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
         {
@@ -1701,8 +1722,16 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 var brokerId = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
                     _symbolSettings,
                     body.InstrumentId,
-                    DateTimeOffset.UtcNow);
-                await marketData.SubscribeAsync(body.InstrumentId, body.Session, brokerId, ct).ConfigureAwait(false);
+                    DateTimeOffset.UtcNow,
+                    _desktop?.MarketData?.Catalog);
+                var slot = _symbolSettings?.TryResolveBarStorageSlot(body.InstrumentId);
+                await marketData.SubscribeAsync(
+                    body.InstrumentId,
+                    body.Session,
+                    brokerId,
+                    slot?.StorageSourceId,
+                    slot?.SymbolCode,
+                    ct).ConfigureAwait(false);
                 return Results.Ok();
             }
             catch (Exception ex)

@@ -45,8 +45,54 @@ public sealed class SymbolSettingsStore
 
     public SymbolDictionaryStore? Dictionary => _dictionary;
 
-    public SymbolContinuousContractResolver CreateContinuousResolver() =>
-        new(_holidays, _taifexRollover, LoadMarketDataPrefixes());
+    public SymbolContinuousContractResolver CreateContinuousResolver(Abstractions.IDataCatalog? metricsCatalog = null) =>
+        new(
+            _holidays,
+            _taifexRollover,
+            LoadMarketDataPrefixes(),
+            metricsCatalog is null
+                ? null
+                : Backtest.BarHistorical.ContinuousContractDailyMetricsLoader.Create(metricsCatalog));
+
+    public (string StorageSourceId, string SymbolCode)? TryResolveBarStorageSlot(string symbol)
+    {
+        if (string.IsNullOrWhiteSpace(symbol))
+        {
+            return null;
+        }
+
+        var key = symbol.Trim().ToUpperInvariant();
+        lock (_gate)
+        {
+            if (!_bySymbol.ContainsKey(key) && !_sourceMappings.ContainsKey(key))
+            {
+                return null;
+            }
+
+            var def = _bySymbol.GetValueOrDefault(key);
+            var mapping = GetEffectiveSourceMappingUnlocked(key);
+            var sourceId = QuoteManagerEffectiveSource.ResolveEffectiveStorageSourceId(def, mapping);
+            var code = QuoteManagerEffectiveSource.ResolveStorageCode(def, mapping, key, sourceId);
+            return (sourceId, code);
+        }
+    }
+
+    public TaifexInstrumentSpecificationSource? TryCreateInstrumentSpecifications()
+    {
+        if (!File.Exists(_instrumentsPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return TaifexInstrumentSpecificationSource.LoadFromFile(_instrumentsPath);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Maps a non-continuous canonical/product root to the active internal outright contract.</summary>
     public string? TryResolveFrontMonthOutright(string logicalSymbol, DateTimeOffset asOfUtc, string adapterId = "fubon")
@@ -57,10 +103,38 @@ public sealed class SymbolSettingsStore
         }
 
         var symbol = logicalSymbol.Trim();
+        var def = TryGet(symbol);
+        var specs = TryCreateInstrumentSpecifications();
+        Func<string, SymbolDictionaryEntry?>? dictLookup = _dictionary is null ? null : _dictionary.TryGet;
         var mapper = CreateCanonicalMapper();
-        var execMapped = mapper.TryResolveExecutionSymbol(symbol, adapterId);
-        var product = ContinuousContractResolver.MapToProductCode(execMapped ?? symbol);
-        var def = TryGet(symbol) ?? TryGet(product);
+        var execMapped = !string.IsNullOrWhiteSpace(def?.ExecutionSymbol)
+            ? def.ExecutionSymbol
+            : mapper.TryResolveExecutionSymbol(symbol, adapterId);
+        if (!string.IsNullOrWhiteSpace(execMapped)
+            && TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                execMapped,
+                asOfUtc,
+                out var fromExec,
+                def,
+                dictLookup,
+                specs))
+        {
+            return fromExec;
+        }
+
+        if (TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                symbol,
+                asOfUtc,
+                out var fromSymbol,
+                def,
+                dictLookup,
+                specs))
+        {
+            return fromSymbol;
+        }
+
+        var product = ResolveTaifexProductRoot(symbol, execMapped);
+        def ??= TryGet(product);
         var sessions = def?.Sessions ?? [];
         var tz = def?.SessionTimeZone ?? "Asia/Taipei";
         var tradingDay = CustomSessionFilter.GetTradingDate(asOfUtc, sessions, tz, _holidays);
@@ -413,8 +487,38 @@ public sealed class SymbolSettingsStore
             return QuoteManagerEffectiveSource.ToSingleSourceMapping(_bySymbol.GetValueOrDefault(key), stored);
         }
 
-        var legacy = TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, _bySymbol.GetValueOrDefault(key));
-        return QuoteManagerEffectiveSource.ToSingleSourceMapping(_bySymbol.GetValueOrDefault(key), legacy);
+        var def = _bySymbol.GetValueOrDefault(key);
+        if (IsCustomOnlyStoragePartition(def))
+        {
+            return QuoteManagerEffectiveSource.ToSingleSourceMapping(def, new SymbolSourceMapping());
+        }
+
+        var legacy = TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, def);
+        return QuoteManagerEffectiveSource.ToSingleSourceMapping(def, legacy);
+    }
+
+    private static bool IsCustomOnlyStoragePartition(SymbolDefinition? def) =>
+        !string.IsNullOrWhiteSpace(def?.StorageSourceId)
+        && string.Equals(
+            CatalogDataSourceIds.Normalize(def.StorageSourceId),
+            CatalogDataSourceIds.Custom,
+            StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveTaifexProductRoot(string symbol, string? execMapped)
+    {
+        if (TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(symbol)
+            && TaiwanFuturesExecutableInstrument.TryParseCanonicalOutright(symbol, out var product, out _))
+        {
+            return product;
+        }
+
+        if (!string.IsNullOrWhiteSpace(execMapped)
+            && TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(execMapped))
+        {
+            return QuoteManagerSymbolParser.Parse(execMapped).SymbolRoot;
+        }
+
+        return ContinuousContractResolver.MapToProductCode(execMapped ?? symbol);
     }
 
     private IEnumerable<SymbolDefinition> LoadCustomFile()

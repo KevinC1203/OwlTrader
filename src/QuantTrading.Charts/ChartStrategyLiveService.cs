@@ -313,7 +313,11 @@ public sealed class ChartStrategyLiveService : IDisposable
                 var asOf = new DateTimeOffset(
                     tradingDay.ToDateTime(new TimeOnly(12, 0)),
                     TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei").GetUtcOffset(tradingDay.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
-                return SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(_symbolSettings, symbol, asOf);
+                return SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
+                    _symbolSettings,
+                    symbol,
+                    asOf,
+                    metricsCatalog: _dataCatalog);
             });
 
         var context = new StrategyContext(
@@ -406,7 +410,8 @@ public sealed class ChartStrategyLiveService : IDisposable
             var physical = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
                 _symbolSettings,
                 symbol,
-                DateTimeOffset.UtcNow) ?? symbol;
+                DateTimeOffset.UtcNow,
+                _dataCatalog) ?? symbol;
             if (!string.Equals(physical, symbol, StringComparison.OrdinalIgnoreCase))
             {
                 _logicalByPhysicalQuote[physical] = symbol;

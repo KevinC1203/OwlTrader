@@ -230,21 +230,24 @@ public sealed class MergedSourceSymbolParityTests
                 Store.TryGet,
                 Store.CreateContinuousResolver(),
                 Store.CreateCanonicalMapper(),
-                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf));
+                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf),
+                Store.TryResolveBarStorageSlot);
             StrategyLoader = new BarHistoricalLoader(
                 Catalog,
                 holidays,
                 Store.TryGet,
                 Store.CreateContinuousResolver(),
                 Store.CreateCanonicalMapper(),
-                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf));
+                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf),
+                Store.TryResolveBarStorageSlot);
             PortfolioLoader = new BarHistoricalLoader(
                 Catalog,
                 holidays,
                 Store.TryGet,
                 Store.CreateContinuousResolver(),
                 Store.CreateCanonicalMapper(),
-                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf));
+                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf),
+                Store.TryResolveBarStorageSlot);
         }
 
         private static string RepoRoot() =>
