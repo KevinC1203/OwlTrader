@@ -40,7 +40,8 @@ public static class ContinuousFuturesHistoryService
         long fromUtcSeconds,
         long toUtcSeconds,
         string session,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SymbolSettingsStore? symbolSettings = null)
     {
         if (!symbol.IsContinuous || symbol.ContinuousConfig is null)
         {
@@ -70,7 +71,8 @@ public static class ContinuousFuturesHistoryService
             ToTaipei = to.ToString("yyyy-MM-dd"),
             Session = session,
         };
-        _ = await BackfillContinuousAsync(marketData, resolver, symbol, request, cancellationToken).ConfigureAwait(false);
+        _ = await BackfillContinuousAsync(marketData, resolver, symbol, request, cancellationToken, symbolSettings: symbolSettings)
+            .ConfigureAwait(false);
     }
 
     public static async Task<ContinuousBackfillSummary> BackfillContinuousAsync(
@@ -80,7 +82,8 @@ public static class ContinuousFuturesHistoryService
         BackfillRequest request,
         CancellationToken cancellationToken,
         IDataCatalog? stitchedBarCatalog = null,
-        TaifexHolidayCalendar? holidays = null)
+        TaifexHolidayCalendar? holidays = null,
+        SymbolSettingsStore? symbolSettings = null)
     {
         ArgumentNullException.ThrowIfNull(marketData);
         ArgumentNullException.ThrowIfNull(resolver);
@@ -109,7 +112,8 @@ public static class ContinuousFuturesHistoryService
                 request,
                 cancellationToken,
                 stitchedBarCatalog,
-                holidays).ConfigureAwait(false);
+                holidays,
+                symbolSettings).ConfigureAwait(false);
         }
 
         var rangeStart = TaipeiMidnightNs(DateOnly.Parse(request.FromTaipei));
@@ -164,7 +168,12 @@ public static class ContinuousFuturesHistoryService
         int? stitchedCount = null;
         if (stitchedBarCatalog is not null && succeeded > 0)
         {
-            var loader = new BarHistoricalLoader(stitchedBarCatalog, holidays, _ => symbol, resolver);
+            var loader = new BarHistoricalLoader(
+                stitchedBarCatalog,
+                holidays,
+                _ => symbol,
+                resolver,
+                symbolSettings?.CreateCanonicalMapper());
             var bars = await loader.LoadAsync(
                 new BarDataSeriesConfig(symbol.Symbol, request.Kind == "1d" ? "1d" : "1m", request.Session!),
                 rangeStart,
@@ -191,7 +200,8 @@ public static class ContinuousFuturesHistoryService
         BackfillRequest request,
         CancellationToken cancellationToken,
         IDataCatalog? stitchedBarCatalog,
-        TaifexHolidayCalendar? holidays)
+        TaifexHolidayCalendar? holidays,
+        SymbolSettingsStore? symbolSettings)
     {
         var sessionRuns = new List<ContinuousBackfillSummary>();
         foreach (var session in MarketDataBackfillSessions.ResolveFubonStorageSessions(request.Session))
@@ -203,7 +213,8 @@ public static class ContinuousFuturesHistoryService
                 MarketDataBackfillSessions.WithSession(request, session),
                 cancellationToken,
                 stitchedBarCatalog: null,
-                holidays: holidays).ConfigureAwait(false);
+                holidays: holidays,
+                symbolSettings: symbolSettings).ConfigureAwait(false);
             sessionRuns.Add(perSession);
         }
 

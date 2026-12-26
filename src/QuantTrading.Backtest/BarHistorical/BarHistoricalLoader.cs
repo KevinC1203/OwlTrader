@@ -47,6 +47,44 @@ public sealed class BarHistoricalLoader
         }
 
         var symbolDef = _symbolLookup?.Invoke(config.InstrumentId);
+        var canonicalInstrumentId = symbolDef is { IsContinuous: true } continuous
+            ? continuous.Symbol
+            : config.InstrumentId;
+
+        async Task<IReadOnlyList<Bar>> LoadOutrightChainAsync(
+            BarDataSeriesConfig seriesConfig,
+            UtcNanoseconds start,
+            UtcNanoseconds end,
+            int? max,
+            CancellationToken ct)
+        {
+            var canonicalDef = _symbolLookup?.Invoke(canonicalInstrumentId) ?? symbolDef;
+            var merged = await TryLoadMultiSourceAsync(
+                    seriesConfig,
+                    canonicalInstrumentId,
+                    canonicalDef,
+                    start,
+                    end,
+                    max,
+                    intervalMinutes,
+                    ct)
+                .ConfigureAwait(false);
+            if (merged is not null)
+            {
+                return merged;
+            }
+
+            return await LoadOutrightAsync(
+                    seriesConfig,
+                    ResolveOutrightSymbolDefinition(seriesConfig.InstrumentId, canonicalInstrumentId, canonicalDef),
+                    start,
+                    end,
+                    max,
+                    intervalMinutes,
+                    ct)
+                .ConfigureAwait(false);
+        }
+
         if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
         {
             var stitched = (await _continuousStitcher.LoadAsync(
@@ -55,14 +93,7 @@ public sealed class BarHistoricalLoader
                 startInclusive,
                 endExclusive,
                 maxBars,
-                (cfg, start, end, max, ct) => LoadOutrightAsync(
-                    cfg,
-                    null,
-                    start,
-                    end,
-                    max,
-                    intervalMinutes,
-                    ct),
+                LoadOutrightChainAsync,
                 cancellationToken).ConfigureAwait(false)).ToList();
             if (!ChartBarInterval.IsWeekly(config.Interval)
                 && !string.Equals(config.Interval, "1d", StringComparison.OrdinalIgnoreCase))
@@ -75,6 +106,7 @@ public sealed class BarHistoricalLoader
 
         var multiSource = await TryLoadMultiSourceAsync(
                 config,
+                canonicalInstrumentId,
                 symbolDef,
                 startInclusive,
                 endExclusive,
@@ -87,29 +119,51 @@ public sealed class BarHistoricalLoader
             return multiSource;
         }
 
-        return await LoadOutrightAsync(config, symbolDef, startInclusive, endExclusive, maxBars, intervalMinutes, cancellationToken)
+        return await LoadOutrightAsync(
+                config,
+                symbolDef,
+                startInclusive,
+                endExclusive,
+                maxBars,
+                intervalMinutes,
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
     private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(
         BarDataSeriesConfig config,
-        SymbolDefinition? symbolDef,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
         int? maxBars,
         int intervalMinutes,
         CancellationToken cancellationToken)
     {
-        if (_canonicalMapper is null || symbolDef is { IsContinuous: true })
+        if (_canonicalMapper is null)
         {
             return null;
         }
 
-        var mapping = _canonicalMapper.GetEffectiveMapping(config.InstrumentId);
-        var enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
-        if (enabled.Count <= 1)
+        if (!ShouldMergeDataSources(config.InstrumentId, canonicalInstrumentId, canonicalDef, out var mapping, out var enabled))
         {
             return null;
+        }
+
+        if (enabled.Count == 1)
+        {
+            var only = enabled[0];
+            var seriesConfig = config with { InstrumentId = only.SymbolCode };
+            var bars = await LoadOutrightAsync(
+                    seriesConfig,
+                    _symbolLookup?.Invoke(only.SymbolCode),
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            return MultiSourceBarMerger.Merge([bars], mapping.MergeMode, canonicalInstrumentId);
         }
 
         var series = new List<IReadOnlyList<Bar>>();
@@ -128,7 +182,76 @@ public sealed class BarHistoricalLoader
             series.Add(bars);
         }
 
-        return MultiSourceBarMerger.Merge(series, mapping.MergeMode, config.InstrumentId);
+        return MultiSourceBarMerger.Merge(series, mapping.MergeMode, canonicalInstrumentId);
+    }
+
+    /// <summary>
+    /// Monthly/broker segment loads must not inherit the continuous symbol definition (lookup lambdas
+    /// often return the continuous def for every id). That would rewrite segment ids to the product root.
+    /// </summary>
+    private SymbolDefinition? ResolveOutrightSymbolDefinition(
+        string requestInstrumentId,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef)
+    {
+        if (canonicalDef is not { IsContinuous: true })
+        {
+            return _symbolLookup?.Invoke(requestInstrumentId);
+        }
+
+        if (string.Equals(requestInstrumentId, canonicalInstrumentId, StringComparison.OrdinalIgnoreCase))
+        {
+            return canonicalDef;
+        }
+
+        var root = canonicalDef.ContinuousConfig?.RootSymbol;
+        if (!string.IsNullOrWhiteSpace(root)
+            && string.Equals(requestInstrumentId, root, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private bool ShouldMergeDataSources(
+        string requestInstrumentId,
+        string canonicalInstrumentId,
+        SymbolDefinition? canonicalDef,
+        out SymbolSourceMapping mapping,
+        out List<SymbolDataSourceEntry> enabled)
+    {
+        mapping = _canonicalMapper!.GetEffectiveMapping(canonicalInstrumentId);
+        enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
+        if (enabled.Count == 0)
+        {
+            return false;
+        }
+
+        if (canonicalDef is { IsContinuous: true })
+        {
+            var root = canonicalDef.ContinuousConfig?.RootSymbol;
+            if (enabled.Any(d => string.Equals(d.SymbolCode, requestInstrumentId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(root)
+                && string.Equals(requestInstrumentId, root, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        if (enabled.Count > 1)
+        {
+            return true;
+        }
+
+        var only = enabled[0];
+        return !string.Equals(only.SymbolCode, canonicalInstrumentId, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<IReadOnlyList<Bar>> LoadOutrightAsync(

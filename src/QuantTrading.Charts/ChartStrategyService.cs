@@ -46,7 +46,8 @@ public sealed class ChartStrategyService
             _dataCatalog,
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
-            _symbolSettings?.CreateContinuousResolver());
+            _symbolSettings?.CreateContinuousResolver(),
+            _symbolSettings?.CreateCanonicalMapper());
     }
 
     public decimal ResolvePointValueTwd(ChartStrategyEntry entry) =>
@@ -57,7 +58,7 @@ public sealed class ChartStrategyService
         var execSymbol = string.IsNullOrWhiteSpace(entry.ExecutionInstrumentId)
             ? entry.InstrumentId
             : entry.ExecutionInstrumentId;
-        var resolved = SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(
+        var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
             _symbolSettings,
             entry.InstrumentId,
             DateTimeOffset.UtcNow);

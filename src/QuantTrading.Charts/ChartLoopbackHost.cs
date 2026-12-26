@@ -1422,7 +1422,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                         _symbolSettings.CreateContinuousResolver(),
                         continuousDef,
                         request,
-                        ct).ConfigureAwait(false);
+                        ct,
+                        symbolSettings: _symbolSettings).ConfigureAwait(false);
                     _runtimeLogs.LogSystem(
                         RuntimeLogLevel.Info,
                         "Backfill",

@@ -3,6 +3,7 @@ namespace QuantTrading.Charts.Settings;
 using System.Text.Json;
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
+using QuantTrading.Strategy.Execution;
 using QuantTrading.TradingCalendar;
 
 public sealed class SymbolSettingsStore
@@ -40,6 +41,26 @@ public sealed class SymbolSettingsStore
 
     public SymbolContinuousContractResolver CreateContinuousResolver() =>
         new(_holidays, _taifexRollover, LoadMarketDataPrefixes());
+
+    /// <summary>Maps a non-continuous canonical/product root to the active internal outright contract.</summary>
+    public string? TryResolveFrontMonthOutright(string logicalSymbol, DateTimeOffset asOfUtc, string adapterId = "fubon")
+    {
+        if (_taifexRollover is null || string.IsNullOrWhiteSpace(logicalSymbol))
+        {
+            return null;
+        }
+
+        var symbol = logicalSymbol.Trim();
+        var mapper = CreateCanonicalMapper();
+        var execMapped = mapper.TryResolveExecutionSymbol(symbol, adapterId);
+        var product = ContinuousContractResolver.MapToProductCode(execMapped ?? symbol);
+        var def = TryGet(symbol) ?? TryGet(product);
+        var sessions = def?.Sessions ?? [];
+        var tz = def?.SessionTimeZone ?? "Asia/Taipei";
+        var tradingDay = CustomSessionFilter.GetTradingDate(asOfUtc, sessions, tz, _holidays);
+        var expiry = _taifexRollover.SelectFrontMonthExpiry(product, tradingDay);
+        return expiry is null ? null : $"{product}-{expiry}";
+    }
 
     public ICanonicalSymbolMapper CreateCanonicalMapper()
     {

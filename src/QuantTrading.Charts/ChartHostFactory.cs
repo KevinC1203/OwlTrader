@@ -174,21 +174,13 @@ public static class ChartHostFactory
         SymbolSettingsStore symbolSettings,
         MarketDataCatalogApplicationService? marketData)
     {
-        var mapper = symbolSettings.CreateCanonicalMapper();
-        if (symbolSettings.TryGet(symbol) is not { IsContinuous: true })
+        var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
+            symbolSettings,
+            symbol,
+            DateTimeOffset.UtcNow);
+        if (!string.IsNullOrWhiteSpace(resolved))
         {
-            var mapped = mapper.TryResolveExecutionSymbol(symbol, "fubon");
-            if (!string.IsNullOrWhiteSpace(mapped))
-            {
-                return mapped;
-            }
-        }
-
-        if (symbolSettings.TryGet(symbol) is { IsContinuous: true } continuousDef)
-        {
-            var active = symbolSettings.CreateContinuousResolver()
-                .ResolveActiveContract(continuousDef, DateTimeOffset.UtcNow);
-            return active.OutrightInstrumentId;
+            return resolved;
         }
 
         if (marketData is null)
@@ -231,7 +223,8 @@ public static class ChartHostFactory
                 fromUtcSeconds,
                 toUtcSeconds,
                 session,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                symbolSettings).ConfigureAwait(false);
             return;
         }
 
