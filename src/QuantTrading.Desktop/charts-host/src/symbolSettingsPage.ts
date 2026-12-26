@@ -388,7 +388,7 @@ function cloneSymbol(dto: SymbolDto): SymbolDto {
 
 export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void> {
   root.replaceChildren();
-  root.className = 'owl-page owl-symbol-settings-host';
+  root.className = 'owl-page owl-symbol-settings-host owl-qm-host';
   root.innerHTML = `<div class="owl-qm"><div class="owl-muted">載入商品設定…</div></div>`;
 
   const shell = root.querySelector('.owl-qm');
@@ -1238,9 +1238,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       if (!row) return;
       void (async () => {
         const slot = slotQueryForSymbol(row);
+        const resolution =
+          globalThis.prompt('K 線解析度（例如 1m、5m、1d）', '1m')?.trim() || '1m';
         try {
-          await exportSlotBars(slot.source, slot.symbol, '1m');
-          pushLog(`已匯出 ${slot.symbol}（${slot.source}）`, true);
+          await exportSlotBars(slot.source, slot.symbol, resolution);
+          pushLog(`已匯出 ${slot.symbol}（${slot.source} · ${resolution}）`, true);
         } catch (e) {
           pushLog(String(e), false);
         }
@@ -1250,13 +1252,29 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     document.getElementById('qm-btn-delete-data')?.addEventListener('click', () => {
       const row = selectedListRow();
       if (!row) return;
-      if (!globalThis.confirm(`刪除 ${selectedKey} 的 1m K 線資料？`)) return;
+      const kindRaw = globalThis.prompt('資料種類：bar 或 tick', 'bar')?.trim().toLowerCase();
+      if (!kindRaw || (kindRaw !== 'bar' && kindRaw !== 'tick')) {
+        pushLog('已取消：請輸入 bar 或 tick', false);
+        return;
+      }
+      const resolution =
+        kindRaw === 'tick'
+          ? null
+          : globalThis.prompt('K 線解析度（例如 1m、5m、1d；留空刪除該 slot 全部 K 線）', '1m')?.trim() ||
+            null;
+      const label =
+        kindRaw === 'tick'
+          ? 'tick'
+          : resolution
+            ? `${resolution} K 線`
+            : '全部 K 線';
+      if (!globalThis.confirm(`刪除 ${selectedKey}（${slotQueryForSymbol(row).source}）的 ${label}？`)) return;
       void (async () => {
         const slot = slotQueryForSymbol(row);
         try {
-          await deleteSlotData(slot.source, slot.symbol, 'bar', '1m');
+          await deleteSlotData(slot.source, slot.symbol, kindRaw, resolution);
           delete slotCache[slotCacheKey(slot.source, slot.symbol)];
-          pushLog(`已刪除資料 ${slot.symbol}（${slot.source}）`, true);
+          pushLog(`已刪除資料 ${slot.symbol}（${slot.source} · ${label}）`, true);
           paint();
         } catch (e) {
           pushLog(String(e), false);
