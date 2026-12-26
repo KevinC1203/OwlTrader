@@ -228,7 +228,11 @@ public static class ChartHostFactory
             return;
         }
 
-        await marketData.EnsureHistoryAsync(symbol, interval, fromUtcSeconds, toUtcSeconds, session, cancellationToken)
+        var backfillInstrument = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+            symbolSettings,
+            symbol,
+            DateTimeOffset.UtcNow) ?? symbol;
+        await marketData.EnsureHistoryAsync(backfillInstrument, interval, fromUtcSeconds, toUtcSeconds, session, cancellationToken)
             .ConfigureAwait(false);
     }
 

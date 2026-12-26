@@ -132,9 +132,15 @@ const ICON_ORDER_ENTRY = `<svg class="owl-chart-right-rail__icon" viewBox="0 0 2
 
 const ICON_STRATEGIES = `<svg class="owl-chart-right-rail__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/><circle cx="19" cy="17" r="3"/><path d="m21 19-1.5-1.5"/></svg>`;
 
-async function fetchTradingSnapshot(accountId: string | undefined): Promise<TradingSnapshot> {
+async function fetchTradingSnapshot(
+  accountId: string | undefined,
+  chartSymbol: string | undefined,
+): Promise<TradingSnapshot> {
   if (!accountId) return emptyTradingSnapshot();
   const params = new URLSearchParams({ accountId });
+  if (chartSymbol?.trim()) {
+    params.set('chartSymbol', chartSymbol.trim());
+  }
   const response = await fetch(`${apiBase()}/api/trading/snapshot?${params.toString()}`);
   if (!response.ok) return emptyTradingSnapshot();
   const json = (await response.json()) as TradingSnapshot;
@@ -143,6 +149,7 @@ async function fetchTradingSnapshot(accountId: string | undefined): Promise<Trad
     positions: json.positions ?? [],
     fills: json.fills ?? [],
     syncWarning: json.syncWarning ?? null,
+    symbolScope: json.symbolScope ?? null,
   };
 }
 
@@ -1033,7 +1040,7 @@ export function mountChartTradingUi(
   async function refreshSnapshot(): Promise<void> {
     runtimeActive = await fetchRuntimeActive();
     syncOrderEntryUi();
-    snapshot = await fetchTradingSnapshot(ctx.getAccountId());
+    snapshot = await fetchTradingSnapshot(ctx.getAccountId(), ctx.getSymbol());
     if (snapshot.syncWarning) {
       orderMsg.className = 'owl-order-entry__msg owl-error';
       orderMsg.textContent = snapshot.syncWarning;
