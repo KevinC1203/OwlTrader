@@ -59,6 +59,11 @@ public sealed class BarHistoricalLoader
             ? continuous.Symbol
             : config.InstrumentId;
 
+        var requestSlot = TryGetStrictStorageSlot(config.InstrumentId);
+        var continuousSlot = symbolDef is { IsContinuous: true }
+            ? TryGetStrictStorageSlot(canonicalInstrumentId) ?? requestSlot
+            : null;
+
         async Task<IReadOnlyList<Bar>> LoadOutrightChainAsync(
             BarDataSeriesConfig seriesConfig,
             UtcNanoseconds start,
@@ -67,6 +72,23 @@ public sealed class BarHistoricalLoader
             CancellationToken ct)
         {
             var canonicalDef = _symbolLookup?.Invoke(canonicalInstrumentId) ?? symbolDef;
+            if (continuousSlot is not null)
+            {
+                return await LoadOutrightExactInstrumentAsync(
+                        seriesConfig,
+                        ResolveOutrightSymbolDefinition(
+                            seriesConfig.InstrumentId,
+                            canonicalInstrumentId,
+                            canonicalDef),
+                        start,
+                        end,
+                        max,
+                        intervalMinutes,
+                        ct,
+                        continuousSlot.Value.StorageSourceId)
+                    .ConfigureAwait(false);
+            }
+
             var merged = await TryLoadMultiSourceAsync(
                     seriesConfig,
                     canonicalInstrumentId,
@@ -95,18 +117,36 @@ public sealed class BarHistoricalLoader
                 .ConfigureAwait(false);
         }
 
-        var quoteManagerBars = await TryLoadQuoteManagerSlotAsync(
-                config,
-                symbolDef,
-                startInclusive,
-                endExclusive,
-                maxBars,
-                intervalMinutes,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (quoteManagerBars is { Count: > 0 })
+        if (requestSlot is not null && symbolDef is not { IsContinuous: true })
         {
-            return quoteManagerBars;
+            return await LoadStrictStorageSlotAsync(
+                    config,
+                    symbolDef,
+                    requestSlot.Value,
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (requestSlot is not null && symbolDef is { IsContinuous: true })
+        {
+            var directSlotBars = await LoadStrictStorageSlotAsync(
+                    config,
+                    symbolDef,
+                    requestSlot.Value,
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (directSlotBars.Count > 0)
+            {
+                return directSlotBars;
+            }
         }
 
         if (_continuousStitcher is not null && symbolDef is { IsContinuous: true })
@@ -125,7 +165,20 @@ public sealed class BarHistoricalLoader
                 stitched = ApplySessionFilter(stitched, config, symbolDef);
             }
 
-            return stitched;
+            if (continuousSlot is not null)
+            {
+                return stitched;
+            }
+
+            if (stitched.Count > 0)
+            {
+                return stitched;
+            }
+        }
+
+        if (requestSlot is not null)
+        {
+            return [];
         }
 
         var multiSource = await TryLoadMultiSourceAsync(
@@ -156,38 +209,29 @@ public sealed class BarHistoricalLoader
             .ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<Bar>?> TryLoadQuoteManagerSlotAsync(
+    private (string StorageSourceId, string SymbolCode)? TryGetStrictStorageSlot(string instrumentId) =>
+        _resolveBarStorageSlot?.Invoke(instrumentId);
+
+    private Task<IReadOnlyList<Bar>> LoadStrictStorageSlotAsync(
         BarDataSeriesConfig config,
         SymbolDefinition? symbolDef,
+        (string StorageSourceId, string SymbolCode) slot,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
         int? maxBars,
         int intervalMinutes,
         CancellationToken cancellationToken)
     {
-        if (_resolveBarStorageSlot is null)
-        {
-            return null;
-        }
-
-        var slot = _resolveBarStorageSlot(config.InstrumentId);
-        if (slot is null)
-        {
-            return null;
-        }
-
-        var storageConfig = config with { InstrumentId = slot.Value.SymbolCode };
-        var bars = await LoadOutrightExactInstrumentAsync(
-                storageConfig,
-                symbolDef ?? _symbolLookup?.Invoke(slot.Value.SymbolCode),
-                startInclusive,
-                endExclusive,
-                maxBars,
-                intervalMinutes,
-                cancellationToken,
-                slot.Value.StorageSourceId)
-            .ConfigureAwait(false);
-        return bars.Count > 0 ? bars : null;
+        var storageConfig = config with { InstrumentId = slot.SymbolCode };
+        return LoadOutrightExactInstrumentAsync(
+            storageConfig,
+            symbolDef ?? _symbolLookup?.Invoke(slot.SymbolCode),
+            startInclusive,
+            endExclusive,
+            maxBars,
+            intervalMinutes,
+            cancellationToken,
+            slot.StorageSourceId);
     }
 
     private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(

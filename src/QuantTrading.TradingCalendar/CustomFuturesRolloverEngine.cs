@@ -61,6 +61,77 @@ public static class CustomFuturesRolloverEngine
         return true;
     }
 
+    public static DateOnly ResolveEventRolloverTradingDay(
+        DateOnly lastTradingDay,
+        DateOnly timeFallbackRollover,
+        IReadOnlyList<DatedCustomFuturesDailyMetrics> currentMetrics,
+        IReadOnlyList<DatedCustomFuturesDailyMetrics> nextMetrics,
+        ContinuousFuturesConfig config,
+        TaifexHolidayCalendar holidays)
+    {
+        var upper = timeFallbackRollover;
+        if (upper > lastTradingDay)
+        {
+            upper = lastTradingDay;
+        }
+
+        var day = upper;
+        for (var guard = 0; guard < 400; guard++)
+        {
+            if (!TryExtractMetricTail(currentMetrics, day, config.DaysOfHigher, holidays, out var currentTail)
+                || !TryExtractMetricTail(nextMetrics, day, config.DaysOfHigher, holidays, out var nextTail))
+            {
+                day = holidays.AddTradingDays(day, -1);
+                if (day < upper.AddMonths(-18))
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            if (EventRolloverTriggered(currentTail, nextTail, config))
+            {
+                return day;
+            }
+
+            if (day <= upper.AddMonths(-18))
+            {
+                break;
+            }
+
+            day = holidays.AddTradingDays(day, -1);
+        }
+
+        return timeFallbackRollover;
+    }
+
+    private static bool TryExtractMetricTail(
+        IReadOnlyList<DatedCustomFuturesDailyMetrics> series,
+        DateOnly endDay,
+        int days,
+        TaifexHolidayCalendar holidays,
+        out IReadOnlyList<CustomFuturesDailyMetrics> tail)
+    {
+        var byDay = series.ToDictionary(x => x.TradingDay, x => x.Metrics);
+        var collected = new List<CustomFuturesDailyMetrics>(days);
+        var day = endDay;
+        for (var i = 0; i < days; i++)
+        {
+            if (!byDay.TryGetValue(day, out var metrics))
+            {
+                tail = [];
+                return false;
+            }
+
+            collected.Insert(0, metrics);
+            day = holidays.AddTradingDays(day, -1);
+        }
+
+        tail = collected;
+        return true;
+    }
+
     public static IReadOnlyList<CustomFuturesUnderlyingContract> ApplyContractRank(
         IReadOnlyList<CustomFuturesUnderlyingContract> orderedByExpiry,
         int contractRankNearest)

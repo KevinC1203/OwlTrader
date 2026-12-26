@@ -33,16 +33,24 @@ public sealed class BarHistoricalLoaderMultiSourceTests
     }
 
     [Fact]
-    public async Task REQ_SymbolParity_AC10_MultiSourceMerge_PriorityOneWinsOnOverlappingSegmentBar()
+    public async Task REQ_SymbolParity_AC10_StrictSlot_IgnoresOtherSourcesEvenWhenEmpty()
     {
         var env = LoaderTestEnvironment.Create();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var ts = TaipeiNs(new DateOnly(2027, 1, 5), new TimeOnly(9, 1), tz);
-        env.Catalog.Add(MakeMinuteBar("MTX-202701", ts, 17_000m, "rpt"), CatalogDataSourceIds.Taifex);
         env.Catalog.Add(MakeMinuteBar("MXFA7", ts, 17_001m, "fubon"), CatalogDataSourceIds.Fubon);
 
         var start = new UtcNanoseconds(ts.Value - 120_000_000_000L);
         var end = new UtcNanoseconds(ts.Value + 120_000_000_000L);
+        var empty = await env.Loader.LoadAsync(
+            new BarDataSeriesConfig("MTX", "1m", "both"),
+            start,
+            end,
+            null,
+            CancellationToken.None);
+        Assert.Empty(empty);
+
+        env.Catalog.Add(MakeMinuteBar("MTX", ts, 17_000m, "rpt"), CatalogDataSourceIds.Taifex);
         var bars = await env.Loader.LoadAsync(
             new BarDataSeriesConfig("MTX", "1m", "both"),
             start,
@@ -135,7 +143,8 @@ public sealed class BarHistoricalLoaderMultiSourceTests
                 Store.TryGet,
                 Store.CreateContinuousResolver(),
                 Store.CreateCanonicalMapper(),
-                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf));
+                (sym, asOf) => Store.TryResolveFrontMonthOutright(sym, asOf),
+                Store.TryResolveBarStorageSlot);
         }
 
         private static string RepoRoot() =>
