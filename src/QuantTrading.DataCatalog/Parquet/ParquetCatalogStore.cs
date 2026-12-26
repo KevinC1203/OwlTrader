@@ -610,6 +610,96 @@ public sealed class ParquetCatalogStore
 
         yield return GetTickParquetPath(new InstrumentId(code));
     }
+
+    public IReadOnlyList<CatalogDatasetEntry> ListDatasetsForSlot(string storageSourceId, string code)
+    {
+        if (!File.Exists(ManifestPath))
+        {
+            return [];
+        }
+
+        var manifest = JsonSerializer.Deserialize<CatalogManifestDocument>(File.ReadAllText(ManifestPath))
+            ?? new CatalogManifestDocument();
+        var source = NormalizeStorageSourceId(storageSourceId);
+        var sym = code.Trim();
+        return manifest.Datasets
+            .Where(d =>
+                string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(d => d.Kind)
+            .ThenBy(d => d.BarType ?? string.Empty)
+            .ToList();
+    }
+
+    public async Task DeleteSlotDataAsync(
+        string storageSourceId,
+        string code,
+        string kind,
+        string? resolution,
+        CancellationToken cancellationToken)
+    {
+        var source = NormalizeStorageSourceId(storageSourceId);
+        var sym = code.Trim();
+        string? relativePath = null;
+        if (string.Equals(kind, "tick", StringComparison.OrdinalIgnoreCase))
+        {
+            relativePath = BuildTickRelativePath(source, sym);
+        }
+        else if (string.Equals(kind, "bar", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(resolution))
+        {
+            relativePath = BuildBarRelativePath(source, sym, resolution!);
+        }
+        else
+        {
+            throw new InvalidOperationException("Delete requires kind=tick or kind=bar with resolution.");
+        }
+
+        var fullPath = Path.Combine(_rootDirectory, relativePath);
+        if (File.Exists(fullPath))
+        {
+            File.Delete(fullPath);
+        }
+
+        CatalogManifestDocument manifest;
+        if (File.Exists(ManifestPath))
+        {
+            await using var read = File.OpenRead(ManifestPath);
+            manifest = await JsonSerializer.DeserializeAsync<CatalogManifestDocument>(read, cancellationToken: cancellationToken)
+                .ConfigureAwait(false) ?? new CatalogManifestDocument();
+        }
+        else
+        {
+            manifest = new CatalogManifestDocument();
+        }
+
+        manifest.Datasets.RemoveAll(d =>
+            string.Equals(d.InstrumentId, sym, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(NormalizeStorageSourceId(d.StorageSourceId), source, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase)
+            && (resolution is null
+                || string.Equals(d.BarType, resolution, StringComparison.OrdinalIgnoreCase)));
+        manifest.Version += 1;
+        await using (var write = File.Create(ManifestPath))
+        {
+            await JsonSerializer.SerializeAsync(write, manifest, ManifestJsonOptions, cancellationToken).ConfigureAwait(false);
+        }
+
+        TryDeleteEmptyParents(Path.GetDirectoryName(fullPath));
+    }
+
+    private static void TryDeleteEmptyParents(string? directory)
+    {
+        while (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+        {
+            if (Directory.EnumerateFileSystemEntries(directory).Any())
+            {
+                break;
+            }
+
+            Directory.Delete(directory);
+            directory = Path.GetDirectoryName(directory);
+        }
+    }
 }
 
 public sealed record ParquetWriteResult(string ParquetPath, int ManifestVersion);

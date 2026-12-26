@@ -27,19 +27,26 @@ describe('symbolSettingsPage', () => {
   });
 
   it('REQ_QuoteManager_AC11_ResolvesStorageSourceFromMapping', () => {
-    const taifex = resolveQuoteManagerStorageSource({
+    const taifex = resolveQuoteManagerStorageSource(null, {
       dataSources: [{ priority: 1, sourceType: 'LocalTaifexRpt', symbolCode: 'MTX', enabled: true }],
     });
     expect(taifex.sourceId).toBe('taifex');
-    const fubon = resolveQuoteManagerStorageSource({
+    const fubon = resolveQuoteManagerStorageSource(null, {
       dataSources: [{ priority: 2, sourceType: 'BrokerFubon', symbolCode: 'MXFA7', enabled: true }],
     });
     expect(fubon.sourceId).toBe('fubon');
-    expect(resolveQuoteManagerStorageCode(
-      { dataSources: [{ priority: 1, sourceType: 'BrokerFubon', symbolCode: 'mxfa7', enabled: true }] },
-      'MTX',
-      'fubon',
-    )).toBe('MXFA7');
+    expect(
+      resolveQuoteManagerStorageCode(
+        { symbol: 'MTX', storageSourceId: 'fubon' },
+        { dataSources: [{ priority: 1, sourceType: 'BrokerFubon', symbolCode: 'mxfa7', enabled: true }] },
+      ),
+    ).toBe('MTX');
+    expect(
+      resolveQuoteManagerStorageCode(
+        { symbol: 'MTX' },
+        { dataSources: [{ priority: 1, sourceType: 'BrokerFubon', symbolCode: 'mxfa7', enabled: true }] },
+      ),
+    ).toBe('MXFA7');
   });
 
   it('REQ_SymbolBrokerSpec_AC13_ShouldShowAutofillOnlyWhenSupported', () => {

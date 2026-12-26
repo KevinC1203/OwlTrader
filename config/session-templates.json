@@ -1,0 +1,58 @@
+{
+  "Version": "1",
+  "Templates": [
+    {
+      "Id": "taifex-day",
+      "Label": "TAIFEX \u65E5\u76E4 (08:45\u201313:45)",
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        }
+      ]
+    },
+    {
+      "Id": "taifex-full",
+      "Label": "TAIFEX \u5168\u65E5\u76E4 (\u65E5\u002B\u591C)",
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ]
+    },
+    {
+      "Id": "tw-stock",
+      "Label": "\u53F0\u80A1\u73FE\u8CA8 (09:00\u201313:30)",
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "09:00",
+          "CloseDay": "Monday",
+          "CloseTime": "13:30",
+          "SessionEnd": true,
+          "Label": "\u73FE\u8CA8"
+        }
+      ]
+    }
+  ]
+}

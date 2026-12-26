@@ -1,0 +1,275 @@
+{
+  "Version": "1",
+  "Entries": [
+    {
+      "SymbolRoot": "EXF",
+      "DisplayName": "\u96FB\u5B50\u671F\u8CA8",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 4000,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "EXF"
+    },
+    {
+      "SymbolRoot": "FXF",
+      "DisplayName": "\u91D1\u878D\u671F\u8CA8",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 1000,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "FXF"
+    },
+    {
+      "SymbolRoot": "MTX",
+      "DisplayName": "\u5C0F\u53F0",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 50,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "MXF"
+    },
+    {
+      "SymbolRoot": "MXF",
+      "DisplayName": "\u5C0F\u53F0\u671F\u8CA8",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 50,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "MXF"
+    },
+    {
+      "SymbolRoot": "TE",
+      "DisplayName": "\u96FB\u5B50",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 4000,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "EXF"
+    },
+    {
+      "SymbolRoot": "TF",
+      "DisplayName": "\u91D1\u878D",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 1000,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "FXF"
+    },
+    {
+      "SymbolRoot": "TMF",
+      "DisplayName": "\u5FAE\u53F0",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 10,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "TMF"
+    },
+    {
+      "SymbolRoot": "TX",
+      "DisplayName": "\u53F0\u6307",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 200,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "TXF"
+    },
+    {
+      "SymbolRoot": "TXF",
+      "DisplayName": "\u53F0\u6307\u671F\u8CA8",
+      "AssetClass": "Futures",
+      "Exchange": "TAIFEX",
+      "Currency": "TWD",
+      "PriceScaleDenominator": 1,
+      "MinMovement": 1,
+      "BigPointValue": 200,
+      "SessionTimeZone": "Asia/Taipei",
+      "Sessions": [
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "08:45",
+          "CloseDay": "Monday",
+          "CloseTime": "13:45",
+          "SessionEnd": true,
+          "Label": "\u65E5\u76E4"
+        },
+        {
+          "OpenDay": "Monday",
+          "OpenTime": "15:00",
+          "CloseDay": "Tuesday",
+          "CloseTime": "05:00",
+          "SessionEnd": false,
+          "Label": "\u591C\u76E4"
+        }
+      ],
+      "ContractCodePrefix": "TXF"
+    }
+  ]
+}

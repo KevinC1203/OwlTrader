@@ -1,4 +1,26 @@
 import { getJson, sendJson } from './settingsApi';
+import { createEventLog } from './symbolSettingsEventLog';
+import {
+  deleteSlotData,
+  exportSlotBars,
+  fetchDataSourcesStatus,
+  fetchSlotSummary,
+  slotCacheKey,
+  slotQueryForSymbol,
+} from './symbolSettingsQmApi';
+import {
+  filterAndSortQmRows,
+  renderQmEditDialogShell,
+  renderQmEventLog,
+  renderQmFilterPane,
+  renderQmSimpleModal,
+  renderQmTable,
+  renderQmToolbar,
+  type QmCategoryFilter,
+  type QmEditTab,
+  type QmFindColumn,
+  type QmSortKey,
+} from './symbolSettingsQuoteManagerLayout';
 import {
   SYMBOL_SEARCH_SOURCE_OPTIONS,
   buildSymbolSearchQueryParams,
@@ -8,77 +30,42 @@ import {
   type SymbolSearchMatch,
 } from './symbolSettingsSearch';
 import {
-  MAPPING_SAVED_MESSAGE,
-  PRESET_APPLIED_SAVED_MESSAGE,
-  addDataSourceRow,
-  applyPresetAndNormalize,
-  resolveActiveSymbolCode,
-  saveMappingAndNormalize,
-} from './symbolSettingsSourceMappingActions';
+  fetchSymbolDictionary,
+  importSymbolList,
+  parseSymbolListCsv,
+  readDictionaryFromDom,
+  renderDictionaryPanel,
+  saveDictionaryEntry,
+  deleteDictionaryEntry,
+  type SymbolDictionaryEntryDto,
+} from './symbolSettingsDictionary';
 import {
-  applyTaiwanFuturesPreset,
-  emptySourceMappingDraft,
-  fetchSourceMapping,
-  normalizeSourceMapping,
-  reorderDataSources,
-  saveSourceMapping,
-  type SourceMappingDto,
-} from './symbolSettingsSourceMapping';
+  STORAGE_SOURCE_EDIT_OPTIONS,
+  STORAGE_SOURCE_FILTER_OPTIONS,
+  renderLegacyMappingReadOnly,
+  resolveEffectiveStorageSourceId,
+  resolveQuoteManagerApiSymbolCode,
+  resolveQuoteManagerStorageCode,
+  resolveQuoteManagerStorageSource,
+  symbolMatchesStorageCategory,
+  type StorageSourceFilter,
+} from './symbolSettingsQuoteManager';
 import {
-  readSourceMappingFromDom,
-  renderSourceMappingPanel,
-  type SourceMappingPanelStatus,
-} from './symbolSettingsSourceMappingUi';
+  bindCustomFuturesLivePreview,
+  readContractMonthLettersFromDom,
+  renderCustomFuturesSection,
+  updateCustomFuturesEncodedPreview,
+  validateCustomFuturesSymbolRoot,
+  clampInt,
+} from './symbolSettingsCustomFutures';
+import { emptySourceMappingDraft, fetchSourceMapping, normalizeSourceMapping, type SourceMappingDto } from './symbolSettingsSourceMapping';
 
 export type { SymbolSearchMatch } from './symbolSettingsSearch';
-
-export function resolveQuoteManagerStorageSource(mapping: SourceMappingDto): { sourceId: string; label: string } {
-  const enabled = [...(mapping.dataSources ?? [])]
-    .filter((d) => d.enabled !== false)
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
-  const primary = enabled[0];
-  if (primary?.sourceType === 'BrokerFubon') {
-    return { sourceId: 'fubon', label: '富邦 API · fubon' };
-  }
-
-  if (primary?.sourceType === 'LocalTaifexRpt') {
-    return { sourceId: 'taifex', label: '期交所 · taifex' };
-  }
-
-  if (primary?.sourceType === 'LocalSymbol') {
-    return { sourceId: 'custom', label: '自訂 · custom' };
-  }
-
-  if ((mapping.externalCodes ?? []).some((e) => (e.sourceId ?? '').toLowerCase() === 'fubon')) {
-    return { sourceId: 'fubon', label: '富邦 API · fubon' };
-  }
-
-  return { sourceId: 'custom', label: '自訂 · custom' };
-}
-
-export function resolveQuoteManagerStorageCode(
-  mapping: SourceMappingDto,
-  symbolCode: string,
-  sourceId: string,
-): string {
-  const sid = sourceId.trim().toLowerCase();
-  const enabled = [...(mapping.dataSources ?? [])]
-    .filter((d) => d.enabled !== false)
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
-  const match = enabled.find((d) => {
-    if (sid === 'fubon') {
-      return d.sourceType === 'BrokerFubon';
-    }
-
-    if (sid === 'taifex') {
-      return d.sourceType === 'LocalTaifexRpt';
-    }
-
-    return d.sourceType === 'LocalSymbol';
-  });
-  const code = match?.symbolCode?.trim() || symbolCode.trim();
-  return code.toUpperCase();
-}
+export {
+  resolveQuoteManagerApiSymbolCode,
+  resolveQuoteManagerStorageCode,
+  resolveQuoteManagerStorageSource,
+} from './symbolSettingsQuoteManager';
 
 export function formatContinuousBackfillSummaryMessage(summary: {
   segmentsSucceeded?: number;
@@ -134,6 +121,13 @@ export type ContinuousDto = {
   fixedDayOfMonth?: { dayOfMonth: number; tradingDayOffset: number } | null;
   rolloverTime?: string | null;
   backAdjustmentMode?: string | null;
+  rolloverMode?: string | null;
+  contractRankNearest?: number;
+  contractMonthLetters?: string[] | null;
+  tradingDaysPriorToExpiration?: number;
+  offsetMonthsPrior?: number;
+  daysOfHigher?: number;
+  eventMetric?: string | null;
 };
 
 export type SymbolDto = {
@@ -153,6 +147,12 @@ export type SymbolDto = {
   continuousConfig?: ContinuousDto | null;
   isBuiltIn?: boolean;
   activeContract?: ActiveContractDto | null;
+  storageSourceId?: string | null;
+  symbolRoot?: string | null;
+  executionSymbol?: string | null;
+  symbolDictionaryInherited?: boolean;
+  customFuturesSymbolCode?: string | null;
+  customFuturesStitchWarnings?: string[] | null;
   sourceMapping?: SourceMappingDto | null;
 };
 
@@ -279,7 +279,7 @@ type PreviewRolloverResponse = {
   upcomingRollovers: RolloverScheduleEntryDto[];
 };
 
-type SettingsTab = 'spec' | 'sessions' | 'continuous' | 'taifex-data' | 'source-mapping';
+type QmOverlay = null | 'edit' | 'dictionary' | 'import-list' | 'session-templates' | 'taifex' | 'data-sources';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -321,9 +321,12 @@ const CONTINUOUS_PRESETS: { id: string; label: string; apply: (base: ContinuousD
     label: '台指連續 (TX)',
     apply: () => ({
       rootSymbol: 'TX',
-      contractMonths: Array.from({ length: 12 }, (_, i) => i + 1),
+      contractMonths: [3, 6, 9, 12],
+      contractMonthLetters: ['H', 'M', 'U', 'Z'],
       contractCodePrefix: 'TXF',
       rolloverRuleType: 'NthWeekdayOfMonth',
+      rolloverMode: 'Legacy',
+      contractRankNearest: 1,
       nthWeekday: { nth: 3, weekday: 'Wednesday', tradingDayOffset: -1 },
       rolloverTime: '13:30',
       backAdjustmentMode: 'None',
@@ -336,6 +339,9 @@ const CONTINUOUS_PRESETS: { id: string; label: string; apply: (base: ContinuousD
       rootSymbol: 'ES',
       contractMonths: [3, 6, 9, 12],
       rolloverRuleType: 'DaysBeforeExpiry',
+      rolloverMode: 'Legacy',
+      contractRankNearest: 1,
+      contractMonthLetters: ['H', 'M', 'U', 'Z'],
       daysBeforeExpiry: { tradingDaysBeforeExpiry: 8, useCalendarDays: false },
       rolloverTime: '16:00',
       backAdjustmentMode: 'None',
@@ -371,6 +377,9 @@ function defaultSymbolDraft(): SymbolDto {
     isContinuous: false,
     continuousConfig: null,
     isBuiltIn: false,
+    storageSourceId: 'custom',
+    symbolRoot: '',
+    executionSymbol: '',
   };
 }
 
@@ -380,18 +389,27 @@ function cloneSymbol(dto: SymbolDto): SymbolDto {
 
 export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void> {
   root.replaceChildren();
-  root.className = 'owl-page owl-symbol-settings-host';
-  root.innerHTML = `<div class="owl-symbol-settings"><div class="owl-muted">載入商品設定…</div></div>`;
+  root.className = 'owl-page owl-symbol-settings-host owl-qm-host';
+  root.innerHTML = `<div class="owl-qm"><div class="owl-muted">載入商品設定…</div></div>`;
 
-  const shell = root.querySelector('.owl-symbol-settings');
+  const shell = root.querySelector('.owl-qm');
   if (!shell) return;
 
+  const eventLog = createEventLog();
   let symbols: SymbolDto[] = [];
   let selectedKey = '';
   let draft: SymbolDto = defaultSymbolDraft();
   let isNew = false;
-  let activeTab: SettingsTab = 'spec';
-  let filter = '';
+  let overlay: QmOverlay = null;
+  let editTab: QmEditTab = 'settings';
+  let qmSourceFilter: StorageSourceFilter = '';
+  let qmCategoryFilter: QmCategoryFilter = '';
+  let qmFindQuery = '';
+  let qmFindColumn: QmFindColumn = 'all';
+  let qmSortKey: QmSortKey = 'symbol';
+  let qmSortDir: 'asc' | 'desc' = 'asc';
+  let logCollapsed = false;
+  const slotCache: Record<string, string> = {};
   let brokerCatalog: BrokerCatalogStatus = { supported: false, connected: false };
   let brokerSpecNote = '';
   let apiSearchQuery = '';
@@ -400,11 +418,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
   let apiSearchHint = '';
   let apiSearchTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceMappingDraft: SourceMappingDto = emptySourceMappingDraft();
-  let sourceMappingStatus: SourceMappingPanelStatus | null = null;
-
-  const clearSourceMappingStatus = (): void => {
-    sourceMappingStatus = null;
-  };
+  let dictionaryEntries: SymbolDictionaryEntryDto[] = [];
+  let dictionarySelectedRoot = '';
+  let dictionaryDraft: SymbolDictionaryEntryDto = { symbolRoot: '', sessions: [] };
+  let dictionaryIsNew = false;
+  let dictionaryStatus = '';
+  let dictionaryStatusOk = true;
 
   const reloadList = async (): Promise<void> => {
     const payload = await getJson<SymbolListResponse>('/api/symbols');
@@ -417,10 +436,31 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     }
   };
 
+  const loadDictionary = async (): Promise<void> => {
+    try {
+      dictionaryEntries = await fetchSymbolDictionary();
+      if (!dictionaryIsNew && dictionarySelectedRoot) {
+        const hit = dictionaryEntries.find((e) => (e.symbolRoot ?? '') === dictionarySelectedRoot);
+        if (hit) {
+          dictionaryDraft = { ...hit };
+        } else if (dictionaryEntries.length > 0) {
+          dictionarySelectedRoot = dictionaryEntries[0].symbolRoot ?? '';
+          dictionaryDraft = { ...dictionaryEntries[0] };
+          dictionaryIsNew = false;
+        }
+      } else if (!dictionaryIsNew && dictionaryEntries.length > 0 && !dictionarySelectedRoot) {
+        dictionarySelectedRoot = dictionaryEntries[0].symbolRoot ?? '';
+        dictionaryDraft = { ...dictionaryEntries[0] };
+      }
+    } catch (err) {
+      dictionaryEntries = [];
+      dictionaryStatus = String(err);
+      dictionaryStatusOk = false;
+    }
+  };
+
   const loadSelected = async (): Promise<void> => {
-    clearSourceMappingStatus();
     if (isNew) {
-      draft = defaultSymbolDraft();
       return;
     }
     if (!selectedKey) {
@@ -562,10 +602,63 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     paint();
   };
 
+  const pushLog = (text: string, ok = true): void => {
+    eventLog.push(text, ok);
+    const body = document.getElementById('qm-log-body');
+    if (body) {
+      body.innerHTML = eventLog.renderHtml();
+    }
+  };
+
   const setMessage = (el: HTMLElement | null, text: string, ok: boolean): void => {
     if (!el) return;
     el.textContent = text;
     el.className = ok ? 'owl-ok' : 'owl-error';
+    if (text.trim()) {
+      pushLog(text, ok);
+    }
+  };
+
+  const selectedListRow = (): SymbolDto | undefined =>
+    symbols.find((s) => (s.symbol ?? '') === selectedKey);
+
+  const openEdit = async (sym?: string, tab: QmEditTab = 'settings'): Promise<void> => {
+    if (sym) {
+      selectedKey = sym;
+      isNew = false;
+    }
+    overlay = 'edit';
+    editTab = tab;
+    await loadSelected();
+    paint();
+  };
+
+  const closeOverlay = (): void => {
+    overlay = null;
+    paint();
+  };
+
+  const hydrateSlotSummaries = async (rows: SymbolDto[]): Promise<void> => {
+    await Promise.all(
+      rows.map(async (s) => {
+        const key = s.symbol ?? '';
+        if (!key) return;
+        const { source, symbol } = slotQueryForSymbol(s);
+        const cacheKey = slotCacheKey(source, symbol);
+        if (slotCache[cacheKey] !== undefined) {
+          return;
+        }
+        try {
+          slotCache[cacheKey] = await fetchSlotSummary(source, symbol);
+        } catch {
+          slotCache[cacheKey] = '—';
+        }
+        const cell = document.querySelector<HTMLElement>(`[data-slot-range="${key}"]`);
+        if (cell) {
+          cell.textContent = slotCache[cacheKey];
+        }
+      }),
+    );
   };
 
   const collectFromDom = (): SymbolDto => {
@@ -577,9 +670,14 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       ? monthsRaw.split(/[,\s]+/).map((p) => Number(p.trim())).filter((n) => Number.isFinite(n) && n >= 1 && n <= 12)
       : [];
     const ruleType = q('sym-roll-type');
+    const cfRoot =
+      q('sym-cf-symbol-root').trim().toUpperCase() ||
+      q('sym-symbol-root').trim().toUpperCase() ||
+      q('sym-cont-root').trim().toUpperCase() ||
+      null;
     const continuousConfig: ContinuousDto | null = check('sym-is-continuous')
       ? {
-          rootSymbol: q('sym-cont-root') || null,
+          rootSymbol: cfRoot,
           contractMonths: contractMonths.length > 0 ? contractMonths : null,
           contractCodePrefix: q('sym-cont-prefix') || null,
           rolloverRuleType: ruleType || null,
@@ -606,11 +704,18 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                 }
               : null,
           rolloverTime: q('sym-roll-time') || '13:30',
-          backAdjustmentMode: q('sym-back-adj') || 'None',
+          backAdjustmentMode: q('sym-cf-back-adj') || 'None',
+          rolloverMode: q('sym-cf-rollover-mode') || 'Legacy',
+          contractRankNearest: clampInt(Number(q('sym-cf-rank')) || 1, 1, 99),
+          contractMonthLetters: readContractMonthLettersFromDom(),
+          tradingDaysPriorToExpiration: clampInt(Number(q('sym-cf-trading-days')) || 0, 0, 99),
+          offsetMonthsPrior: clampInt(Number(q('sym-cf-offset-months')) || 0, 0, 9),
+          daysOfHigher: clampInt(Number(q('sym-cf-days-higher')) || 1, 1, 9),
+          eventMetric: q('sym-cf-event-metric') || 'Volume',
         }
       : null;
 
-    return {
+  const body: SymbolDto = {
       symbol: q('sym-code').trim().toUpperCase() || null,
       displayName: q('sym-display') || null,
       description: q('sym-desc') || null,
@@ -625,74 +730,53 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       isContinuous: check('sym-is-continuous'),
       continuousConfig,
       isBuiltIn: draft.isBuiltIn,
+      storageSourceId:
+        q('sym-cf-storage-source').trim().toLowerCase() ||
+        q('sym-storage-source').trim().toLowerCase() ||
+        'custom',
+      symbolRoot: cfRoot,
+      executionSymbol: q('sym-execution-symbol').trim().toUpperCase() || null,
     };
+    return body;
   };
 
-  const paint = (): void => {
-    const filtered = symbols.filter((s) => {
-      const hay = `${s.symbol ?? ''} ${s.displayName ?? ''}`.toLowerCase();
-      return hay.includes(filter.toLowerCase());
-    });
-    const readOnly = !isNew && draft.isBuiltIn === true;
-    const symCode = draft.symbol ?? '';
-    const cont = draft.continuousConfig ?? {};
-    const ruleType = cont.rolloverRuleType ?? 'DaysBeforeExpiry';
-    const monthsStr = (cont.contractMonths ?? []).join(', ');
-    const qmSource = resolveQuoteManagerStorageSource(sourceMappingDraft);
-    const qmCode = symCode ? resolveQuoteManagerStorageCode(sourceMappingDraft, symCode, qmSource.sourceId) : '';
-    const showApiBackfill = Boolean(symCode) && !draft.isContinuous && qmSource.sourceId === 'fubon';
-
-    shell!.innerHTML = `
-      <aside class="owl-symbol-settings__sidebar">
-        <label class="owl-field owl-symbol-settings__api-search"><span>商品搜尋</span>
-          <input id="sym-api-search" type="search" placeholder="代碼或中文名稱…" value="${escapeAttr(apiSearchQuery)}" autocomplete="off" />
-        </label>
-        <label class="owl-field owl-symbol-settings__api-search"><span>搜尋來源</span>
-          <select id="sym-api-search-source">
-            ${SYMBOL_SEARCH_SOURCE_OPTIONS.map(
-              (o) =>
-                `<option value="${o.value}" ${apiSearchSource === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`,
-            ).join('')}
-          </select>
-        </label>
-        <ul id="sym-api-search-results" class="owl-symbol-settings__search-results" role="listbox"></ul>
-        <div class="owl-symbol-settings__sidebar-head">
-          <input id="sym-filter" type="search" placeholder="搜尋已設定商品…" value="${escapeAttr(filter)}" />
-          <button type="button" class="oac-btn" id="sym-btn-new">新增</button>
-        </div>
-        <ul class="owl-symbol-settings__list" role="listbox">
-          ${filtered
-            .map((s) => {
-              const key = s.symbol ?? '';
-              const selected = !isNew && key === selectedKey;
-              const badge = s.isContinuous ? '<span class="owl-symbol-settings__badge">連</span>' : '';
-              const built = s.isBuiltIn ? '<span class="owl-symbol-settings__badge owl-symbol-settings__badge--built">內</span>' : '';
-              return `<li><button type="button" class="owl-symbol-settings__item${selected ? ' is-selected' : ''}" data-sym="${escapeAttr(key)}">${escapeHtml(key)} ${badge}${built}<span class="owl-symbol-settings__item-sub">${escapeHtml(s.displayName ?? '')}</span></button></li>`;
-            })
-            .join('')}
-          ${isNew ? '<li><button type="button" class="owl-symbol-settings__item is-selected" disabled>（新商品）</button></li>' : ''}
-        </ul>
-      </aside>
-      <div class="owl-symbol-settings__main">
-        <header class="owl-symbol-settings__toolbar">
-          <nav class="owl-symbol-settings__tabs" role="tablist">
-            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="spec" aria-pressed="${activeTab === 'spec'}">規格設定</button>
-            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="sessions" aria-pressed="${activeTab === 'sessions'}">交易時段</button>
-            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="continuous" aria-pressed="${activeTab === 'continuous'}">連續期貨換倉</button>
-            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="taifex-data" aria-pressed="${activeTab === 'taifex-data'}">期交所成交</button>
-            <button type="button" class="oac-btn owl-symbol-settings__tab" data-tab="source-mapping" aria-pressed="${activeTab === 'source-mapping'}">來源映射</button>
-          </nav>
-          <div class="owl-symbol-settings__toolbar-actions">
-            ${readOnly ? '<span class="owl-muted">內建商品僅供參考，可「複製為自訂」後編輯</span>' : ''}
-            <button type="button" class="oac-btn" id="sym-btn-clone" ${symCode ? '' : 'disabled'}>複製為自訂</button>
-            <button type="button" class="oac-btn" id="sym-btn-save" ${readOnly ? 'disabled' : ''}>儲存</button>
-            <button type="button" class="oac-btn" id="sym-btn-delete" ${readOnly || isNew ? 'disabled' : ''}>刪除</button>
-          </div>
-        </header>
-        <div class="owl-symbol-settings__body">
-          <section class="owl-symbol-settings__panel${activeTab === 'spec' ? '' : ' owl-hidden'}" data-panel="spec">
+  function buildEditPanelsHtml(
+    readOnly: boolean,
+    symCode: string,
+    storageSourceValue: string,
+    symbolRootValue: string,
+    executionValue: string,
+    legacyMappingHtml: string,
+    qmSource: { label: string },
+    qmCode: string,
+    defaultApiCode: string,
+    showDataActions: boolean,
+    cont: ContinuousDto,
+    ruleType: string,
+    monthsStr: string,
+  ): string {
+    const hide = (tab: QmEditTab) => (editTab === tab ? '' : ' owl-hidden');
+    return `
+          <section class="owl-symbol-settings__panel${hide('settings')}" data-panel="settings">
             <div class="owl-card">
-              <h2>規格</h2>
+              <h2>QuoteManager 來源</h2>
+              <div class="owl-grid">
+                <label class="owl-field"><span>來源類型</span>
+                  <select id="sym-storage-source" ${readOnly ? 'disabled' : ''}>
+                    ${STORAGE_SOURCE_EDIT_OPTIONS.map(
+                      (o) =>
+                        `<option value="${o.value}" ${storageSourceValue === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`,
+                    ).join('')}
+                  </select>
+                </label>
+                <label class="owl-field"><span>Symbol Root</span><input id="sym-symbol-root" type="text" value="${escapeAttr(symbolRootValue)}" placeholder="TX, ES…" ${readOnly ? 'readonly' : ''} /></label>
+                <label class="owl-field"><span>下單代碼 executionSymbol</span><input id="sym-execution-symbol" type="text" value="${escapeAttr(executionValue)}" ${readOnly ? 'readonly' : ''} /></label>
+              </div>
+              ${draft.symbolDictionaryInherited ? '<p class="owl-muted">部分規格由 Symbol Dictionary 繼承。</p>' : ''}
+              ${legacyMappingHtml}
+            </div>
+            <div class="owl-card">
+              <h2>商品規格</h2>
               ${
                 shouldShowBrokerAutofillButton(brokerCatalog) && !readOnly
                   ? `<div class="owl-actions">
@@ -702,7 +786,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                   : ''
               }
               <div class="owl-grid">
-                <label class="owl-field"><span>商品代碼</span><input id="sym-code" type="text" value="${escapeAttr(symCode)}" ${readOnly || (!isNew && Boolean(symCode)) ? 'readonly' : ''} /></label>
+                <label class="owl-field"><span>商品代碼</span><input id="sym-code" class="owl-symbol-code-input" type="text" value="${escapeAttr(symCode)}" ${readOnly || (!isNew && Boolean(symCode)) ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>顯示名稱</span><input id="sym-display" type="text" value="${escapeAttr(draft.displayName ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>交易所</span><input id="sym-exchange" type="text" value="${escapeAttr(draft.exchange ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
                 <label class="owl-field"><span>資產類別</span>
@@ -717,26 +801,24 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                 <label class="owl-field"><span>時區</span><input id="sym-tz" type="text" value="${escapeAttr(draft.sessionTimeZone ?? 'Asia/Taipei')}" ${readOnly ? 'readonly' : ''} /></label>
               </div>
               <label class="owl-field"><span>說明</span><textarea id="sym-desc" rows="3" ${readOnly ? 'readonly' : ''}>${escapeHtml(draft.description ?? '')}</textarea></label>
-              ${draft.tickSize !== undefined ? `<div class="owl-muted">Tick size（伺服器計算）：${draft.tickSize}</div>` : ''}
+              ${draft.tickSize !== undefined ? `<div class="owl-muted">Tick size：${draft.tickSize}</div>` : ''}
               ${draft.activeContract ? renderActiveContractBanner(draft.activeContract) : ''}
             </div>
             ${
-              symCode && !isNew
+              showDataActions
                 ? `<div class="owl-card owl-symbol-settings__data-actions">
-              <h2>歷史資料（QuoteManager）</h2>
-              <p class="owl-muted">來源別 <strong>${escapeHtml(qmSource.label)}</strong> · 儲存代碼 <code>${escapeHtml(qmCode)}</code></p>
-              <label class="owl-field"><span>匯入檔案路徑（CSV / Parquet）</span>
-                <input id="sym-manual-import-path" type="text" placeholder="/path/to/bars.csv" />
-              </label>
+              <p class="owl-muted">儲存代碼 <code>${escapeHtml(qmCode)}</code> · ${escapeHtml(qmSource.label)}</p>
+              <label class="owl-field"><span>匯入檔案路徑</span><input id="sym-manual-import-path" type="text" placeholder="/path/to/bars.csv" /></label>
+              <label class="owl-field"><span>API 回補代碼</span><input id="sym-api-symbol-code" type="text" value="${escapeAttr(defaultApiCode)}" /></label>
               <div class="owl-actions">
-                <button type="button" class="oac-btn" id="sym-btn-manual-import">手動匯入歷史資料</button>
-                ${showApiBackfill ? '<button type="button" class="oac-btn" id="sym-btn-api-backfill">API 回補歷史資料</button>' : ''}
+                <button type="button" class="oac-btn" id="sym-btn-manual-import">手動匯入</button>
+                <button type="button" class="oac-btn" id="sym-btn-api-backfill">API 回補</button>
               </div>
             </div>`
                 : ''
             }
           </section>
-          <section class="owl-symbol-settings__panel${activeTab === 'sessions' ? '' : ' owl-hidden'}" data-panel="sessions">
+          <section class="owl-symbol-settings__panel${hide('sessions')}" data-panel="sessions">
             <div class="owl-card">
               <h2>交易時段</h2>
               <div class="owl-actions">
@@ -746,106 +828,234 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
                     ${SESSION_TEMPLATES.map((t) => `<option value="${t.id}">${escapeHtml(t.label)}</option>`).join('')}
                   </select>
                 </label>
-                <button type="button" class="oac-btn" id="sym-session-apply" ${readOnly ? 'disabled' : ''}>套用範本</button>
-                <button type="button" class="oac-btn" id="sym-session-add" ${readOnly ? 'disabled' : ''}>新增時段</button>
+                <button type="button" class="oac-btn" id="sym-session-apply" ${readOnly ? 'disabled' : ''}>套用</button>
+                <button type="button" class="oac-btn" id="sym-session-add" ${readOnly ? 'disabled' : ''}>新增</button>
               </div>
               <div id="sym-sessions-host">${renderSessionsTable(draft.sessions ?? [], readOnly)}</div>
             </div>
           </section>
-          <section class="owl-symbol-settings__panel${activeTab === 'continuous' ? '' : ' owl-hidden'}" data-panel="continuous">
-            <div class="owl-card">
-              <h2>連續期貨換倉</h2>
-              <label class="owl-check"><input id="sym-is-continuous" type="checkbox" ${draft.isContinuous ? 'checked' : ''} ${readOnly ? 'disabled' : ''}/> 連續商品（合成契約）</label>
-              <div id="sym-continuous-fields" class="${draft.isContinuous ? '' : 'owl-hidden'}">
-                <div class="owl-actions">
-                  <label class="owl-field"><span>連續範本</span>
-                    <select id="sym-cont-preset" ${readOnly ? 'disabled' : ''}>
-                      <option value="">— 選擇 —</option>
-                      ${CONTINUOUS_PRESETS.map((p) => `<option value="${p.id}">${escapeHtml(p.label)}</option>`).join('')}
-                    </select>
-                  </label>
-                  <button type="button" class="oac-btn" id="sym-cont-preset-apply" ${readOnly ? 'disabled' : ''}>套用</button>
-                  <button type="button" class="oac-btn" id="sym-btn-preview" ${readOnly ? 'disabled' : ''}>預覽換倉</button>
-                  <button type="button" class="oac-btn" id="sym-btn-download-cont" ${readOnly || !draft.isContinuous ? 'disabled' : ''}>下載各月合約並合成連續月</button>
-                </div>
-                <div id="sym-download-cont-fields" class="owl-grid${draft.isContinuous ? '' : ' owl-hidden'}">
-                  <label class="owl-field"><span>回補起日 (台北)</span><input id="sym-dl-from" type="date" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>回補迄日 (台北)</span><input id="sym-dl-to" type="date" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>盤別</span>
-                    <select id="sym-dl-session" ${readOnly ? 'disabled' : ''}>
-                      ${CONTINUOUS_BACKFILL_SESSION_OPTIONS.map(
-                        (o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`,
-                      ).join('')}
-                    </select>
-                  </label>
-                  <label class="owl-field"><span>K 線</span>
-                    <select id="sym-dl-kind" ${readOnly ? 'disabled' : ''}>
-                      <option value="1m">1 分</option>
-                      <option value="1d">日線</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="owl-grid">
-                  <label class="owl-field"><span>根商品</span><input id="sym-cont-root" type="text" value="${escapeAttr(cont.rootSymbol ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>券商代碼前綴</span><input id="sym-cont-prefix" type="text" value="${escapeAttr(cont.contractCodePrefix ?? '')}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>契約月份 (1–12)</span><input id="sym-cont-months" type="text" value="${escapeAttr(monthsStr)}" placeholder="3, 6, 9, 12" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>換倉規則</span>
-                    <select id="sym-roll-type" ${readOnly ? 'disabled' : ''}>
-                      ${['NthWeekdayOfMonth', 'DaysBeforeExpiry', 'FixedDayOfMonth'].map((k) => `<option value="${k}" ${ruleType === k ? 'selected' : ''}>${k}</option>`).join('')}
-                    </select>
-                  </label>
-                  <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>第 N 個星期</span><input id="sym-nth-n" type="number" value="${cont.nthWeekday?.nth ?? 3}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>星期幾</span>
-                    <select id="sym-nth-weekday" ${readOnly ? 'disabled' : ''}>
-                      ${WEEKDAYS.map((w) => `<option value="${w}" ${(cont.nthWeekday?.weekday ?? 'Wednesday') === w ? 'selected' : ''}>${w}</option>`).join('')}
-                    </select>
-                  </label>
-                  <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>交易日偏移</span><input id="sym-nth-offset" type="number" value="${cont.nthWeekday?.tradingDayOffset ?? 0}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field sym-roll-days${ruleType === 'DaysBeforeExpiry' ? '' : ' owl-hidden'}"><span>到期前交易日</span><input id="sym-days-before" type="number" value="${cont.daysBeforeExpiry?.tradingDaysBeforeExpiry ?? 2}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-check sym-roll-days${ruleType === 'DaysBeforeExpiry' ? '' : ' owl-hidden'}"><input id="sym-days-calendar" type="checkbox" ${cont.daysBeforeExpiry?.useCalendarDays ? 'checked' : ''} ${readOnly ? 'disabled' : ''}/> 使用曆日</label>
-                  <label class="owl-field sym-roll-fixed${ruleType === 'FixedDayOfMonth' ? '' : ' owl-hidden'}"><span>每月幾號</span><input id="sym-fixed-dom" type="number" value="${cont.fixedDayOfMonth?.dayOfMonth ?? 1}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field sym-roll-fixed${ruleType === 'FixedDayOfMonth' ? '' : ' owl-hidden'}"><span>交易日偏移</span><input id="sym-fixed-offset" type="number" value="${cont.fixedDayOfMonth?.tradingDayOffset ?? 0}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>換倉時間</span><input id="sym-roll-time" type="time" value="${escapeAttr((cont.rolloverTime ?? '13:30').slice(0, 5))}" ${readOnly ? 'readonly' : ''} /></label>
-                  <label class="owl-field"><span>回補調整</span>
-                    <select id="sym-back-adj" ${readOnly ? 'disabled' : ''}>
-                      ${['None', 'Difference', 'Ratio'].map((m) => `<option value="${m}" ${(cont.backAdjustmentMode ?? 'None') === m ? 'selected' : ''}>${m}</option>`).join('')}
-                    </select>
-                  </label>
-                </div>
-                <div id="sym-preview-host" class="owl-muted"></div>
-              </div>
-            </div>
-          </section>
-          <section class="owl-symbol-settings__panel${activeTab === 'source-mapping' ? '' : ' owl-hidden'}" data-panel="source-mapping">
-            ${symCode && !isNew ? renderSourceMappingPanel(sourceMappingDraft, isNew || !symCode, symCode, sourceMappingStatus) : '<div class="owl-card"><p class="owl-muted">請先選擇或儲存商品，再設定來源映射。</p></div>'}
-          </section>
-          <section class="owl-symbol-settings__panel${activeTab === 'taifex-data' ? '' : ' owl-hidden'}" data-panel="taifex-data">
-            <div class="owl-card">
-              <h2>期交所前 30 交易日成交 RPT</h2>
-              <p class="owl-muted">自期交所下載 Daily ZIP、解析 Big5 RPT，並寫入本機 tick 與 1 分 K 線（可供圖表與回測使用）。</p>
-              <div class="owl-grid">
-                <label class="owl-field"><span>商品篩選</span>
-                  <select id="sym-taifex-product">
-                    <option value="">全部</option>
-                    ${['TX', 'MTX', 'TMF', 'TE', 'TF'].map((p) => `<option value="${p}">${p}</option>`).join('')}
-                  </select>
-                </label>
-                <label class="owl-check"><input id="sym-taifex-redownload" type="checkbox" /> 重新下載已匯入日期</label>
-                <label class="owl-field"><span>本機資料夾（選填）</span>
-                  <input id="sym-taifex-local-folder" type="text" placeholder="手動下載的 ZIP／RPT 資料夾路徑" />
-                </label>
-              </div>
-              <div class="owl-actions">
-                <button type="button" class="oac-btn" id="sym-btn-taifex-download">下載並匯入</button>
-              </div>
-            </div>
-          </section>
-          <div id="sym-msg" class="owl-muted"></div>
-        </div>
-      </div>`;
+          <section class="owl-symbol-settings__panel${hide('custom-futures')}" data-panel="custom-futures">
+            ${renderCustomFuturesSection({
+              draft: { ...draft, storageSourceId: storageSourceValue, symbolRoot: symbolRootValue || cont.rootSymbol || '' },
+              readOnly,
+              storageSourceLabel: qmSource.label,
+              encodedFromApi: draft.customFuturesSymbolCode,
+              stitchWarnings: draft.customFuturesStitchWarnings,
+              legacyRolloverHtml: renderLegacyRolloverFields(cont, ruleType, monthsStr, readOnly),
+              downloadActionsHtml: renderContinuousDownloadActions(readOnly),
+            })}
+          </section>`;
+  }
+
+  const paint = (): void => {
+    const readOnly = !isNew && draft.isBuiltIn === true;
+    const symCode = draft.symbol ?? '';
+    const cont = draft.continuousConfig ?? {};
+    const ruleType = cont.rolloverRuleType ?? 'DaysBeforeExpiry';
+    const monthsStr = (cont.contractMonths ?? []).join(', ');
+    const qmSource = resolveQuoteManagerStorageSource(draft, sourceMappingDraft);
+    const qmCode = symCode ? resolveQuoteManagerStorageCode(draft, sourceMappingDraft) : '';
+    const defaultApiCode = symCode ? resolveQuoteManagerApiSymbolCode(draft, sourceMappingDraft) : '';
+    const storageSourceValue = resolveEffectiveStorageSourceId(draft, sourceMappingDraft).toLowerCase();
+    const symbolRootValue = draft.symbolRoot ?? '';
+    const executionValue = draft.executionSymbol ?? '';
+    const legacyMappingHtml = renderLegacyMappingReadOnly(sourceMappingDraft);
+    const showDataActions = Boolean(symCode) && !isNew;
+
+    const sorted = filterAndSortQmRows(symbols, {
+      sourceFilter: qmSourceFilter,
+      categoryFilter: qmCategoryFilter,
+      findQuery: qmFindQuery,
+      findColumn: qmFindColumn,
+      sortKey: qmSortKey,
+      sortDir: qmSortDir,
+    });
+    const tableRows = sorted.map((s) => {
+      const slot = slotQueryForSymbol(s);
+      const cacheKey = slotCacheKey(slot.source, slot.symbol);
+      return { symbol: s, dataRange: slotCache[cacheKey] ?? '…' };
+    });
+
+    const editPanels = buildEditPanelsHtml(
+      readOnly,
+      symCode,
+      storageSourceValue,
+      symbolRootValue,
+      executionValue,
+      legacyMappingHtml,
+      qmSource,
+      qmCode,
+      defaultApiCode,
+      showDataActions,
+      cont,
+      ruleType,
+      monthsStr,
+    );
+
+    let modalHtml = '';
+    if (overlay === 'edit') {
+      modalHtml = renderQmEditDialogShell({
+        title: isNew
+          ? draft.isContinuous
+            ? '新增連續期貨'
+            : '新增商品'
+          : `編輯 ${symCode || selectedKey}`,
+        editTab,
+        bodyHtml: editPanels,
+        readOnly,
+      });
+    } else if (overlay === 'dictionary') {
+      modalHtml = renderQmSimpleModal(
+        'Symbol Dictionary',
+        renderDictionaryPanel({
+          entries: dictionaryEntries,
+          selectedRoot: dictionarySelectedRoot,
+          draft: dictionaryDraft,
+          isNew: dictionaryIsNew,
+          statusMessage: dictionaryStatus,
+          statusOk: dictionaryStatusOk,
+        }),
+      );
+    } else if (overlay === 'import-list') {
+      modalHtml = renderQmSimpleModal(
+        '匯入商品清單',
+        `<div class="owl-card owl-dictionary__bulk">
+          <p class="owl-muted">欄位：SymbolName, DataSource, SymbolRoot, DisplayName, ExecutionSymbol</p>
+          <textarea id="sym-bulk-csv" rows="8" placeholder="SymbolName,DataSource,SymbolRoot,DisplayName,ExecutionSymbol"></textarea>
+          <label class="owl-field"><span>預設 DataSource</span>
+            <select id="sym-bulk-default"><option value="custom">custom</option><option value="fubon">fubon</option><option value="taifex">taifex</option></select>
+          </label>
+          <button type="button" class="oac-btn" id="sym-bulk-import">匯入</button>
+          <div id="sym-bulk-msg" class="owl-muted"></div>
+        </div>`,
+      );
+    } else if (overlay === 'taifex') {
+      modalHtml = renderQmSimpleModal(
+        '期交所 RPT',
+        `<div class="owl-card">
+          <div class="owl-grid">
+            <label class="owl-field"><span>商品篩選</span><select id="sym-taifex-product"><option value="">全部</option>${['TX', 'MTX', 'TMF', 'TE', 'TF'].map((p) => `<option value="${p}">${p}</option>`).join('')}</select></label>
+            <label class="owl-check"><input id="sym-taifex-redownload" type="checkbox" /> 重新下載</label>
+            <label class="owl-field"><span>本機資料夾</span><input id="sym-taifex-local-folder" type="text" /></label>
+          </div>
+          <button type="button" class="oac-btn" id="sym-btn-taifex-download">下載並匯入</button>
+        </div>`,
+      );
+    } else if (overlay === 'data-sources') {
+      modalHtml = renderQmSimpleModal('Data Sources', `<pre id="qm-data-sources-body" class="owl-qm__pre">載入中…</pre>`);
+    } else if (overlay === 'session-templates') {
+      modalHtml = renderQmSimpleModal(
+        'Session Templates',
+        `<div id="qm-session-templates-host" class="owl-muted">載入中…</div>
+         <label class="owl-field"><span>範本 JSON (PUT)</span><textarea id="qm-session-template-json" rows="6"></textarea></label>
+         <label class="owl-field"><span>範本 ID</span><input id="qm-session-template-id" type="text" /></label>
+         <button type="button" class="oac-btn" id="qm-session-template-save">儲存範本</button>`,
+      );
+    }
+
+    const hasSelection = Boolean(selectedKey);
+    shell!.innerHTML = `
+      ${renderQmToolbar(hasSelection)}
+      <div class="owl-qm__workspace">
+        ${renderQmFilterPane({ sourceFilter: qmSourceFilter, categoryFilter: qmCategoryFilter, findQuery: qmFindQuery, findColumn: qmFindColumn })}
+        ${renderQmTable({ rows: tableRows, selectedSymbol: selectedKey, sortKey: qmSortKey, sortDir: qmSortDir })}
+      </div>
+      ${renderQmEventLog(logCollapsed, eventLog.renderHtml())}
+      ${modalHtml}`;
 
     bindUi();
+    void hydrateSlotSummaries(sorted);
+    if (overlay === 'data-sources') {
+      void (async () => {
+        try {
+          const st = await fetchDataSourcesStatus();
+          document.getElementById('qm-data-sources-body')!.textContent = JSON.stringify(st, null, 2);
+        } catch (e) {
+          document.getElementById('qm-data-sources-body')!.textContent = String(e);
+        }
+      })();
+    }
+    if (overlay === 'session-templates') {
+      void (async () => {
+        try {
+          const payload = await getJson<{ templates?: Array<{ id?: string; label?: string }> }>('/api/session-templates');
+          const list = (payload.templates ?? []).map((t) => `<li><code>${escapeHtml(t.id ?? '')}</code> ${escapeHtml(t.label ?? '')}</li>`).join('');
+          document.getElementById('qm-session-templates-host')!.innerHTML = `<ul>${list || '<li>無範本</li>'}</ul>`;
+        } catch (e) {
+          document.getElementById('qm-session-templates-host')!.textContent = String(e);
+        }
+      })();
+    }
   };
+
+  function renderLegacyRolloverFields(
+    cont: ContinuousDto,
+    ruleType: string,
+    monthsStr: string,
+    readOnly: boolean,
+  ): string {
+    const ro = readOnly ? 'disabled' : '';
+    const roText = readOnly ? 'readonly' : '';
+    return `
+      <div class="owl-actions">
+        <label class="owl-field"><span>連續範本</span>
+          <select id="sym-cont-preset" ${ro}>
+            <option value="">— 選擇 —</option>
+            ${CONTINUOUS_PRESETS.map((p) => `<option value="${p.id}">${escapeHtml(p.label)}</option>`).join('')}
+          </select>
+        </label>
+        <button type="button" class="oac-btn" id="sym-cont-preset-apply" ${ro}>套用</button>
+        <button type="button" class="oac-btn" id="sym-btn-preview" ${ro}>預覽換倉</button>
+      </div>
+      <div class="owl-grid">
+        <label class="owl-field"><span>根商品 (rootSymbol)</span><input id="sym-cont-root" type="text" value="${escapeAttr(cont.rootSymbol ?? '')}" ${roText} /></label>
+        <label class="owl-field"><span>券商代碼前綴</span><input id="sym-cont-prefix" type="text" value="${escapeAttr(cont.contractCodePrefix ?? '')}" ${roText} /></label>
+        <label class="owl-field"><span>契約月份 (1–12)</span><input id="sym-cont-months" type="text" value="${escapeAttr(monthsStr)}" placeholder="3, 6, 9, 12" ${roText} /></label>
+        <label class="owl-field"><span>rolloverRuleType</span>
+          <select id="sym-roll-type" ${ro}>
+            ${['NthWeekdayOfMonth', 'DaysBeforeExpiry', 'FixedDayOfMonth'].map((k) => `<option value="${k}" ${ruleType === k ? 'selected' : ''}>${k}</option>`).join('')}
+          </select>
+        </label>
+        <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>第 N 個星期</span><input id="sym-nth-n" type="number" value="${cont.nthWeekday?.nth ?? 3}" ${roText} /></label>
+        <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>星期幾</span>
+          <select id="sym-nth-weekday" ${ro}>
+            ${WEEKDAYS.map((w) => `<option value="${w}" ${(cont.nthWeekday?.weekday ?? 'Wednesday') === w ? 'selected' : ''}>${w}</option>`).join('')}
+          </select>
+        </label>
+        <label class="owl-field sym-roll-nth${ruleType === 'NthWeekdayOfMonth' ? '' : ' owl-hidden'}"><span>交易日偏移</span><input id="sym-nth-offset" type="number" value="${cont.nthWeekday?.tradingDayOffset ?? 0}" ${roText} /></label>
+        <label class="owl-field sym-roll-days${ruleType === 'DaysBeforeExpiry' ? '' : ' owl-hidden'}"><span>到期前交易日</span><input id="sym-days-before" type="number" value="${cont.daysBeforeExpiry?.tradingDaysBeforeExpiry ?? 2}" ${roText} /></label>
+        <label class="owl-check sym-roll-days${ruleType === 'DaysBeforeExpiry' ? '' : ' owl-hidden'}"><input id="sym-days-calendar" type="checkbox" ${cont.daysBeforeExpiry?.useCalendarDays ? 'checked' : ''} ${ro}/> 使用曆日</label>
+        <label class="owl-field sym-roll-fixed${ruleType === 'FixedDayOfMonth' ? '' : ' owl-hidden'}"><span>每月幾號</span><input id="sym-fixed-dom" type="number" value="${cont.fixedDayOfMonth?.dayOfMonth ?? 1}" ${roText} /></label>
+        <label class="owl-field sym-roll-fixed${ruleType === 'FixedDayOfMonth' ? '' : ' owl-hidden'}"><span>交易日偏移</span><input id="sym-fixed-offset" type="number" value="${cont.fixedDayOfMonth?.tradingDayOffset ?? 0}" ${roText} /></label>
+        <label class="owl-field"><span>換倉時間</span><input id="sym-roll-time" type="time" value="${escapeAttr((cont.rolloverTime ?? '13:30').slice(0, 5))}" ${roText} /></label>
+      </div>`;
+  }
+
+  function renderContinuousDownloadActions(readOnly: boolean): string {
+    const ro = readOnly ? 'disabled' : '';
+    return `
+      <div class="owl-card owl-symbol-settings__data-actions owl-cf-download">
+        <h3 class="owl-cf-sub">下載並合成連續月</h3>
+        <div class="owl-actions">
+          <button type="button" class="oac-btn" id="sym-btn-download-cont" ${ro || !draft.isContinuous ? 'disabled' : ''}>下載各月合約並合成</button>
+        </div>
+        <div id="sym-download-cont-fields" class="owl-grid">
+          <label class="owl-field"><span>回補起日</span><input id="sym-dl-from" type="date" ${readOnly ? 'readonly' : ''} /></label>
+          <label class="owl-field"><span>回補迄日</span><input id="sym-dl-to" type="date" ${readOnly ? 'readonly' : ''} /></label>
+          <label class="owl-field"><span>盤別</span>
+            <select id="sym-dl-session" ${ro}>
+              ${CONTINUOUS_BACKFILL_SESSION_OPTIONS.map((o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="owl-field"><span>K 線</span>
+            <select id="sym-dl-kind" ${ro}>
+              <option value="1m">1 分</option>
+              <option value="1d">日線</option>
+            </select>
+          </label>
+        </div>
+      </div>`;
+  }
 
   function renderActiveContractBanner(active: ActiveContractDto): string {
     const id = active.outrightInstrumentId ?? active.canonicalContractId ?? '';
@@ -900,34 +1110,224 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     return rows;
   }
 
-  const activeSymbolCode = (): string =>
-    resolveActiveSymbolCode({
-      draftSymbol: draft.symbol,
-      selectedKey,
-      isNew,
-      domSymbol: collectFromDom().symbol,
-    });
-
   function bindUi(): void {
     const msg = document.getElementById('sym-msg');
-    document.getElementById('sym-filter')?.addEventListener('input', (ev) => {
-      filter = (ev.target as HTMLInputElement).value;
+
+    document.getElementById('qm-filter-source')?.addEventListener('change', (ev) => {
+      qmSourceFilter = (ev.target as HTMLSelectElement).value as StorageSourceFilter;
+      paint();
+    });
+    document.getElementById('qm-filter-category')?.addEventListener('change', (ev) => {
+      qmCategoryFilter = (ev.target as HTMLSelectElement).value as QmCategoryFilter;
+      paint();
+    });
+    document.getElementById('qm-find-query')?.addEventListener('input', (ev) => {
+      qmFindQuery = (ev.target as HTMLInputElement).value;
+      paint();
+    });
+    document.getElementById('qm-find-column')?.addEventListener('change', (ev) => {
+      qmFindColumn = (ev.target as HTMLSelectElement).value as QmFindColumn;
       paint();
     });
 
-    document.getElementById('sym-api-search')?.addEventListener('input', (ev) => {
-      apiSearchQuery = (ev.target as HTMLInputElement).value;
-      if (apiSearchTimer) {
-        clearTimeout(apiSearchTimer);
-      }
-      apiSearchTimer = setTimeout(() => {
-        void runApiSymbolSearch(apiSearchQuery);
-      }, 300);
+    shell!.querySelectorAll<HTMLButtonElement>('.owl-qm__sort').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = (btn.dataset.sort ?? 'symbol') as QmSortKey;
+        if (qmSortKey === key) {
+          qmSortDir = qmSortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          qmSortKey = key;
+          qmSortDir = 'asc';
+        }
+        paint();
+      });
     });
 
-    document.getElementById('sym-api-search-source')?.addEventListener('change', (ev) => {
-      apiSearchSource = (ev.target as HTMLSelectElement).value as SymbolSearchSource;
-      void runApiSymbolSearch(apiSearchQuery);
+    const selectRow = (sym: string): void => {
+      selectedKey = sym;
+      paint();
+    };
+
+    shell!.querySelectorAll<HTMLTableRowElement>('.owl-qm__row').forEach((row) => {
+      const sym = row.dataset.sym ?? '';
+      row.addEventListener('click', () => selectRow(sym));
+      row.addEventListener('dblclick', () => {
+        void openEdit(sym, 'settings');
+      });
+    });
+
+    document.getElementById('qm-log-toggle')?.addEventListener('click', () => {
+      logCollapsed = !logCollapsed;
+      paint();
+    });
+
+    shell!.querySelectorAll<HTMLElement>('[data-qm-close]').forEach((el) => {
+      el.addEventListener('click', () => closeOverlay());
+    });
+    document.getElementById('qm-edit-close')?.addEventListener('click', () => closeOverlay());
+
+    document.querySelectorAll<HTMLButtonElement>('.owl-qm__edit-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!(draft.isBuiltIn && !isNew)) {
+          draft = { ...draft, ...collectFromDom() };
+        }
+        editTab = (btn.dataset.editTab ?? 'settings') as QmEditTab;
+        paint();
+      });
+    });
+
+    document.getElementById('qm-btn-add-symbol')?.addEventListener('click', () => {
+      isNew = true;
+      selectedKey = '';
+      draft = defaultSymbolDraft();
+      brokerSpecNote = '';
+      void openEdit(undefined, 'settings');
+    });
+
+    document.getElementById('qm-btn-add-custom-futures')?.addEventListener('click', () => {
+      isNew = true;
+      selectedKey = '';
+      draft = defaultSymbolDraft();
+      draft.isContinuous = true;
+      draft.continuousConfig = CONTINUOUS_PRESETS[0].apply(null);
+      draft.symbolRoot = draft.continuousConfig?.rootSymbol ?? 'TX';
+      brokerSpecNote = '';
+      void openEdit(undefined, 'custom-futures');
+    });
+
+    document.getElementById('qm-btn-edit')?.addEventListener('click', () => {
+      if (!selectedKey) return;
+      void openEdit(selectedKey, 'settings');
+    });
+
+    document.getElementById('qm-btn-delete')?.addEventListener('click', () => {
+      void deleteSymbol(msg);
+    });
+
+    document.getElementById('qm-btn-import')?.addEventListener('click', () => {
+      if (!selectedKey) return;
+      void (async () => {
+        await loadSelected();
+        overlay = 'edit';
+        editTab = 'settings';
+        paint();
+        const path = globalThis.prompt('本機 CSV / Parquet 檔案路徑');
+        if (!path?.trim()) return;
+        const input = document.getElementById('sym-manual-import-path') as HTMLInputElement | null;
+        if (input) input.value = path.trim();
+        await runManualImport(msg);
+      })();
+    });
+
+    document.getElementById('qm-btn-api-backfill')?.addEventListener('click', () => {
+      if (!selectedKey) return;
+      void (async () => {
+        await loadSelected();
+        overlay = 'edit';
+        editTab = 'settings';
+        paint();
+        await runApiBackfill(msg);
+        const row = selectedListRow();
+        if (row) {
+          const slot = slotQueryForSymbol(row);
+          delete slotCache[slotCacheKey(slot.source, slot.symbol)];
+          paint();
+        }
+      })();
+    });
+
+    document.getElementById('qm-btn-export')?.addEventListener('click', () => {
+      const row = selectedListRow();
+      if (!row) return;
+      void (async () => {
+        const slot = slotQueryForSymbol(row);
+        const resolution =
+          globalThis.prompt('K 線解析度（例如 1m、5m、1d）', '1m')?.trim() || '1m';
+        try {
+          await exportSlotBars(slot.source, slot.symbol, resolution);
+          pushLog(`已匯出 ${slot.symbol}（${slot.source} · ${resolution}）`, true);
+        } catch (e) {
+          pushLog(String(e), false);
+        }
+      })();
+    });
+
+    document.getElementById('qm-btn-delete-data')?.addEventListener('click', () => {
+      const row = selectedListRow();
+      if (!row) return;
+      const kindRaw = globalThis.prompt('資料種類：bar 或 tick', 'bar')?.trim().toLowerCase();
+      if (!kindRaw || (kindRaw !== 'bar' && kindRaw !== 'tick')) {
+        pushLog('已取消：請輸入 bar 或 tick', false);
+        return;
+      }
+      const resolution =
+        kindRaw === 'tick'
+          ? null
+          : globalThis.prompt('K 線解析度（例如 1m、5m、1d；留空刪除該 slot 全部 K 線）', '1m')?.trim() ||
+            null;
+      const label =
+        kindRaw === 'tick'
+          ? 'tick'
+          : resolution
+            ? `${resolution} K 線`
+            : '全部 K 線';
+      if (!globalThis.confirm(`刪除 ${selectedKey}（${slotQueryForSymbol(row).source}）的 ${label}？`)) return;
+      void (async () => {
+        const slot = slotQueryForSymbol(row);
+        try {
+          await deleteSlotData(slot.source, slot.symbol, kindRaw, resolution);
+          delete slotCache[slotCacheKey(slot.source, slot.symbol)];
+          pushLog(`已刪除資料 ${slot.symbol}（${slot.source} · ${label}）`, true);
+          paint();
+        } catch (e) {
+          pushLog(String(e), false);
+        }
+      })();
+    });
+
+    document.getElementById('qm-btn-import-list')?.addEventListener('click', () => {
+      overlay = 'import-list';
+      paint();
+    });
+
+    document.getElementById('qm-btn-dictionary')?.addEventListener('click', () => {
+      void (async () => {
+        overlay = 'dictionary';
+        await loadDictionary();
+        paint();
+      })();
+    });
+
+    document.getElementById('qm-btn-session-templates')?.addEventListener('click', () => {
+      overlay = 'session-templates';
+      paint();
+    });
+
+    document.getElementById('qm-btn-taifex-rpt')?.addEventListener('click', () => {
+      overlay = 'taifex';
+      paint();
+    });
+
+    document.getElementById('qm-btn-data-sources')?.addEventListener('click', () => {
+      overlay = 'data-sources';
+      paint();
+    });
+
+    document.getElementById('qm-session-template-save')?.addEventListener('click', () => {
+      void (async () => {
+        const id = (document.getElementById('qm-session-template-id') as HTMLInputElement | null)?.value?.trim();
+        const json = (document.getElementById('qm-session-template-json') as HTMLTextAreaElement | null)?.value ?? '';
+        if (!id) {
+          pushLog('請輸入範本 ID', false);
+          return;
+        }
+        try {
+          await sendJson(`/api/session-templates/${encodeURIComponent(id)}`, 'PUT', JSON.parse(json));
+          pushLog(`已儲存 Session Template ${id}`, true);
+        } catch (e) {
+          pushLog(String(e), false);
+        }
+      })();
     });
 
     document.getElementById('sym-btn-broker-spec')?.addEventListener('click', () => {
@@ -940,59 +1340,46 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       void applyBrokerSpec(sym, body.exchange, { preserveExisting: false, announce: true });
     });
 
-    shell!.querySelectorAll<HTMLButtonElement>('.owl-symbol-settings__item[data-sym]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        draft = collectFromDom();
-        selectedKey = btn.dataset.sym ?? '';
-        isNew = false;
-        void (async () => {
-          await loadSelected();
-          paint();
-        })();
-      });
-    });
-
-    document.querySelectorAll<HTMLButtonElement>('.owl-symbol-settings__tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (activeTab === 'source-mapping') {
-          sourceMappingDraft = readSourceMappingFromDom();
-        } else if (!(draft.isBuiltIn && !isNew)) {
-          draft = { ...draft, ...collectFromDom() };
-        }
-        activeTab = (btn.dataset.tab ?? 'spec') as SettingsTab;
-        paint();
-      });
-    });
-
-    document.getElementById('sym-btn-new')?.addEventListener('click', () => {
-      isNew = true;
-      selectedKey = '';
-      draft = defaultSymbolDraft();
-      brokerSpecNote = '';
-      clearSourceMappingStatus();
-      activeTab = 'spec';
-      paint();
-    });
-
-    document.getElementById('sym-btn-clone')?.addEventListener('click', () => {
+    document.getElementById('qm-edit-clone')?.addEventListener('click', () => {
       const base = collectFromDom();
       isNew = true;
       selectedKey = '';
       draft = cloneSymbol(base);
       draft.symbol = '';
       draft.isBuiltIn = false;
-      const suffix = '_C';
       const root = (base.symbol ?? 'SYM').replace(/_C\d*$/i, '');
       draft.displayName = `${base.displayName ?? root} (自訂)`;
-      draft.continuousConfig = base.continuousConfig ? cloneSymbol({ continuousConfig: base.continuousConfig } as SymbolDto).continuousConfig : null;
-      activeTab = 'spec';
+      draft.continuousConfig = base.continuousConfig
+        ? cloneSymbol({ continuousConfig: base.continuousConfig } as SymbolDto).continuousConfig
+        : null;
+      editTab = 'settings';
       paint();
     });
 
+    document.getElementById('qm-edit-save')?.addEventListener('click', () => void saveSymbol(msg));
+
     document.getElementById('sym-is-continuous')?.addEventListener('change', () => {
       const checked = (document.getElementById('sym-is-continuous') as HTMLInputElement).checked;
+      draft.isContinuous = checked;
+      if (checked && !draft.continuousConfig) {
+        draft.continuousConfig = CONTINUOUS_PRESETS[0].apply(null);
+        draft.symbolRoot = draft.continuousConfig.rootSymbol ?? draft.symbolRoot;
+      }
       document.getElementById('sym-continuous-fields')?.classList.toggle('owl-hidden', !checked);
-      document.getElementById('sym-download-cont-fields')?.classList.toggle('owl-hidden', !checked);
+      paint();
+    });
+
+    bindCustomFuturesLivePreview(() => {
+      if (!(draft.isBuiltIn && !isNew)) {
+        draft = { ...draft, ...collectFromDom() };
+      }
+      updateCustomFuturesEncodedPreview(draft);
+    });
+
+    document.getElementById('sym-cf-symbol-root')?.addEventListener('input', () => {
+      const cf = (document.getElementById('sym-cf-symbol-root') as HTMLInputElement | null)?.value ?? '';
+      const legacy = document.getElementById('sym-cont-root') as HTMLInputElement | null;
+      if (legacy && cf) legacy.value = cf.toUpperCase();
     });
 
     document.getElementById('sym-roll-type')?.addEventListener('change', (ev) => {
@@ -1048,117 +1435,106 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     document.getElementById('sym-btn-taifex-download')?.addEventListener('click', () => void runTaifexImport(msg));
     document.getElementById('sym-btn-manual-import')?.addEventListener('click', () => void runManualImport(msg));
     document.getElementById('sym-btn-api-backfill')?.addEventListener('click', () => void runApiBackfill(msg));
-    document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
-    document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
 
-    document.getElementById('sym-src-ext-add')?.addEventListener('click', () => {
-      clearSourceMappingStatus();
-      sourceMappingDraft = {
-        ...readSourceMappingFromDom(),
-        externalCodes: [...(readSourceMappingFromDom().externalCodes ?? []), { sourceId: 'taifex', code: '', note: '' }],
-      };
+    shell!.querySelectorAll<HTMLButtonElement>('.owl-dictionary__item[data-dict-root]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        dictionarySelectedRoot = btn.dataset.dictRoot ?? '';
+        dictionaryIsNew = false;
+        const hit = dictionaryEntries.find((e) => (e.symbolRoot ?? '') === dictionarySelectedRoot);
+        dictionaryDraft = hit ? { ...hit } : { symbolRoot: dictionarySelectedRoot, sessions: [] };
+        dictionaryStatus = '';
+        paint();
+      });
+    });
+    document.getElementById('sym-dict-new')?.addEventListener('click', () => {
+      dictionaryIsNew = true;
+      dictionarySelectedRoot = '';
+      dictionaryDraft = { symbolRoot: '', sessions: [] };
+      dictionaryStatus = '';
       paint();
     });
-    document.querySelectorAll<HTMLButtonElement>('[data-ext-remove]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        clearSourceMappingStatus();
-        const idx = Number(btn.dataset.extRemove ?? '-1');
-        const current = readSourceMappingFromDom();
-        const list = [...(current.externalCodes ?? [])];
-        if (idx >= 0) list.splice(idx, 1);
-        sourceMappingDraft = { ...current, externalCodes: list };
-        paint();
-      });
-    });
-    document.getElementById('sym-src-ds-add')?.addEventListener('click', () => {
-      clearSourceMappingStatus();
-      const sym = activeSymbolCode();
-      sourceMappingDraft = addDataSourceRow(readSourceMappingFromDom(), sym);
-      paint();
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-ds-remove]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        clearSourceMappingStatus();
-        const idx = Number(btn.dataset.dsRemove ?? '-1');
-        const current = readSourceMappingFromDom();
-        const list = [...(current.dataSources ?? [])];
-        if (idx >= 0) list.splice(idx, 1);
-        sourceMappingDraft = { ...current, dataSources: list.map((r, i) => ({ ...r, priority: i + 1 })) };
-        paint();
-      });
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-ds-up]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        clearSourceMappingStatus();
-        const idx = Number(btn.dataset.dsUp ?? '-1');
-        sourceMappingDraft = reorderDataSources(readSourceMappingFromDom(), idx, -1);
-        paint();
-      });
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-ds-down]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        clearSourceMappingStatus();
-        const idx = Number(btn.dataset.dsDown ?? '-1');
-        sourceMappingDraft = reorderDataSources(readSourceMappingFromDom(), idx, 1);
-        paint();
-      });
-    });
-    document.getElementById('sym-src-exec-add')?.addEventListener('click', () => {
-      clearSourceMappingStatus();
-      const current = readSourceMappingFromDom();
-      const list = [...(current.executionMappings ?? [])];
-      list.push({ adapterId: 'fubon', symbolCode: '', exchange: 'TAIFEX' });
-      sourceMappingDraft = { ...current, executionMappings: list };
-      paint();
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-exec-remove]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        clearSourceMappingStatus();
-        const idx = Number(btn.dataset.execRemove ?? '-1');
-        const current = readSourceMappingFromDom();
-        const list = [...(current.executionMappings ?? [])];
-        if (idx >= 0) list.splice(idx, 1);
-        sourceMappingDraft = { ...current, executionMappings: list };
-        paint();
-      });
-    });
-    document.getElementById('sym-src-preset')?.addEventListener('click', () => {
-      const sym = activeSymbolCode();
-      if (!sym) return;
+    document.getElementById('sym-dict-save')?.addEventListener('click', () => {
       void (async () => {
+        const body = readDictionaryFromDom();
+        const root = (body.symbolRoot ?? '').trim().toUpperCase();
+        if (!root) {
+          dictionaryStatus = '請輸入 Symbol Root';
+          dictionaryStatusOk = false;
+          paint();
+          return;
+        }
         try {
-          sourceMappingDraft = await applyPresetAndNormalize(sym);
-          sourceMappingStatus = { message: PRESET_APPLIED_SAVED_MESSAGE, ok: true };
-          void runApiSymbolSearch(apiSearchQuery);
+          const saved = await saveDictionaryEntry(root, body);
+          dictionaryIsNew = false;
+          dictionarySelectedRoot = root;
+          dictionaryDraft = { ...saved };
+          dictionaryStatus = '已儲存字典';
+          dictionaryStatusOk = true;
+          pushLog(`已儲存字典 ${root}`, true);
+          await loadDictionary();
           paint();
         } catch (err) {
-          sourceMappingStatus = { message: String(err), ok: false };
+          dictionaryStatus = String(err);
+          dictionaryStatusOk = false;
           paint();
         }
       })();
     });
-    document.getElementById('sym-src-save')?.addEventListener('click', () => {
-      const sym = activeSymbolCode();
-      if (!sym) return;
+    document.getElementById('sym-dict-delete')?.addEventListener('click', () => {
+      const root = dictionarySelectedRoot.trim().toUpperCase();
+      if (!root || dictionaryIsNew) return;
+      if (!globalThis.confirm(`刪除字典根商品 ${root}？`)) return;
       void (async () => {
         try {
-          const body = readSourceMappingFromDom();
-          sourceMappingDraft = await saveMappingAndNormalize(sym, body);
-          sourceMappingStatus = { message: MAPPING_SAVED_MESSAGE, ok: true };
-          void runApiSymbolSearch(apiSearchQuery);
+          await deleteDictionaryEntry(root);
+          dictionaryStatus = '已刪除';
+          dictionaryStatusOk = true;
+          pushLog(`已刪除字典 ${root}`, true);
+          dictionarySelectedRoot = '';
+          dictionaryIsNew = false;
+          await loadDictionary();
           paint();
         } catch (err) {
-          sourceMappingStatus = { message: String(err), ok: false };
+          dictionaryStatus = String(err);
+          dictionaryStatusOk = false;
           paint();
         }
       })();
     });
-
-    if (apiSearchQuery.trim()) {
-      void runApiSymbolSearch(apiSearchQuery);
-    }
+    document.getElementById('sym-bulk-import')?.addEventListener('click', () => {
+      const bulkMsg = document.getElementById('sym-bulk-msg');
+      void (async () => {
+        const text = (document.getElementById('sym-bulk-csv') as HTMLTextAreaElement | null)?.value ?? '';
+        const rows = parseSymbolListCsv(text);
+        if (rows.length === 0) {
+          if (bulkMsg) {
+            bulkMsg.textContent = '請貼上至少一列 CSV';
+            bulkMsg.className = 'owl-error';
+          }
+          return;
+        }
+        const defaultDataSource =
+          (document.getElementById('sym-bulk-default') as HTMLSelectElement | null)?.value ?? 'custom';
+        try {
+          const result = await importSymbolList(rows, defaultDataSource);
+          if (bulkMsg) {
+            bulkMsg.textContent = `已匯入 ${result.imported ?? rows.length} 筆`;
+            bulkMsg.className = 'owl-ok';
+          }
+          pushLog(`清單匯入 ${result.imported ?? rows.length} 筆`, true);
+          await reloadList();
+          overlay = null;
+          paint();
+        } catch (err) {
+          if (bulkMsg) {
+            bulkMsg.textContent = String(err);
+            bulkMsg.className = 'owl-error';
+          }
+          pushLog(String(err), false);
+        }
+      })();
+    });
   }
-
   async function runPreview(): Promise<void> {
     const host = document.getElementById('sym-preview-host');
     if (!host) return;
@@ -1208,8 +1584,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       return;
     }
 
-    const qm = resolveQuoteManagerStorageSource(sourceMappingDraft);
-    const symbolCode = resolveQuoteManagerStorageCode(sourceMappingDraft, sym, qm.sourceId);
+    const body = collectFromDom();
+    const qm = resolveQuoteManagerStorageSource(body, sourceMappingDraft);
+    const symbolCode = resolveQuoteManagerStorageCode(body, sourceMappingDraft);
     setMessage(msg, '匯入中…', true);
     try {
       const result = await sendJson<{ succeeded?: boolean; message?: string }>('/api/marketdata/import', 'POST', {
@@ -1231,7 +1608,11 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       return;
     }
 
-    const brokerId = resolveQuoteManagerStorageCode(sourceMappingDraft, sym, 'fubon');
+    const body = collectFromDom();
+    const qm = resolveQuoteManagerStorageSource(body, sourceMappingDraft);
+    const storageSymbolCode = resolveQuoteManagerStorageCode(body, sourceMappingDraft);
+    const apiSymbolInput = (document.getElementById('sym-api-symbol-code') as HTMLInputElement | null)?.value?.trim();
+    const apiSymbolCode = (apiSymbolInput || resolveQuoteManagerApiSymbolCode(body, sourceMappingDraft)).toUpperCase();
     const today = new Date();
     const toTaipei = today.toISOString().slice(0, 10);
     const from = new Date(today);
@@ -1240,13 +1621,16 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     setMessage(msg, 'API 回補中…', true);
     try {
       await sendJson('/api/marketdata/backfill', 'POST', {
-        instrumentId: brokerId,
+        instrumentId: sym,
         kind: '1m',
         fromTaipei,
         toTaipei,
         session: 'both',
+        apiSymbolCode,
+        storageSourceId: qm.sourceId,
+        storageSymbolCode,
       });
-      setMessage(msg, `已回補 ${brokerId}（fubon）`, true);
+      setMessage(msg, `已回補 ${apiSymbolCode} → ${storageSymbolCode}（${qm.sourceId}）`, true);
     } catch (err) {
       setMessage(msg, String(err), false);
     }
@@ -1315,6 +1699,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
         fromTaipei,
         toTaipei,
         session,
+        storageSourceId: resolveQuoteManagerStorageSource(collectFromDom(), sourceMappingDraft).sourceId,
+        storageSymbolCode: resolveQuoteManagerStorageCode(collectFromDom(), sourceMappingDraft),
+        apiSymbolCode: resolveQuoteManagerApiSymbolCode(collectFromDom(), sourceMappingDraft),
       });
       setMessage(msg, formatContinuousBackfillSummaryMessage(summary), true);
     } catch (err) {
@@ -1326,6 +1713,12 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     try {
       const body = collectFromDom();
       if (!body.symbol) throw new Error('請輸入商品代碼');
+      if (body.isContinuous) {
+        const rootCheck = validateCustomFuturesSymbolRoot(body.symbolRoot ?? body.continuousConfig?.rootSymbol);
+        if (!rootCheck.ok) {
+          throw new Error(rootCheck.message);
+        }
+      }
       if (isNew) {
         const saved = await sendJson<SymbolDto>('/api/symbols', 'POST', body);
         isNew = false;
@@ -1338,6 +1731,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       }
       await reloadList();
       await loadSelected();
+      overlay = 'edit';
       paint();
     } catch (err) {
       setMessage(msg, String(err), false);
@@ -1351,6 +1745,7 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
       await sendJson(`/api/symbols/${encodeURIComponent(selectedKey)}`, 'DELETE');
       setMessage(msg, '已刪除', true);
       selectedKey = '';
+      overlay = null;
       await reloadList();
       await loadSelected();
       paint();

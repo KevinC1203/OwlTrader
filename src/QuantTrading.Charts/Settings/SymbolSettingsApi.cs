@@ -125,6 +125,13 @@ public static class SymbolSettingsApi
             continuousConfig = def.ContinuousConfig is null ? null : SymbolSettingsJson.FromContinuous(def.ContinuousConfig),
             isBuiltIn = def.IsBuiltIn,
             activeContract = active,
+            storageSourceId = QuoteManagerEffectiveSource.ResolveEffectiveStorageSourceId(
+                def,
+                store.GetEffectiveSourceMapping(def.Symbol)),
+            symbolRoot = def.SymbolRoot ?? QuoteManagerSymbolParser.InferSymbolRoot(def.Symbol),
+            executionSymbol = def.ExecutionSymbol,
+            symbolDictionaryInherited = store.Dictionary?.TryGet(def.SymbolRoot ?? QuoteManagerSymbolParser.InferSymbolRoot(def.Symbol)) is not null,
+            customFuturesSymbolCode = def.IsContinuous ? CustomFuturesSymbolCodeEncoder.Encode(def) : null,
             sourceMapping = SymbolSettingsJson.FromSourceMapping(store.GetEffectiveSourceMapping(def.Symbol)),
         };
     }
@@ -158,4 +165,93 @@ public static class SymbolSettingsApi
             throw new InvalidDataException($"Invalid JSON: {ex.Message}", ex);
         }
     }
+
+    public static object ToDictionaryApi(SymbolDictionaryEntry entry) => new
+    {
+        symbolRoot = entry.SymbolRoot,
+        displayName = entry.DisplayName,
+        assetClass = entry.AssetClass.ToString(),
+        exchange = entry.Exchange,
+        currency = entry.Currency,
+        priceScaleDenominator = entry.PriceScaleDenominator,
+        minMovement = entry.MinMovement,
+        bigPointValue = entry.BigPointValue,
+        sessionTimeZone = entry.SessionTimeZone,
+        sessions = entry.Sessions.Select(SymbolSettingsJson.FromSession).ToList(),
+        contractCodePrefix = entry.ContractCodePrefix,
+    };
+
+    public static async Task<SymbolDictionaryEntry> DeserializeDictionaryEntryAsync(
+        Stream body,
+        string rootFromRoute,
+        CancellationToken cancellationToken)
+    {
+        using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var dto = doc.Deserialize<DictionaryEntryDto>(SymbolSettingsJson.Options)
+            ?? throw new InvalidDataException("Request body is required.");
+        var root = string.IsNullOrWhiteSpace(dto.SymbolRoot) ? rootFromRoute : dto.SymbolRoot;
+        return new SymbolDictionaryEntry
+        {
+            SymbolRoot = root.Trim().ToUpperInvariant(),
+            DisplayName = dto.DisplayName,
+            AssetClass = Enum.TryParse<SymbolAssetClass>(dto.AssetClass, ignoreCase: true, out var ac)
+                ? ac
+                : SymbolAssetClass.Futures,
+            Exchange = string.IsNullOrWhiteSpace(dto.Exchange) ? "TAIFEX" : dto.Exchange.Trim().ToUpperInvariant(),
+            Currency = string.IsNullOrWhiteSpace(dto.Currency) ? "TWD" : dto.Currency.Trim().ToUpperInvariant(),
+            PriceScaleDenominator = dto.PriceScaleDenominator <= 0 ? 1 : dto.PriceScaleDenominator,
+            MinMovement = dto.MinMovement <= 0 ? 1 : dto.MinMovement,
+            BigPointValue = dto.BigPointValue,
+            SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
+            Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
+            ContractCodePrefix = dto.ContractCodePrefix,
+        };
+    }
+
+    public static async Task<SymbolListImportPayload> DeserializeSymbolListImportAsync(
+        Stream body,
+        CancellationToken cancellationToken)
+    {
+        using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var payload = doc.Deserialize<SymbolListImportPayload>(SymbolSettingsJson.Options)
+            ?? throw new InvalidDataException("Request body is required.");
+        if (payload.Rows.Count == 0)
+        {
+            throw new InvalidDataException("At least one symbol row is required.");
+        }
+
+        return payload;
+    }
+
+    private sealed class DictionaryEntryDto
+    {
+        public string? SymbolRoot { get; init; }
+
+        public string? DisplayName { get; init; }
+
+        public string? AssetClass { get; init; }
+
+        public string? Exchange { get; init; }
+
+        public string? Currency { get; init; }
+
+        public int PriceScaleDenominator { get; init; }
+
+        public int MinMovement { get; init; }
+
+        public decimal BigPointValue { get; init; }
+
+        public string? SessionTimeZone { get; init; }
+
+        public List<SymbolSettingsJson.SessionDto>? Sessions { get; init; }
+
+        public string? ContractCodePrefix { get; init; }
+    }
+}
+
+public sealed class SymbolListImportPayload
+{
+    public string? DefaultDataSource { get; init; }
+
+    public List<SymbolListImportRow> Rows { get; init; } = [];
 }

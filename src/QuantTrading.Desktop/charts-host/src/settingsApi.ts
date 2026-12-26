@@ -1,3 +1,20 @@
+export async function downloadApiFile(path: string, fileName: string): Promise<void> {
+  const response = await fetch(`${apiBase()}${path}`);
+  if (!response.ok) throw new Error(await readError(response));
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function deleteApi(path: string): Promise<void> {
+  const response = await fetch(`${apiBase()}${path}`, { method: 'DELETE' });
+  if (!response.ok) throw new Error(await readError(response));
+}
+
 export function apiBase(): string {
   const fromWindow = (globalThis as { __OWL_CHART_API__?: string }).__OWL_CHART_API__;
   if (fromWindow) return fromWindow.replace(/\/$/, '');

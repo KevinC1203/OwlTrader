@@ -27,15 +27,15 @@ public sealed class BarHistoricalLoaderMultiSourceDailyTests
             null,
             CancellationToken.None);
 
-        Assert.Equal(3, bars.Count);
-        Assert.Equal(new[] { 100m, 101m, 300m }, bars.Select(b => b.Close.Value).ToArray());
+        Assert.Equal(2, bars.Count);
+        Assert.Equal(new[] { 100m, 101m }, bars.Select(b => b.Close.Value).ToArray());
         Assert.All(bars, b => string.Equals(b.InstrumentId.Value, canonical, StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
     [InlineData("MTX_CONT", "MTX")]
     [InlineData("TX_CONT", "TX")]
-    public async Task REQ_QuoteManager_AC07_ContinuousDailyMultiSource_MergesFallbackExtraBars(
+    public async Task REQ_QuoteManager_AC07_ContinuousDailySingleSource_LoadsPrimaryTaifexOnly(
         string continuousSymbol,
         string root)
     {
@@ -53,8 +53,8 @@ public sealed class BarHistoricalLoaderMultiSourceDailyTests
             null,
             CancellationToken.None);
 
-        Assert.Equal(3, bars.Count);
-        Assert.Equal(new[] { 100m, 101m, 300m }, bars.Select(b => b.Close.Value).ToArray());
+        Assert.Equal(2, bars.Count);
+        Assert.Equal(new[] { 100m, 101m }, bars.Select(b => b.Close.Value).ToArray());
     }
 
     private static void SeedDailyMergeScenario(LoaderTestEnvironment env, string canonical)

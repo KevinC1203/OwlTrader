@@ -43,6 +43,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly BrokerSymbolCatalogService? _brokerCatalog;
     private readonly IRuntimeLogSink _runtimeLogs;
     private readonly ChartMarketDepthCache _marketDepth;
+    private readonly SessionTemplateStore? _sessionTemplates;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -57,7 +58,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         SymbolSettingsStore? symbolSettings = null,
         BrokerSymbolCatalogService? brokerCatalog = null,
         IRuntimeLogSink? runtimeLogs = null,
-        ChartMarketDepthCache? marketDepth = null)
+        ChartMarketDepthCache? marketDepth = null,
+        SessionTemplateStore? sessionTemplates = null)
     {
         _read = read;
         _trade = trade;
@@ -70,6 +72,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _brokerCatalog = brokerCatalog;
         _runtimeLogs = runtimeLogs ?? new RuntimeLogStore();
         _marketDepth = marketDepth ?? new ChartMarketDepthCache();
+        _sessionTemplates = sessionTemplates;
     }
 
     public IRuntimeLogSink RuntimeLogs => _runtimeLogs;
@@ -532,6 +535,94 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 return WriteJson(SymbolSettingsApi.PreviewRollover(store, dto));
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        var dictionary = store.Dictionary;
+        var sessionTemplates = _sessionTemplates;
+        if (sessionTemplates is not null)
+        {
+            app.MapGet("/api/session-templates", () => WriteJson(new
+            {
+                templates = sessionTemplates.List().Select(SessionTemplateApi.ToDto).ToList(),
+            }));
+
+            app.MapPut("/api/session-templates/{id}", async (string id, HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    var entry = await SessionTemplateApi.DeserializeAsync(http.Request.Body, id, ct).ConfigureAwait(false);
+                    sessionTemplates.Save(entry);
+                    return WriteJson(SessionTemplateApi.ToDto(entry));
+                }
+                catch (Exception ex) when (ex is InvalidDataException)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapDelete("/api/session-templates/{id}", (string id) =>
+            {
+                try
+                {
+                    sessionTemplates.Delete(id);
+                    return Results.NoContent();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+                }
+            });
+        }
+
+        if (dictionary is not null)
+        {
+            app.MapGet("/api/symbol-dictionary", () => WriteJson(new
+            {
+                entries = dictionary.List().Select(SymbolSettingsApi.ToDictionaryApi).ToList(),
+            }));
+
+            app.MapPut("/api/symbol-dictionary/{root}", async (string root, HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    var entry = await SymbolSettingsApi.DeserializeDictionaryEntryAsync(http.Request.Body, root, ct)
+                        .ConfigureAwait(false);
+                    dictionary.Save(entry);
+                    return WriteJson(SymbolSettingsApi.ToDictionaryApi(entry));
+                }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapDelete("/api/symbol-dictionary/{root}", (string root) =>
+            {
+                try
+                {
+                    dictionary.Delete(root);
+                    return Results.NoContent();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+                }
+            });
+        }
+
+        app.MapPost("/api/symbols/import-list", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var payload = await SymbolSettingsApi.DeserializeSymbolListImportAsync(http.Request.Body, ct)
+                    .ConfigureAwait(false);
+                var count = store.ImportSymbolList(payload.Rows, payload.DefaultDataSource ?? "custom");
+                return WriteJson(new { imported = count });
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
@@ -1531,6 +1622,67 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             catch (Exception ex)
             {
                 _runtimeLogs.LogSystem(RuntimeLogLevel.Error, "TaifexRpt", ex.Message);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        var slotAdmin = new MarketDataSlotAdminService(marketData.Catalog);
+
+        app.MapGet("/api/marketdata/slot-summary", (HttpContext http) =>
+        {
+            var source = http.Request.Query["source"].ToString();
+            var symbol = http.Request.Query["symbol"].ToString();
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(symbol))
+            {
+                return Results.BadRequest("source and symbol are required.");
+            }
+
+            return WriteJson(slotAdmin.SummarizeSlot(source, symbol));
+        });
+
+        app.MapGet("/api/marketdata/sources-status", () => WriteJson(slotAdmin.GetDataSourcesStatus()));
+
+        app.MapGet("/api/marketdata/export", async (HttpContext http, CancellationToken ct) =>
+        {
+            var source = http.Request.Query["source"].ToString();
+            var symbol = http.Request.Query["symbol"].ToString();
+            var resolution = http.Request.Query["resolution"].ToString();
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(symbol) || string.IsNullOrWhiteSpace(resolution))
+            {
+                return Results.BadRequest("source, symbol, and resolution are required.");
+            }
+
+            var csv = await slotAdmin.ExportBarsCsvAsync(source, symbol, resolution, ct).ConfigureAwait(false);
+            var fileName = $"{symbol}_{resolution}.csv";
+            return Results.File(
+                System.Text.Encoding.UTF8.GetBytes(csv),
+                "text/csv",
+                fileName);
+        });
+
+        app.MapDelete("/api/marketdata/data", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var source = http.Request.Query["source"].ToString();
+                var symbol = http.Request.Query["symbol"].ToString();
+                var kind = http.Request.Query["kind"].ToString();
+                var resolution = http.Request.Query["resolution"].ToString();
+                if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(symbol) || string.IsNullOrWhiteSpace(kind))
+                {
+                    return Results.BadRequest("source, symbol, and kind are required.");
+                }
+
+                await slotAdmin.DeleteSlotDataAsync(
+                    source,
+                    symbol,
+                    kind,
+                    string.IsNullOrWhiteSpace(resolution) ? null : resolution,
+                    ct).ConfigureAwait(false);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException)
+            {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
         });

@@ -159,43 +159,20 @@ public sealed class BarHistoricalLoader
             return null;
         }
 
-        if (enabled.Count == 1)
-        {
-            var only = enabled[0];
-            var bars = await LoadSingleSourceWithCandidatesAsync(
-                    config,
-                    canonicalInstrumentId,
-                    canonicalDef,
-                    only,
-                    mapping,
-                    startInclusive,
-                    endExclusive,
-                    maxBars: null,
-                    intervalMinutes,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return TrimBars(MultiSourceBarMerger.Merge([bars], mapping.MergeMode, canonicalInstrumentId), maxBars);
-        }
-
-        var series = new List<IReadOnlyList<Bar>>();
-        foreach (var source in enabled)
-        {
-            var bars = await LoadSingleSourceWithCandidatesAsync(
-                    config,
-                    canonicalInstrumentId,
-                    canonicalDef,
-                    source,
-                    mapping,
-                    startInclusive,
-                    endExclusive,
-                    maxBars: null,
-                    intervalMinutes,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            series.Add(bars);
-        }
-
-        return TrimBars(MultiSourceBarMerger.Merge(series, mapping.MergeMode, canonicalInstrumentId), maxBars);
+        var only = enabled[0];
+        var bars = await LoadSingleSourceWithCandidatesAsync(
+                config,
+                canonicalInstrumentId,
+                canonicalDef,
+                only,
+                mapping,
+                startInclusive,
+                endExclusive,
+                maxBars: null,
+                intervalMinutes,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return TrimBars(MultiSourceBarMerger.Merge([bars], mapping.MergeMode, canonicalInstrumentId), maxBars);
     }
 
     private static IReadOnlyList<Bar> TrimBars(IReadOnlyList<Bar> bars, int? maxBars)
@@ -245,7 +222,7 @@ public sealed class BarHistoricalLoader
         out List<SymbolDataSourceEntry> enabled)
     {
         mapping = _canonicalMapper!.GetEffectiveMapping(canonicalInstrumentId);
-        enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
+        enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).Take(1).ToList();
         if (enabled.Count == 0)
         {
             return false;
@@ -272,11 +249,6 @@ public sealed class BarHistoricalLoader
             }
 
             return false;
-        }
-
-        if (enabled.Count > 1)
-        {
-            return true;
         }
 
         var only = enabled[0];
