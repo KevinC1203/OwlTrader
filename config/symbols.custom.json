@@ -52,6 +52,7 @@
         "ContractRankNearest": 1,
         "RolloverMode": "Legacy",
         "ContractMonthLetters": [],
+        "MonthCodeScheme": "Auto",
         "TradingDaysPriorToExpiration": 0,
         "OffsetMonthsPrior": 0,
         "DaysOfHigher": 1,

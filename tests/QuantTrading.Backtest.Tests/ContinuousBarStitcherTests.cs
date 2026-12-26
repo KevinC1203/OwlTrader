@@ -74,6 +74,83 @@ public sealed class ContinuousBarStitcherTests
     }
 
     [Fact]
+    public async Task REQ_Parity_AC07_Stitcher_MergesCanonicalAndBrokerCodes_SameContract()
+    {
+        var holidays = LoadHolidays();
+        var taifex = TaifexContractRollover.Load(GetInstrumentsPath(), holidays);
+        var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
+        var symbol = BuildTxContinuousDaysBeforeExpiry();
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var marDay = new DateOnly(2027, 3, 10);
+        var catalog = new MemoryBarCatalog();
+        for (var minute = 0; minute < 50; minute++)
+        {
+            catalog.Add(MakeBar("TX-202703", TaipeiUtc(marDay, new TimeOnly(9, minute), tz), 17_000m + minute));
+        }
+
+        for (var minute = 51; minute < 56; minute++)
+        {
+            catalog.Add(MakeBar("TXFC7", TaipeiUtc(marDay, new TimeOnly(9, minute), tz), 99_990m + minute));
+        }
+
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var start = TaipeiUtc(marDay, new TimeOnly(8, 59), tz);
+        var end = TaipeiUtc(marDay.AddDays(1), new TimeOnly(0, 0), tz);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX_CONT", "1m", "all"),
+            start,
+            end,
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(55, bars.Count);
+        Assert.Equal(50, bars.Count(b => b.Close.Value < 99_000m));
+        Assert.Equal(5, bars.Count(b => b.Close.Value >= 99_990m));
+    }
+
+    [Fact]
+    public async Task REQ_Parity_AC08_Stitcher_MergesAcrossSegmentsAndBrokerAliases()
+    {
+        var holidays = LoadHolidays();
+        var taifex = TaifexContractRollover.Load(GetInstrumentsPath(), holidays);
+        var resolver = new SymbolContinuousContractResolver(holidays, taifex, new Dictionary<string, string> { ["TX"] = "TXF" });
+        var symbol = BuildTxContinuousDaysBeforeExpiry();
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var decDay = new DateOnly(2026, 12, 10);
+        var marDay = new DateOnly(2027, 3, 10);
+        var catalog = new MemoryBarCatalog();
+        for (var minute = 1; minute <= 30; minute++)
+        {
+            catalog.Add(MakeBar("TXFL6", TaipeiUtc(decDay, new TimeOnly(9, minute), tz), 16_000m + minute));
+        }
+
+        for (var minute = 0; minute < 20; minute++)
+        {
+            catalog.Add(MakeBar("TX-202703", TaipeiUtc(marDay, new TimeOnly(9, minute), tz), 17_000m + minute));
+        }
+
+        for (var minute = 0; minute < 5; minute++)
+        {
+            catalog.Add(MakeBar("TXFC7", TaipeiUtc(marDay, new TimeOnly(10, minute), tz), 99_990m + minute));
+        }
+
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var start = TaipeiUtc(decDay, new TimeOnly(8, 59), tz);
+        var end = TaipeiUtc(marDay.AddDays(1), new TimeOnly(0, 0), tz);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX_CONT", "1m", "all"),
+            start,
+            end,
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(55, bars.Count);
+        Assert.Equal(30, bars.Count(b => b.Close.Value is >= 16_000m and < 17_000m));
+        Assert.Equal(20, bars.Count(b => b.Close.Value is >= 17_000m and < 99_000m));
+        Assert.Equal(5, bars.Count(b => b.Close.Value >= 99_990m));
+    }
+
+    [Fact]
     public async Task REQ_RolloverHandoff_AC06_ExpiryDay_Regular_DoesNotSplice1330To1345_FromNextContract()
     {
         var holidays = LoadHolidays();
@@ -229,7 +306,29 @@ public sealed class ContinuousBarStitcherTests
     {
         var holidays = LoadHolidays();
         var resolver = new SymbolContinuousContractResolver(holidays);
-        var symbol = BuildTxContinuous();
+        var symbol = BuildTxContinuousDaysBeforeExpiry() with { Symbol = "TX" };
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var catalog = new MemoryBarCatalog();
+        catalog.Add(MakeBar("TX", TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(10, 0), tz), 50m));
+
+        var loader = new BarHistoricalLoader(catalog, holidays, _ => symbol, resolver);
+        var bars = await loader.LoadAsync(
+            new BarDataSeriesConfig("TX", "1m", "all"),
+            TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(9, 0), tz),
+            TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(11, 0), tz),
+            null,
+            CancellationToken.None);
+
+        Assert.Single(bars);
+        Assert.Equal(50m, bars[0].Open.Value);
+    }
+
+    [Fact]
+    public async Task REQ_Parity_AC09_Stitcher_DoesNotFallbackRoot_WhenContinuousSymbolDiffersFromRoot()
+    {
+        var holidays = LoadHolidays();
+        var resolver = new SymbolContinuousContractResolver(holidays);
+        var symbol = BuildTxContinuousDaysBeforeExpiry();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
         var catalog = new MemoryBarCatalog();
         catalog.Add(MakeBar("TX", TaipeiUtc(new DateOnly(2026, 12, 16), new TimeOnly(10, 0), tz), 50m));
@@ -242,8 +341,7 @@ public sealed class ContinuousBarStitcherTests
             null,
             CancellationToken.None);
 
-        Assert.Single(bars);
-        Assert.Equal(50m, bars[0].Open.Value);
+        Assert.Empty(bars);
     }
 
     [Fact]
@@ -367,6 +465,30 @@ public sealed class ContinuousBarStitcherTests
         var ts = TaipeiUtc(tradingDay, new TimeOnly(0, 0), tz);
         return MakeBarRange(instrumentId, ts, ts, close, close) with { BarType = BarAggregation.OneDay };
     }
+
+    private static SymbolDefinition BuildTxContinuousDaysBeforeExpiry() =>
+        new()
+        {
+            Symbol = "TX_CONT",
+            Exchange = "TAIFEX",
+            PriceScaleDenominator = 1,
+            MinMovement = 1,
+            BigPointValue = 200,
+            Currency = "TWD",
+            Sessions = SymbolSessionTemplates.Resolve(SymbolSessionTemplates.TaifexDayNight),
+            IsContinuous = true,
+            IsBuiltIn = false,
+            ContinuousConfig = new ContinuousFuturesConfig
+            {
+                RootSymbol = "TX",
+                ContractMonths = Enumerable.Range(1, 12).ToList(),
+                ContractCodePrefix = "TXF",
+                RolloverRuleType = CustomRolloverRuleKind.DaysBeforeExpiry,
+                DaysBeforeExpiry = new DaysBeforeExpiryRolloverRule { TradingDaysBeforeExpiry = 2 },
+                RolloverTime = new TimeOnly(13, 30),
+                BackAdjustmentMode = ContinuousBackAdjustmentMode.None,
+            },
+        };
 
     private static SymbolDefinition BuildTxContinuous(int nthOffset = 0) =>
         new()

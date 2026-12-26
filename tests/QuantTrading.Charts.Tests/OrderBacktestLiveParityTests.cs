@@ -126,6 +126,48 @@ public sealed class OrderBacktestLiveParityTests
     }
 
     [Fact]
+    public async Task REQ_Parity_AC09_EmptyCustomContinuous_DoesNotLeakRootSlot()
+    {
+        var env = ContinuousLoaderEnvironment.Create();
+        env.Store.SaveCustom(new SymbolDefinition
+        {
+            Symbol = "MY_TX_CONT",
+            Exchange = "TAIFEX",
+            PriceScaleDenominator = 1,
+            MinMovement = 1,
+            BigPointValue = 200,
+            Currency = "TWD",
+            StorageSourceId = CatalogDataSourceIds.Custom,
+            IsContinuous = true,
+            ContinuousConfig = new ContinuousFuturesConfig
+            {
+                RootSymbol = "TX",
+                ContractMonths = Enumerable.Range(1, 12).ToList(),
+                ContractCodePrefix = "TXF",
+                RolloverRuleType = CustomRolloverRuleKind.DaysBeforeExpiry,
+                DaysBeforeExpiry = new DaysBeforeExpiryRolloverRule { TradingDaysBeforeExpiry = 2 },
+                RolloverTime = new TimeOnly(13, 30),
+                BackAdjustmentMode = ContinuousBackAdjustmentMode.None,
+            },
+        });
+
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
+        var ts = TaipeiNs(new DateOnly(2026, 12, 10), new TimeOnly(9, 1), tz);
+        env.Catalog.Add(MakeMinuteBar("TX", ts, 21_000m), CatalogDataSourceIds.Custom);
+
+        var start = new UtcNanoseconds(ts.Value - 120_000_000_000L);
+        var end = new UtcNanoseconds(ts.Value + 120_000_000_000L);
+        var bars = await env.Loader.LoadAsync(
+            new BarDataSeriesConfig("MY_TX_CONT", "1m", "both"),
+            start,
+            end,
+            null,
+            CancellationToken.None);
+
+        Assert.Empty(bars);
+    }
+
+    [Fact]
     public async Task REQ_Parity_AC05_CustomContinuousSlot_IsolatedFromRoot()
     {
         var env = ContinuousLoaderEnvironment.Create();
