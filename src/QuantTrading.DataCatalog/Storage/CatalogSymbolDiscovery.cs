@@ -3,13 +3,15 @@ namespace QuantTrading.DataCatalog.Storage;
 using System.Text.Json;
 using QuantTrading.Abstractions;
 
-public sealed record CatalogDiscoveredSymbol(
-    string InstrumentId,
-    string? DisplayName,
-    string Kind);
-
 public static class CatalogSymbolDiscovery
 {
+    private static readonly HashSet<string> KnownSourceIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        CatalogDataSourceIds.Fubon,
+        CatalogDataSourceIds.Taifex,
+        CatalogDataSourceIds.Custom,
+    };
+
     public static IReadOnlyList<CatalogDiscoveredSymbol> Discover(string catalogRootDirectory)
     {
         if (string.IsNullOrWhiteSpace(catalogRootDirectory) || !Directory.Exists(catalogRootDirectory))
@@ -33,10 +35,12 @@ public static class CatalogSymbolDiscovery
                             continue;
                         }
 
-                        found[entry.InstrumentId] = new CatalogDiscoveredSymbol(
+                        var key = ComposeKey(entry.StorageSourceId, entry.InstrumentId);
+                        found[key] = new CatalogDiscoveredSymbol(
                             entry.InstrumentId,
                             null,
-                            entry.Kind);
+                            entry.Kind,
+                            CatalogDataSourceIds.Normalize(entry.StorageSourceId));
                     }
                 }
             }
@@ -47,7 +51,9 @@ public static class CatalogSymbolDiscovery
 
         ScanTree(catalogRootDirectory, "ticks", "tick", found);
         ScanTree(catalogRootDirectory, "bars", "bar", found);
-        return found.Values.OrderBy(v => v.InstrumentId, StringComparer.OrdinalIgnoreCase).ToList();
+        return found.Values.OrderBy(v => v.StorageSourceId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(v => v.InstrumentId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public static IEnumerable<CatalogDiscoveredSymbol> Search(
@@ -62,7 +68,9 @@ public static class CatalogSymbolDiscovery
             var name = resolveDisplayName?.Invoke(row.InstrumentId);
             var product = resolveProductCode?.Invoke(row.InstrumentId);
             if (string.IsNullOrWhiteSpace(q)
-                || SymbolSearchMatcher.Matches(q, row.InstrumentId, name, product))
+                || SymbolSearchMatcher.Matches(q, row.InstrumentId, name, product)
+                || (!string.IsNullOrWhiteSpace(row.StorageSourceId)
+                    && SymbolSearchMatcher.Matches(q, row.StorageSourceId, null, null)))
             {
                 yield return row with { DisplayName = name };
             }
@@ -81,23 +89,45 @@ public static class CatalogSymbolDiscovery
             return;
         }
 
-        foreach (var instrumentDir in Directory.EnumerateDirectories(root))
+        foreach (var topDir in Directory.EnumerateDirectories(root))
         {
-            var instrumentId = Path.GetFileName(instrumentDir);
-            if (string.IsNullOrWhiteSpace(instrumentId))
+            var topName = Path.GetFileName(topDir);
+            if (string.IsNullOrWhiteSpace(topName))
             {
                 continue;
             }
 
-            var parquet = Path.Combine(instrumentDir, "data.parquet");
+            if (KnownSourceIds.Contains(topName))
+            {
+                ScanSourceScopedTree(topDir, topName, kind, found);
+                continue;
+            }
+
+            ScanLegacyInstrumentTree(topDir, topName, kind, found);
+        }
+    }
+
+    private static void ScanSourceScopedTree(
+        string sourceRoot,
+        string sourceId,
+        string kind,
+        Dictionary<string, CatalogDiscoveredSymbol> found)
+    {
+        foreach (var instrumentDir in Directory.EnumerateDirectories(sourceRoot))
+        {
+            var code = Path.GetFileName(instrumentDir);
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                continue;
+            }
+
             if (kind == "bar")
             {
                 foreach (var barTypeDir in Directory.EnumerateDirectories(instrumentDir))
                 {
-                    var barParquet = Path.Combine(barTypeDir, "data.parquet");
-                    if (File.Exists(barParquet))
+                    if (File.Exists(Path.Combine(barTypeDir, "data.parquet")))
                     {
-                        found[instrumentId] = new CatalogDiscoveredSymbol(instrumentId, null, kind);
+                        AddFound(found, sourceId, code, kind);
                         break;
                     }
                 }
@@ -105,10 +135,52 @@ public static class CatalogSymbolDiscovery
                 continue;
             }
 
-            if (File.Exists(parquet))
+            if (File.Exists(Path.Combine(instrumentDir, "data.parquet")))
             {
-                found[instrumentId] = new CatalogDiscoveredSymbol(instrumentId, null, kind);
+                AddFound(found, sourceId, code, kind);
             }
         }
+    }
+
+    private static void ScanLegacyInstrumentTree(
+        string instrumentDir,
+        string instrumentId,
+        string kind,
+        Dictionary<string, CatalogDiscoveredSymbol> found)
+    {
+        if (kind == "bar")
+        {
+            foreach (var barTypeDir in Directory.EnumerateDirectories(instrumentDir))
+            {
+                if (File.Exists(Path.Combine(barTypeDir, "data.parquet")))
+                {
+                    AddFound(found, null, instrumentId, kind);
+                    break;
+                }
+            }
+
+            return;
+        }
+
+        if (File.Exists(Path.Combine(instrumentDir, "data.parquet")))
+        {
+            AddFound(found, null, instrumentId, kind);
+        }
+    }
+
+    private static void AddFound(
+        Dictionary<string, CatalogDiscoveredSymbol> found,
+        string? sourceId,
+        string code,
+        string kind)
+    {
+        var key = ComposeKey(sourceId, code);
+        found[key] = new CatalogDiscoveredSymbol(code, null, kind, CatalogDataSourceIds.Normalize(sourceId));
+    }
+
+    private static string ComposeKey(string? sourceId, string code)
+    {
+        var src = CatalogDataSourceIds.Normalize(sourceId);
+        return string.IsNullOrEmpty(src) ? code : $"{src}/{code}";
     }
 }

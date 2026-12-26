@@ -1,6 +1,7 @@
 namespace QuantTrading.Backtest.BarHistorical;
 
 using QuantTrading.Abstractions;
+using QuantTrading.DataCatalog.Storage;
 using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
@@ -169,11 +170,11 @@ public sealed class BarHistoricalLoader
                     mapping,
                     startInclusive,
                     endExclusive,
-                    maxBars,
+                    maxBars: null,
                     intervalMinutes,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return MultiSourceBarMerger.Merge([bars], mapping.MergeMode, canonicalInstrumentId);
+            return TrimBars(MultiSourceBarMerger.Merge([bars], mapping.MergeMode, canonicalInstrumentId), maxBars);
         }
 
         var series = new List<IReadOnlyList<Bar>>();
@@ -187,14 +188,24 @@ public sealed class BarHistoricalLoader
                     mapping,
                     startInclusive,
                     endExclusive,
-                    maxBars,
+                    maxBars: null,
                     intervalMinutes,
                     cancellationToken)
                 .ConfigureAwait(false);
             series.Add(bars);
         }
 
-        return MultiSourceBarMerger.Merge(series, mapping.MergeMode, canonicalInstrumentId);
+        return TrimBars(MultiSourceBarMerger.Merge(series, mapping.MergeMode, canonicalInstrumentId), maxBars);
+    }
+
+    private static IReadOnlyList<Bar> TrimBars(IReadOnlyList<Bar> bars, int? maxBars)
+    {
+        if (maxBars is not > 0 || bars.Count <= maxBars.Value)
+        {
+            return bars;
+        }
+
+        return bars.Skip(bars.Count - maxBars.Value).ToList();
     }
 
     /// <summary>
@@ -294,6 +305,7 @@ public sealed class BarHistoricalLoader
             asOf,
             _resolveFrontMonthOutright);
 
+        var storageSourceId = SymbolDataSourceStorage.ResolveSourceId(source);
         foreach (var candidate in candidates)
         {
             var seriesConfig = config with { InstrumentId = candidate };
@@ -304,7 +316,8 @@ public sealed class BarHistoricalLoader
                     endExclusive,
                     maxBars,
                     intervalMinutes,
-                    cancellationToken)
+                    cancellationToken,
+                    storageSourceId)
                 .ConfigureAwait(false);
             if (bars.Count > 0)
             {
@@ -392,7 +405,8 @@ public sealed class BarHistoricalLoader
         UtcNanoseconds endExclusive,
         int? maxBars,
         int intervalMinutes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         config = ResolveContinuousDataInstrument(config, symbolDef);
         List<Bar> raw;
@@ -407,7 +421,13 @@ public sealed class BarHistoricalLoader
         else
         {
             var storageType = ChartBarInterval.ToStorageBarType(config.Interval);
-            raw = await ReadBarsAsync(config.InstrumentId, storageType, startInclusive, endExclusive, cancellationToken)
+            raw = await ReadBarsAsync(
+                    config.InstrumentId,
+                    storageType,
+                    startInclusive,
+                    endExclusive,
+                    cancellationToken,
+                    storageSourceId)
                 .ConfigureAwait(false);
             raw.Sort((a, b) => a.EndTimestamp.Value.CompareTo(b.EndTimestamp.Value));
 
@@ -422,12 +442,7 @@ public sealed class BarHistoricalLoader
             }
         }
 
-        if (maxBars is > 0 && raw.Count > maxBars.Value)
-        {
-            raw = raw.Skip(raw.Count - maxBars.Value).ToList();
-        }
-
-        return raw;
+        return TrimBars(raw, maxBars).ToList();
     }
 
     private async Task<List<Bar>> LoadDailyWithCandidatesAsync(
@@ -551,7 +566,8 @@ public sealed class BarHistoricalLoader
         BarType barType,
         UtcNanoseconds startInclusive,
         UtcNanoseconds endExclusive,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? storageSourceId = null)
     {
         var query = new BarQuery
         {
@@ -559,6 +575,7 @@ public sealed class BarHistoricalLoader
             BarType = barType,
             StartInclusive = startInclusive,
             EndExclusive = endExclusive,
+            StorageSourceId = storageSourceId,
         };
 
         var bars = new List<Bar>();
@@ -567,7 +584,43 @@ public sealed class BarHistoricalLoader
             bars.Add(bar);
         }
 
+        if (bars.Count == 0 && string.IsNullOrWhiteSpace(storageSourceId))
+        {
+            foreach (var fallbackSource in InferStorageFallbackSourceIds(instrumentId))
+            {
+                var fallbackQuery = query with { StorageSourceId = fallbackSource };
+                await foreach (var bar in _catalog.ReadBarsAsync(fallbackQuery, cancellationToken).ConfigureAwait(false))
+                {
+                    bars.Add(bar);
+                }
+
+                if (bars.Count > 0)
+                {
+                    break;
+                }
+            }
+        }
+
         return bars;
+    }
+
+    private static IEnumerable<string> InferStorageFallbackSourceIds(string instrumentId)
+    {
+        if (BarStorageInstrumentResolver.IsBrokerMonthContract(instrumentId))
+        {
+            yield return CatalogDataSourceIds.Fubon;
+            yield break;
+        }
+
+        var dash = instrumentId.IndexOf('-', StringComparison.Ordinal);
+        if (dash > 0 && dash < instrumentId.Length - 1)
+        {
+            var tail = instrumentId[(dash + 1)..];
+            if (tail.Length == 6 && tail.All(char.IsDigit))
+            {
+                yield return CatalogDataSourceIds.Taifex;
+            }
+        }
     }
 
     private async Task<List<Bar>> ReadMinuteBarsWithFallbackCandidatesAsync(
@@ -595,9 +648,9 @@ public sealed class BarHistoricalLoader
         }
 
         var asOf = DateTimeOffset.FromUnixTimeMilliseconds(startInclusive.Value / 1_000_000L);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in enabled)
         {
+            var storageSourceId = SymbolDataSourceStorage.ResolveSourceId(source);
             var candidates = BarStorageInstrumentResolver.GetReadCandidates(
                 canonicalInstrumentId,
                 canonicalDef,
@@ -608,12 +661,13 @@ public sealed class BarHistoricalLoader
                 _resolveFrontMonthOutright);
             foreach (var candidate in candidates)
             {
-                if (!seen.Add(candidate))
-                {
-                    continue;
-                }
-
-                var bars = await ReadBarsAsync(candidate, storageType, startInclusive, endExclusive, cancellationToken)
+                var bars = await ReadBarsAsync(
+                        candidate,
+                        storageType,
+                        startInclusive,
+                        endExclusive,
+                        cancellationToken,
+                        storageSourceId)
                     .ConfigureAwait(false);
                 if (bars.Count > 0)
                 {
@@ -650,9 +704,9 @@ public sealed class BarHistoricalLoader
         }
 
         var asOf = DateTimeOffset.FromUnixTimeMilliseconds(startInclusive.Value / 1_000_000L);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in enabled)
         {
+            var storageSourceId = SymbolDataSourceStorage.ResolveSourceId(source);
             var candidates = BarStorageInstrumentResolver.GetReadCandidates(
                 canonicalInstrumentId,
                 canonicalDef,
@@ -663,12 +717,13 @@ public sealed class BarHistoricalLoader
                 _resolveFrontMonthOutright);
             foreach (var candidate in candidates)
             {
-                if (!seen.Add(candidate))
-                {
-                    continue;
-                }
-
-                var bars = await ReadBarsAsync(candidate, barType, startInclusive, endExclusive, cancellationToken)
+                var bars = await ReadBarsAsync(
+                        candidate,
+                        barType,
+                        startInclusive,
+                        endExclusive,
+                        cancellationToken,
+                        storageSourceId)
                     .ConfigureAwait(false);
                 if (bars.Count > 0)
                 {

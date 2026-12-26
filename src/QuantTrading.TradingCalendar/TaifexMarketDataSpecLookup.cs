@@ -97,6 +97,11 @@ public sealed class TaifexMarketDataSpecLookup
         {
             "TX" => "TXF",
             "MTX" => "MXF",
+            "TMF" => "TMF",
+            "TE" => "EXF",
+            "TF" => "FXF",
+            "ZEF" => "ZEF",
+            "ZFF" => "ZFF",
             _ => null,
         };
     }

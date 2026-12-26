@@ -28,6 +28,16 @@ public sealed class TaifexMarketDataSpecLookupTests
         Assert.Equal(minMovement, min);
     }
 
+    [Theory]
+    [InlineData("TMF")]
+    [InlineData("TE")]
+    [InlineData("TF")]
+    public void REQ_QuoteManager_AC05_TaifexProductCodes_ResolveMarketDataPrefix(string productCode)
+    {
+        var lookup = TaifexMarketDataSpecLookup.Load(ResolveInstrumentsPath());
+        Assert.NotNull(lookup.TryGetMarketDataPrefixForProductCode(productCode));
+    }
+
     [Fact]
     public void REQ_SymbolBrokerSpec_AC19_Supplement_FillsMissingBigPointValueAndTick()
     {

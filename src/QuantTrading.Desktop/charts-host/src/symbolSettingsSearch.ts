@@ -38,8 +38,11 @@ export function formatSymbolSearchSourceLabel(
     case 'local':
     case 'local-catalog':
       return '本機';
+    case 'fubon':
     case 'broker':
       return '富邦 API';
+    case 'taifex':
+      return '期交所';
     case 'custom':
     case 'symbol-settings':
       return '自訂';

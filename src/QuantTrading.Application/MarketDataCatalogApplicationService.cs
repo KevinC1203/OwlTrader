@@ -3,6 +3,7 @@ namespace QuantTrading.Application;
 using QuantTrading.Adapters.Fubon;
 using QuantTrading.DataCatalog;
 using QuantTrading.DataCatalog.Storage;
+using QuantTrading.DataCatalog.Import;
 using QuantTrading.DataValidation;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
@@ -405,7 +406,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 new InstrumentId(instrument.InstrumentId),
                 new BarType(kind),
                 "fubon-history",
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
             AddRows(bars.Count);
             foreach (var day in bars.Select(b => TaipeiDay(b.StartTimestamp)).Distinct())
             {
@@ -425,7 +427,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                     new InstrumentId(instrument.InstrumentId),
                     new BarType("1m"),
                     "fubon-intraday",
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    CatalogDataSourceIds.Fubon).ConfigureAwait(false);
                 AddRows(bars.Count);
                 _coverage.MarkCovered(instrument.InstrumentId, "1m", session, today.ToString("yyyy-MM-dd"));
             }
@@ -467,7 +470,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
             ticks,
             new InstrumentId(instrument.InstrumentId),
             "fubon-intraday-trades",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            CatalogDataSourceIds.Fubon).ConfigureAwait(false);
         AddRows(ticks.Count);
         _coverage.MarkCovered(instrument.InstrumentId, "tick", session, latest.ToString("yyyy-MM-dd"));
     }
@@ -638,7 +642,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 new InstrumentId(group.Key.Item1),
                 new BarType(group.Key.Item2),
                 "fubon-live",
-                CancellationToken.None).ConfigureAwait(false);
+                CancellationToken.None,
+                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
         }
     }
 
@@ -650,7 +655,8 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 group.ToList(),
                 new InstrumentId(group.Key),
                 "fubon-live",
-                CancellationToken.None).ConfigureAwait(false);
+                CancellationToken.None,
+                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
         }
     }
 
@@ -871,6 +877,87 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
         public Bar? LastMinute { get; set; }
 
         public Bar? LastDaily { get; set; }
+    }
+
+    public async Task<CatalogImportResult> ImportManualAsync(
+        MarketDataManualImportRequest request,
+        string importProfilesDirectory,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.SymbolCode))
+        {
+            throw new InvalidOperationException("symbolCode is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.FilePath) || !File.Exists(request.FilePath))
+        {
+            throw new FileNotFoundException("Import file was not found.", request.FilePath);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.SourceId))
+        {
+            throw new InvalidOperationException("sourceId is required.");
+        }
+
+        var sourceId = CatalogDataSourceIds.Normalize(request.SourceId);
+        var code = request.SymbolCode.Trim();
+        var extension = Path.GetExtension(request.FilePath).ToLowerInvariant();
+        if (extension is ".parquet")
+        {
+            var barType = new BarType(string.IsNullOrWhiteSpace(request.Resolution) ? "1m" : request.Resolution.Trim());
+            if (request.ImportTicks)
+            {
+                var tickWrite = await _catalog.Store.ImportTickParquetFromFileAsync(
+                    request.FilePath,
+                    new InstrumentId(code),
+                    Path.GetFileName(request.FilePath),
+                    sourceId,
+                    cancellationToken).ConfigureAwait(false);
+                return new CatalogImportResult
+                {
+                    AcceptedRows = 0,
+                    RejectedRows = 0,
+                    ValidationReport = new CatalogImportValidationReport([]),
+                    OutputParquetPath = tickWrite.ParquetPath,
+                    DatasetManifestVersion = tickWrite.ManifestVersion,
+                };
+            }
+
+            var barWrite = await _catalog.Store.ImportBarParquetFromFileAsync(
+                request.FilePath,
+                new InstrumentId(code),
+                barType,
+                Path.GetFileName(request.FilePath),
+                sourceId,
+                cancellationToken).ConfigureAwait(false);
+            return new CatalogImportResult
+            {
+                AcceptedRows = 0,
+                RejectedRows = 0,
+                ValidationReport = new CatalogImportValidationReport([]),
+                OutputParquetPath = barWrite.ParquetPath,
+                DatasetManifestVersion = barWrite.ManifestVersion,
+            };
+        }
+
+        var profileId = request.ProfileId?.Trim();
+        if (string.IsNullOrWhiteSpace(profileId))
+        {
+            profileId = request.ImportTicks ? "tick-event-ns.csv" : "bar-1m-start-ns.csv";
+        }
+
+        return await _catalog.ImportFromProfileAsync(
+            new CatalogImportRequest
+            {
+                ImportProfilesDirectory = importProfilesDirectory,
+                ProfileId = profileId,
+                SourceFilePath = request.FilePath!,
+                InstrumentId = new InstrumentId(code),
+                StorageSourceId = sourceId,
+                StorageSymbolCode = code,
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 }
 

@@ -36,19 +36,22 @@ public sealed class TaifexRptInstrumentResolver
         }
 
         var spec = _lookup.TryGetForProductCode(product);
+        var storageCode = $"{product}-{expiry}";
         resolved = new ResolvedTaifexRptInstrument(
+            storageCode,
             instrumentId,
             product,
             prefix,
             expiry,
-            spec?.Name ?? instrumentId);
+            spec?.Name ?? storageCode);
         return true;
     }
 }
 
 public sealed record ResolvedTaifexRptInstrument(
-    string InstrumentId,
-    string ProductCode,
-    string MarketDataPrefix,
-    string ExpiryYyyyMm,
-    string DisplayName);
+  string StorageCode,
+  string BrokerMarketDataSymbol,
+  string ProductCode,
+  string MarketDataPrefix,
+  string ExpiryYyyyMm,
+  string DisplayName);

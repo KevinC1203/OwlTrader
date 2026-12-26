@@ -36,6 +36,22 @@ public static class BarStorageInstrumentResolver
 
         Add(source.SymbolCode);
 
+        if (source.SourceType == SymbolDataSourceType.LocalTaifexRpt)
+        {
+            var taifexRoot = ResolveProductRoot(canonicalInstrumentId, canonicalDefinition, source.SymbolCode);
+            var taifexExpiry = segmentExpiryYyyyMm
+                ?? TryParseExpiryFromOutright(source.SymbolCode)
+                ?? TryParseExpiryFromOutright(canonicalInstrumentId)
+                ?? ExtractExpiryFromFrontMonth(canonicalInstrumentId, asOfUtc, resolveFrontMonthOutright)
+                ?? ExtractExpiryFromFrontMonth(taifexRoot, asOfUtc, resolveFrontMonthOutright);
+            if (taifexExpiry is not null && !string.IsNullOrWhiteSpace(taifexRoot))
+            {
+                Add($"{taifexRoot}-{taifexExpiry}");
+            }
+
+            return list;
+        }
+
         var productRoot = ResolveProductRoot(canonicalInstrumentId, canonicalDefinition, source.SymbolCode);
         var expiry = segmentExpiryYyyyMm
             ?? TryParseExpiryFromOutright(source.SymbolCode)

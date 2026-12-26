@@ -32,6 +32,54 @@ import {
 
 export type { SymbolSearchMatch } from './symbolSettingsSearch';
 
+export function resolveQuoteManagerStorageSource(mapping: SourceMappingDto): { sourceId: string; label: string } {
+  const enabled = [...(mapping.dataSources ?? [])]
+    .filter((d) => d.enabled !== false)
+    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
+  const primary = enabled[0];
+  if (primary?.sourceType === 'BrokerFubon') {
+    return { sourceId: 'fubon', label: '富邦 API · fubon' };
+  }
+
+  if (primary?.sourceType === 'LocalTaifexRpt') {
+    return { sourceId: 'taifex', label: '期交所 · taifex' };
+  }
+
+  if (primary?.sourceType === 'LocalSymbol') {
+    return { sourceId: 'custom', label: '自訂 · custom' };
+  }
+
+  if ((mapping.externalCodes ?? []).some((e) => (e.sourceId ?? '').toLowerCase() === 'fubon')) {
+    return { sourceId: 'fubon', label: '富邦 API · fubon' };
+  }
+
+  return { sourceId: 'custom', label: '自訂 · custom' };
+}
+
+export function resolveQuoteManagerStorageCode(
+  mapping: SourceMappingDto,
+  symbolCode: string,
+  sourceId: string,
+): string {
+  const sid = sourceId.trim().toLowerCase();
+  const enabled = [...(mapping.dataSources ?? [])]
+    .filter((d) => d.enabled !== false)
+    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
+  const match = enabled.find((d) => {
+    if (sid === 'fubon') {
+      return d.sourceType === 'BrokerFubon';
+    }
+
+    if (sid === 'taifex') {
+      return d.sourceType === 'LocalTaifexRpt';
+    }
+
+    return d.sourceType === 'LocalSymbol';
+  });
+  const code = match?.symbolCode?.trim() || symbolCode.trim();
+  return code.toUpperCase();
+}
+
 export function formatContinuousBackfillSummaryMessage(summary: {
   segmentsSucceeded?: number;
   segmentsRequested?: number;
@@ -590,6 +638,9 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     const cont = draft.continuousConfig ?? {};
     const ruleType = cont.rolloverRuleType ?? 'DaysBeforeExpiry';
     const monthsStr = (cont.contractMonths ?? []).join(', ');
+    const qmSource = resolveQuoteManagerStorageSource(sourceMappingDraft);
+    const qmCode = symCode ? resolveQuoteManagerStorageCode(sourceMappingDraft, symCode, qmSource.sourceId) : '';
+    const showApiBackfill = Boolean(symCode) && !draft.isContinuous && qmSource.sourceId === 'fubon';
 
     shell!.innerHTML = `
       <aside class="owl-symbol-settings__sidebar">
@@ -669,6 +720,21 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
               ${draft.tickSize !== undefined ? `<div class="owl-muted">Tick size（伺服器計算）：${draft.tickSize}</div>` : ''}
               ${draft.activeContract ? renderActiveContractBanner(draft.activeContract) : ''}
             </div>
+            ${
+              symCode && !isNew
+                ? `<div class="owl-card owl-symbol-settings__data-actions">
+              <h2>歷史資料（QuoteManager）</h2>
+              <p class="owl-muted">來源別 <strong>${escapeHtml(qmSource.label)}</strong> · 儲存代碼 <code>${escapeHtml(qmCode)}</code></p>
+              <label class="owl-field"><span>匯入檔案路徑（CSV / Parquet）</span>
+                <input id="sym-manual-import-path" type="text" placeholder="/path/to/bars.csv" />
+              </label>
+              <div class="owl-actions">
+                <button type="button" class="oac-btn" id="sym-btn-manual-import">手動匯入歷史資料</button>
+                ${showApiBackfill ? '<button type="button" class="oac-btn" id="sym-btn-api-backfill">API 回補歷史資料</button>' : ''}
+              </div>
+            </div>`
+                : ''
+            }
           </section>
           <section class="owl-symbol-settings__panel${activeTab === 'sessions' ? '' : ' owl-hidden'}" data-panel="sessions">
             <div class="owl-card">
@@ -980,6 +1046,8 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     document.getElementById('sym-btn-preview')?.addEventListener('click', () => void runPreview());
     document.getElementById('sym-btn-download-cont')?.addEventListener('click', () => void runDownloadContinuous(msg));
     document.getElementById('sym-btn-taifex-download')?.addEventListener('click', () => void runTaifexImport(msg));
+    document.getElementById('sym-btn-manual-import')?.addEventListener('click', () => void runManualImport(msg));
+    document.getElementById('sym-btn-api-backfill')?.addEventListener('click', () => void runApiBackfill(msg));
     document.getElementById('sym-btn-save')?.addEventListener('click', () => void saveSymbol(msg));
     document.getElementById('sym-btn-delete')?.addEventListener('click', () => void deleteSymbol(msg));
 
@@ -1124,6 +1192,63 @@ export async function renderSymbolSettingsPage(root: HTMLElement): Promise<void>
     } catch (err) {
       host.className = 'owl-error';
       host.textContent = String(err);
+    }
+  }
+
+  async function runManualImport(msg: HTMLElement | null): Promise<void> {
+    const sym = (draft.symbol ?? selectedKey)?.trim();
+    if (!sym) {
+      setMessage(msg, '請先選擇商品', false);
+      return;
+    }
+
+    const filePath = (document.getElementById('sym-manual-import-path') as HTMLInputElement | null)?.value?.trim();
+    if (!filePath) {
+      setMessage(msg, '請輸入本機 CSV 或 Parquet 檔案路徑', false);
+      return;
+    }
+
+    const qm = resolveQuoteManagerStorageSource(sourceMappingDraft);
+    const symbolCode = resolveQuoteManagerStorageCode(sourceMappingDraft, sym, qm.sourceId);
+    setMessage(msg, '匯入中…', true);
+    try {
+      const result = await sendJson<{ succeeded?: boolean; message?: string }>('/api/marketdata/import', 'POST', {
+        sourceId: qm.sourceId,
+        symbolCode,
+        filePath,
+        resolution: '1m',
+      });
+      setMessage(msg, result.succeeded === false ? '匯入未完成' : `已匯入 ${symbolCode}（${qm.sourceId}）`, result.succeeded !== false);
+    } catch (err) {
+      setMessage(msg, String(err), false);
+    }
+  }
+
+  async function runApiBackfill(msg: HTMLElement | null): Promise<void> {
+    const sym = (draft.symbol ?? selectedKey)?.trim();
+    if (!sym) {
+      setMessage(msg, '請先選擇商品', false);
+      return;
+    }
+
+    const brokerId = resolveQuoteManagerStorageCode(sourceMappingDraft, sym, 'fubon');
+    const today = new Date();
+    const toTaipei = today.toISOString().slice(0, 10);
+    const from = new Date(today);
+    from.setDate(from.getDate() - 7);
+    const fromTaipei = from.toISOString().slice(0, 10);
+    setMessage(msg, 'API 回補中…', true);
+    try {
+      await sendJson('/api/marketdata/backfill', 'POST', {
+        instrumentId: brokerId,
+        kind: '1m',
+        fromTaipei,
+        toTaipei,
+        session: 'both',
+      });
+      setMessage(msg, `已回補 ${brokerId}（fubon）`, true);
+    } catch (err) {
+      setMessage(msg, String(err), false);
     }
   }
 

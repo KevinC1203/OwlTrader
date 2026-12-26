@@ -11,6 +11,8 @@ public sealed class CatalogDatasetEntry
 {
     public required string InstrumentId { get; init; }
 
+    public string? StorageSourceId { get; init; }
+
     public required string Kind { get; init; }
 
     public string? BarType { get; init; }
