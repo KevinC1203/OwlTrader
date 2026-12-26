@@ -1,6 +1,7 @@
 namespace QuantTrading.Charts.Settings;
 
 using System.Text.Json;
+using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 using QuantTrading.TradingCalendar;
 
@@ -12,6 +13,7 @@ public sealed class SymbolSettingsStore
     private readonly TaifexContractRollover? _taifexRollover;
     private readonly object _gate = new();
     private Dictionary<string, SymbolDefinition> _bySymbol = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, SymbolSourceMapping> _sourceMappings = new(StringComparer.OrdinalIgnoreCase);
 
     public SymbolSettingsStore(
         string repoRoot,
@@ -39,6 +41,30 @@ public sealed class SymbolSettingsStore
     public SymbolContinuousContractResolver CreateContinuousResolver() =>
         new(_holidays, _taifexRollover, LoadMarketDataPrefixes());
 
+    public ICanonicalSymbolMapper CreateCanonicalMapper()
+    {
+        lock (_gate)
+        {
+            var entries = new List<(string Canonical, SymbolSourceMapping Mapping)>();
+            foreach (var sym in _bySymbol.Keys)
+            {
+                entries.Add((sym, GetEffectiveSourceMappingUnlocked(sym)));
+            }
+
+            foreach (var key in _sourceMappings.Keys)
+            {
+                if (_bySymbol.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                entries.Add((key, _sourceMappings[key]));
+            }
+
+            return new CanonicalSymbolMapper(TryGet, TryGetStoredSourceMapping, entries);
+        }
+    }
+
     public void Reload()
     {
         lock (_gate)
@@ -54,6 +80,7 @@ public sealed class SymbolSettingsStore
                 merged[custom.Symbol] = custom with { IsBuiltIn = false };
             }
 
+            _sourceMappings = LoadSourceMappingsFromCustomFile();
             _bySymbol = merged;
         }
     }
@@ -66,6 +93,60 @@ public sealed class SymbolSettingsStore
 
     public SymbolDefinition GetRequired(string symbol) =>
         TryGet(symbol) ?? throw new KeyNotFoundException($"Symbol '{symbol}' was not found.");
+
+    public SymbolSourceMapping GetEffectiveSourceMapping(string symbol)
+    {
+        lock (_gate)
+        {
+            return GetEffectiveSourceMappingUnlocked(symbol);
+        }
+    }
+
+    public SymbolSourceMapping? TryGetStoredSourceMapping(string symbol)
+    {
+        lock (_gate)
+        {
+            return _sourceMappings.TryGetValue(symbol.Trim(), out var mapping) ? mapping : null;
+        }
+    }
+
+    public void SaveSourceMapping(string symbol, SymbolSourceMapping mapping)
+    {
+        var key = symbol.Trim().ToUpperInvariant();
+        if (key.Length == 0)
+        {
+            throw new InvalidDataException("Symbol is required.");
+        }
+
+        lock (_gate)
+        {
+            _sourceMappings[key] = mapping;
+            PersistCustom();
+        }
+    }
+
+    public void DeleteSourceMapping(string symbol)
+    {
+        var key = symbol.Trim();
+        lock (_gate)
+        {
+            if (!_sourceMappings.Remove(key))
+            {
+                throw new InvalidOperationException($"Source mapping for '{symbol}' was not found.");
+            }
+
+            PersistCustom();
+        }
+    }
+
+    public SymbolSourceMapping ApplyTaiwanFuturesPreset(string symbol)
+    {
+        var key = symbol.Trim().ToUpperInvariant();
+        var def = TryGet(key);
+        var preset = TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, def);
+        SaveSourceMapping(key, preset);
+        return preset;
+    }
 
     public void SaveCustom(SymbolDefinition symbol)
     {
@@ -133,9 +214,33 @@ public sealed class SymbolSettingsStore
     private void PersistCustom()
     {
         var custom = _bySymbol.Values.Where(s => !s.IsBuiltIn).Select(SymbolSettingsJson.FromDomain).ToList();
-        var root = new SymbolSettingsJson.FileRoot { Version = "1", Symbols = custom };
+        var mappings = _sourceMappings
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new SymbolSettingsJson.SourceMappingEntryDto
+            {
+                Symbol = kv.Key,
+                Mapping = SymbolSettingsJson.FromSourceMapping(kv.Value),
+            })
+            .ToList();
+        var root = new SymbolSettingsJson.FileRoot
+        {
+            Version = "1",
+            Symbols = custom,
+            SourceMappings = mappings.Count > 0 ? mappings : null,
+        };
         var json = JsonSerializer.Serialize(root, SymbolSettingsJson.Options);
         AtomicFileWriter.WriteAllText(_customPath, json);
+    }
+
+    private SymbolSourceMapping GetEffectiveSourceMappingUnlocked(string symbol)
+    {
+        var key = symbol.Trim();
+        if (_sourceMappings.TryGetValue(key, out var stored))
+        {
+            return stored;
+        }
+
+        return TaiwanFuturesSourceMappingDefaults.ResolveForSymbol(key, _bySymbol.GetValueOrDefault(key));
     }
 
     private IEnumerable<SymbolDefinition> LoadCustomFile()
@@ -150,6 +255,30 @@ public sealed class SymbolSettingsStore
             SymbolSettingsJson.Options);
         return (root?.Symbols ?? [])
             .Select(s => SymbolSettingsJson.ToDomain(s, builtIn: false));
+    }
+
+    private Dictionary<string, SymbolSourceMapping> LoadSourceMappingsFromCustomFile()
+    {
+        var map = new Dictionary<string, SymbolSourceMapping>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(_customPath))
+        {
+            return map;
+        }
+
+        var root = JsonSerializer.Deserialize<SymbolSettingsJson.FileRoot>(
+            File.ReadAllText(_customPath),
+            SymbolSettingsJson.Options);
+        foreach (var entry in root?.SourceMappings ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(entry.Symbol))
+            {
+                continue;
+            }
+
+            map[entry.Symbol.Trim().ToUpperInvariant()] = SymbolSettingsJson.ToSourceMapping(entry.Mapping);
+        }
+
+        return map;
     }
 
     private IEnumerable<SymbolDefinition> LoadBuiltInFromInstruments()

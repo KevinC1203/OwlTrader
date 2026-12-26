@@ -16,16 +16,19 @@ public sealed class BarHistoricalLoader
     private readonly TaifexHolidayCalendar? _holidays;
     private readonly Func<string, SymbolDefinition?>? _symbolLookup;
     private readonly ContinuousBarStitcher? _continuousStitcher;
+    private readonly ICanonicalSymbolMapper? _canonicalMapper;
 
     public BarHistoricalLoader(
         IDataCatalog catalog,
         TradingCalendar.TaifexHolidayCalendar? holidays = null,
         Func<string, SymbolDefinition?>? symbolLookup = null,
-        SymbolContinuousContractResolver? continuousResolver = null)
+        SymbolContinuousContractResolver? continuousResolver = null,
+        ICanonicalSymbolMapper? canonicalMapper = null)
     {
         _catalog = catalog;
         _holidays = holidays;
         _symbolLookup = symbolLookup;
+        _canonicalMapper = canonicalMapper;
         _continuousStitcher = continuousResolver is null
             ? null
             : new ContinuousBarStitcher(catalog, continuousResolver, holidays);
@@ -70,8 +73,62 @@ public sealed class BarHistoricalLoader
             return stitched;
         }
 
+        var multiSource = await TryLoadMultiSourceAsync(
+                config,
+                symbolDef,
+                startInclusive,
+                endExclusive,
+                maxBars,
+                intervalMinutes,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (multiSource is not null)
+        {
+            return multiSource;
+        }
+
         return await LoadOutrightAsync(config, symbolDef, startInclusive, endExclusive, maxBars, intervalMinutes, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<Bar>?> TryLoadMultiSourceAsync(
+        BarDataSeriesConfig config,
+        SymbolDefinition? symbolDef,
+        UtcNanoseconds startInclusive,
+        UtcNanoseconds endExclusive,
+        int? maxBars,
+        int intervalMinutes,
+        CancellationToken cancellationToken)
+    {
+        if (_canonicalMapper is null || symbolDef is { IsContinuous: true })
+        {
+            return null;
+        }
+
+        var mapping = _canonicalMapper.GetEffectiveMapping(config.InstrumentId);
+        var enabled = mapping.DataSources.Where(d => d.Enabled).OrderBy(d => d.Priority).ToList();
+        if (enabled.Count <= 1)
+        {
+            return null;
+        }
+
+        var series = new List<IReadOnlyList<Bar>>();
+        foreach (var source in enabled)
+        {
+            var seriesConfig = config with { InstrumentId = source.SymbolCode };
+            var bars = await LoadOutrightAsync(
+                    seriesConfig,
+                    _symbolLookup?.Invoke(source.SymbolCode),
+                    startInclusive,
+                    endExclusive,
+                    maxBars,
+                    intervalMinutes,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            series.Add(bars);
+        }
+
+        return MultiSourceBarMerger.Merge(series, mapping.MergeMode, config.InstrumentId);
     }
 
     private async Task<IReadOnlyList<Bar>> LoadOutrightAsync(

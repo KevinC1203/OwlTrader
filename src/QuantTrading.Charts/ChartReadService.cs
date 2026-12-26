@@ -29,7 +29,8 @@ public sealed class ChartReadService
             catalog,
             holidays,
             symbolSettings is null ? null : symbolSettings.TryGet,
-            symbolSettings?.CreateContinuousResolver());
+            symbolSettings?.CreateContinuousResolver(),
+            symbolSettings?.CreateCanonicalMapper());
         _ensureHistory = ensureHistory;
         _extraSearch = extraSearch;
     }

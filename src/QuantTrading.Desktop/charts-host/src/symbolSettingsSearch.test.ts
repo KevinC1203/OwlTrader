@@ -4,6 +4,7 @@ import {
   buildSymbolSearchQueryParams,
   formatSymbolSearchHitSecondary,
   formatSymbolSearchSourceLabel,
+  mappedSourceBadgeLabels,
 } from './symbolSettingsSearch';
 
 describe('symbolSettingsSearch', () => {
@@ -28,5 +29,11 @@ describe('symbolSettingsSearch', () => {
       exchange: 'TAIFEX',
       source: 'local',
     })).toContain('本機');
+  });
+
+  it('REQ_SourceMapping_UI12_MappedSourceBadges_ExtractLabels', () => {
+    expect(
+      mappedSourceBadgeLabels({ symbol: 'MTX', mappedSources: ['TAIFEX', '富邦'] }),
+    ).toEqual(['TAIFEX', '富邦']);
   });
 });

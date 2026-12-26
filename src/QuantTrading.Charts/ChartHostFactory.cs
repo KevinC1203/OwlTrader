@@ -174,6 +174,16 @@ public static class ChartHostFactory
         SymbolSettingsStore symbolSettings,
         MarketDataCatalogApplicationService? marketData)
     {
+        var mapper = symbolSettings.CreateCanonicalMapper();
+        if (symbolSettings.TryGet(symbol) is not { IsContinuous: true })
+        {
+            var mapped = mapper.TryResolveExecutionSymbol(symbol, "fubon");
+            if (!string.IsNullOrWhiteSpace(mapped))
+            {
+                return mapped;
+            }
+        }
+
         if (symbolSettings.TryGet(symbol) is { IsContinuous: true } continuousDef)
         {
             var active = symbolSettings.CreateContinuousResolver()

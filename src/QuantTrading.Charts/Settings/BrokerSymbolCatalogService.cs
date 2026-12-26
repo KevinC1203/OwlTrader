@@ -156,8 +156,19 @@ public sealed class BrokerSymbolCatalogService
             return [];
         }
 
+        var mapper = _symbolSettings?.CreateCanonicalMapper();
         var brokerHits = await _broker.SearchAsync(query, cancellationToken).ConfigureAwait(false);
-        return brokerHits.Select(hit => (hit.Symbol, hit.DisplayName, ToSearchPayload(hit)));
+        return brokerHits.Select(hit =>
+        {
+            if (mapper?.TryResolveCanonical("fubon", hit.Symbol, out var canonical) == true
+                || mapper?.TryResolveCanonical("broker", hit.Symbol, out canonical) == true)
+            {
+                var def = _symbolSettings?.TryGet(canonical);
+                return (canonical, def?.DisplayName ?? hit.DisplayName, ToCanonicalSearchPayload(canonical, def, hit));
+            }
+
+            return (hit.Symbol, hit.DisplayName, ToSearchPayload(hit));
+        });
     }
 
     private async Task<IEnumerable<(string Symbol, string? DisplayName, object Payload)>> MergeAllSourcesAsync(
@@ -179,6 +190,14 @@ public sealed class BrokerSymbolCatalogService
             }
         }
 
+        foreach (var canonical in SearchCanonicalMappings(query))
+        {
+            if (!merged.ContainsKey(canonical.Symbol))
+            {
+                merged[canonical.Symbol] = (canonical.Payload, canonical.DisplayName);
+            }
+        }
+
         if (_registry is not null)
         {
             foreach (var entry in _registry.Search(query))
@@ -194,15 +213,25 @@ public sealed class BrokerSymbolCatalogService
 
         if (_broker is not null && status.connected)
         {
+            var mapper = _symbolSettings?.CreateCanonicalMapper();
             var brokerHits = await _broker.SearchAsync(query, cancellationToken).ConfigureAwait(false);
             foreach (var hit in brokerHits)
             {
-                if (merged.ContainsKey(hit.Symbol))
+                var symbolKey = hit.Symbol;
+                if (mapper?.TryResolveCanonical("fubon", hit.Symbol, out var canonical) == true)
+                {
+                    symbolKey = canonical;
+                }
+
+                if (merged.ContainsKey(symbolKey))
                 {
                     continue;
                 }
 
-                merged[hit.Symbol] = (ToSearchPayload(hit), hit.DisplayName);
+                var def = _symbolSettings?.TryGet(symbolKey);
+                merged[symbolKey] = string.Equals(symbolKey, hit.Symbol, StringComparison.OrdinalIgnoreCase)
+                    ? (ToSearchPayload(hit), hit.DisplayName)
+                    : (ToCanonicalSearchPayload(symbolKey, def, hit), def?.DisplayName ?? hit.DisplayName);
             }
         }
 
@@ -211,6 +240,11 @@ public sealed class BrokerSymbolCatalogService
 
     private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchLocalDiskOnly(string query)
     {
+        foreach (var settings in SearchSymbolSettingsOnly(query))
+        {
+            yield return settings;
+        }
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (_marketData is not null)
         {
@@ -253,6 +287,25 @@ public sealed class BrokerSymbolCatalogService
         }
     }
 
+    private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchCanonicalMappings(string query)
+    {
+        if (_symbolSettings is null || string.IsNullOrWhiteSpace(query))
+        {
+            yield break;
+        }
+
+        var mapper = _symbolSettings.CreateCanonicalMapper();
+        foreach (var canonical in mapper.FindCanonicalSymbolsMatchingQuery(query))
+        {
+            if (_symbolSettings.TryGet(canonical) is not { } def)
+            {
+                continue;
+            }
+
+            yield return (canonical, def.DisplayName, ToSearchPayload(def));
+        }
+    }
+
     private IEnumerable<(string Symbol, string? DisplayName, object Payload)> SearchSymbolSettingsOnly(string query)
     {
         if (_symbolSettings is null)
@@ -260,9 +313,13 @@ public sealed class BrokerSymbolCatalogService
             yield break;
         }
 
+        var mapper = _symbolSettings.CreateCanonicalMapper();
         foreach (var sym in _symbolSettings.List())
         {
-            if (!MatchesQuery(query, sym.Symbol, sym.DisplayName))
+            var mapping = mapper.GetEffectiveMapping(sym.Symbol);
+            var externalCodes = mapping.ExternalCodes.Select(e => e.Code).ToList();
+            if (!MatchesQuery(query, sym.Symbol, sym.DisplayName)
+                && !externalCodes.Any(code => MatchesQuery(query, code, sym.DisplayName)))
             {
                 continue;
             }
@@ -347,6 +404,9 @@ public sealed class BrokerSymbolCatalogService
         }
 
         var isBuiltIn = sym.IsBuiltIn;
+        var mapper = _symbolSettings?.CreateCanonicalMapper();
+        var mapping = mapper?.GetEffectiveMapping(sym.Symbol);
+        var mappedSources = BuildMappedSourceBadges(mapping);
         return new
         {
             symbol = sym.Symbol,
@@ -358,7 +418,46 @@ public sealed class BrokerSymbolCatalogService
             rolloverHint,
             source = isBuiltIn ? "built-in" : "custom",
             sourceLabel = isBuiltIn ? "內建" : "自訂",
+            mappedSources,
         };
+    }
+
+    private static object ToCanonicalSearchPayload(
+        string canonical,
+        SymbolDefinition? def,
+        BrokerSymbolSearchHit brokerHit)
+    {
+        var mappedSources = new[] { "富邦 API", "來源映射" };
+        return new
+        {
+            symbol = canonical,
+            exchange = def?.Exchange ?? brokerHit.Exchange,
+            name = def?.DisplayName ?? brokerHit.DisplayName,
+            assetClass = def?.AssetClass.ToString().ToLowerInvariant() ?? brokerHit.AssetClass.ToLowerInvariant(),
+            resolvedSymbol = brokerHit.ResolvedSymbol,
+            source = "custom",
+            sourceLabel = "來源映射",
+            mappedSources,
+            brokerSymbol = brokerHit.Symbol,
+        };
+    }
+
+    private static IReadOnlyList<string> BuildMappedSourceBadges(SymbolSourceMapping? mapping)
+    {
+        if (mapping is null || mapping.ExternalCodes.Count == 0)
+        {
+            return [];
+        }
+
+        return mapping.ExternalCodes
+            .Select(e => e.SourceId switch
+            {
+                "taifex" => "TAIFEX",
+                "fubon" => "富邦",
+                _ => e.SourceId,
+            })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static object ToSpecDto(BrokerSymbolSpecPatch patch) =>
@@ -377,6 +476,13 @@ public sealed class BrokerSymbolCatalogService
 
     private (string BrokerSymbol, string? ResolvedHint) ResolveLookupSymbol(string symbol)
     {
+        var mapper = _symbolSettings?.CreateCanonicalMapper();
+        if (mapper?.TryResolveExternal(symbol, "fubon", out var fubonCode) == true
+            && _symbolSettings?.TryGet(symbol) is not { IsContinuous: true })
+        {
+            return (fubonCode, fubonCode);
+        }
+
         if (_symbolSettings?.TryGet(symbol) is { IsContinuous: true } continuous)
         {
             try

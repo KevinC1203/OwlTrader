@@ -18,6 +18,55 @@ public static class SymbolSettingsJson
         public string? Version { get; init; }
 
         public List<SymbolDto>? Symbols { get; init; }
+
+        public List<SourceMappingEntryDto>? SourceMappings { get; init; }
+    }
+
+    public sealed class SourceMappingEntryDto
+    {
+        public string? Symbol { get; init; }
+
+        public SourceMappingDto? Mapping { get; init; }
+    }
+
+    public sealed class SourceMappingDto
+    {
+        public List<ExternalCodeDto>? ExternalCodes { get; init; }
+
+        public List<DataSourceDto>? DataSources { get; init; }
+
+        public List<ExecutionMappingDto>? ExecutionMappings { get; init; }
+
+        public string? MergeMode { get; init; }
+    }
+
+    public sealed class ExternalCodeDto
+    {
+        public string? SourceId { get; init; }
+
+        public string? Code { get; init; }
+
+        public string? Note { get; init; }
+    }
+
+    public sealed class DataSourceDto
+    {
+        public int Priority { get; init; }
+
+        public string? SourceType { get; init; }
+
+        public string? SymbolCode { get; init; }
+
+        public bool Enabled { get; init; } = true;
+    }
+
+    public sealed class ExecutionMappingDto
+    {
+        public string? AdapterId { get; init; }
+
+        public string? SymbolCode { get; init; }
+
+        public string? Exchange { get; init; }
     }
 
     public sealed class SymbolDto
@@ -273,4 +322,81 @@ public static class SymbolSettingsJson
         Enum.TryParse<ContinuousBackAdjustmentMode>(raw, ignoreCase: true, out var value)
             ? value
             : ContinuousBackAdjustmentMode.None;
+
+    public static SymbolSourceMapping ToSourceMapping(SourceMappingDto? dto)
+    {
+        if (dto is null)
+        {
+            return new SymbolSourceMapping();
+        }
+
+        return new SymbolSourceMapping
+        {
+            ExternalCodes = (dto.ExternalCodes ?? [])
+                .Where(e => !string.IsNullOrWhiteSpace(e.SourceId) && !string.IsNullOrWhiteSpace(e.Code))
+                .Select(e => new SymbolExternalCode
+                {
+                    SourceId = e.SourceId!.Trim().ToLowerInvariant(),
+                    Code = e.Code!.Trim().ToUpperInvariant(),
+                    Note = e.Note,
+                })
+                .ToList(),
+            DataSources = (dto.DataSources ?? [])
+                .Where(d => !string.IsNullOrWhiteSpace(d.SymbolCode))
+                .Select(d => new SymbolDataSourceEntry
+                {
+                    Priority = d.Priority,
+                    SourceType = ParseDataSourceType(d.SourceType),
+                    SymbolCode = d.SymbolCode!.Trim().ToUpperInvariant(),
+                    Enabled = d.Enabled,
+                })
+                .OrderBy(d => d.Priority)
+                .ToList(),
+            ExecutionMappings = (dto.ExecutionMappings ?? [])
+                .Where(e => !string.IsNullOrWhiteSpace(e.AdapterId) && !string.IsNullOrWhiteSpace(e.SymbolCode))
+                .Select(e => new SymbolExecutionMapping
+                {
+                    AdapterId = e.AdapterId!.Trim().ToLowerInvariant(),
+                    SymbolCode = e.SymbolCode!.Trim().ToUpperInvariant(),
+                    Exchange = string.IsNullOrWhiteSpace(e.Exchange) ? null : e.Exchange.Trim().ToUpperInvariant(),
+                })
+                .ToList(),
+            MergeMode = ParseMergeMode(dto.MergeMode),
+        };
+    }
+
+    public static SourceMappingDto FromSourceMapping(SymbolSourceMapping mapping) => new()
+    {
+        ExternalCodes = mapping.ExternalCodes
+            .Select(e => new ExternalCodeDto { SourceId = e.SourceId, Code = e.Code, Note = e.Note })
+            .ToList(),
+        DataSources = mapping.DataSources
+            .Select(d => new DataSourceDto
+            {
+                Priority = d.Priority,
+                SourceType = d.SourceType.ToString(),
+                SymbolCode = d.SymbolCode,
+                Enabled = d.Enabled,
+            })
+            .ToList(),
+        ExecutionMappings = mapping.ExecutionMappings
+            .Select(e => new ExecutionMappingDto
+            {
+                AdapterId = e.AdapterId,
+                SymbolCode = e.SymbolCode,
+                Exchange = e.Exchange,
+            })
+            .ToList(),
+        MergeMode = mapping.MergeMode.ToString(),
+    };
+
+    private static SymbolDataSourceType ParseDataSourceType(string? raw) =>
+        Enum.TryParse<SymbolDataSourceType>(raw, ignoreCase: true, out var value)
+            ? value
+            : SymbolDataSourceType.LocalSymbol;
+
+    private static SymbolDataMergeMode ParseMergeMode(string? raw) =>
+        Enum.TryParse<SymbolDataMergeMode>(raw, ignoreCase: true, out var value)
+            ? value
+            : SymbolDataMergeMode.MergeByPriority;
 }
