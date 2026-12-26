@@ -29,7 +29,7 @@ public sealed class ChartReadService
             catalog,
             holidays,
             symbolSettings is null ? null : symbolSettings.TryGet,
-            symbolSettings?.CreateContinuousResolver(),
+            symbolSettings?.CreateContinuousResolver(catalog),
             symbolSettings?.CreateCanonicalMapper(),
             symbolSettings is null
                 ? null

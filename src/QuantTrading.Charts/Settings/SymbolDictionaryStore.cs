@@ -163,29 +163,39 @@ public sealed class SymbolDictionaryStore
         public string? YearFormat { get; init; }
     }
 
-    private static SymbolDictionaryEntry ToDomain(EntryDto dto) => ApplyFormatDefaults(new()
+    private static SymbolDictionaryEntry ToDomain(EntryDto dto)
     {
-        SymbolRoot = dto.SymbolRoot!.Trim().ToUpperInvariant(),
-        DisplayName = dto.DisplayName,
-        AssetClass = Enum.TryParse<SymbolAssetClass>(dto.AssetClass, ignoreCase: true, out var ac)
-            ? ac
-            : SymbolAssetClass.Futures,
-        Exchange = string.IsNullOrWhiteSpace(dto.Exchange) ? "TAIFEX" : dto.Exchange.Trim().ToUpperInvariant(),
-        Currency = string.IsNullOrWhiteSpace(dto.Currency) ? "TWD" : dto.Currency.Trim().ToUpperInvariant(),
-        PriceScaleDenominator = dto.PriceScaleDenominator <= 0 ? 1 : dto.PriceScaleDenominator,
-        MinMovement = dto.MinMovement <= 0 ? 1 : dto.MinMovement,
-        BigPointValue = dto.BigPointValue,
-        SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
-        Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
-        ContractCodePrefix = dto.ContractCodePrefix,
-        MonthCodeScheme = FuturesContractFormatJson.ParseMonthCodeScheme(dto.MonthCodeScheme),
-        YearFormat = FuturesContractFormatJson.ParseYearFormat(dto.YearFormat),
-    });
+        var monthSpecified = !string.IsNullOrWhiteSpace(dto.MonthCodeScheme);
+        var yearSpecified = !string.IsNullOrWhiteSpace(dto.YearFormat);
+        return ApplyFormatDefaults(
+            new()
+            {
+                SymbolRoot = dto.SymbolRoot!.Trim().ToUpperInvariant(),
+                DisplayName = dto.DisplayName,
+                AssetClass = Enum.TryParse<SymbolAssetClass>(dto.AssetClass, ignoreCase: true, out var ac)
+                    ? ac
+                    : SymbolAssetClass.Futures,
+                Exchange = string.IsNullOrWhiteSpace(dto.Exchange) ? "TAIFEX" : dto.Exchange.Trim().ToUpperInvariant(),
+                Currency = string.IsNullOrWhiteSpace(dto.Currency) ? "TWD" : dto.Currency.Trim().ToUpperInvariant(),
+                PriceScaleDenominator = dto.PriceScaleDenominator <= 0 ? 1 : dto.PriceScaleDenominator,
+                MinMovement = dto.MinMovement <= 0 ? 1 : dto.MinMovement,
+                BigPointValue = dto.BigPointValue,
+                SessionTimeZone = string.IsNullOrWhiteSpace(dto.SessionTimeZone) ? "Asia/Taipei" : dto.SessionTimeZone,
+                Sessions = (dto.Sessions ?? []).Select(SymbolSettingsJson.ToSession).ToList(),
+                ContractCodePrefix = dto.ContractCodePrefix,
+                MonthCodeScheme = FuturesContractFormatJson.ParseMonthCodeScheme(dto.MonthCodeScheme),
+                YearFormat = FuturesContractFormatJson.ParseYearFormat(dto.YearFormat),
+            },
+            monthSpecified,
+            yearSpecified);
+    }
 
-    private static SymbolDictionaryEntry ApplyFormatDefaults(SymbolDictionaryEntry entry)
+    private static SymbolDictionaryEntry ApplyFormatDefaults(
+        SymbolDictionaryEntry entry,
+        bool monthSchemeSpecified,
+        bool yearFormatSpecified)
     {
-        if (entry.MonthCodeScheme is not FuturesMonthCodeScheme.Auto
-            && entry.YearFormat is not FuturesYearFormat.Auto)
+        if (monthSchemeSpecified && yearFormatSpecified)
         {
             return entry;
         }
@@ -199,10 +209,12 @@ public sealed class SymbolDictionaryStore
 
         return entry with
         {
-            MonthCodeScheme = entry.MonthCodeScheme is FuturesMonthCodeScheme.Auto
-                ? preset.MonthCodeScheme
-                : entry.MonthCodeScheme,
-            YearFormat = entry.YearFormat is FuturesYearFormat.Auto ? preset.YearFormat : entry.YearFormat,
+            MonthCodeScheme = monthSchemeSpecified || entry.MonthCodeScheme is not FuturesMonthCodeScheme.Auto
+                ? entry.MonthCodeScheme
+                : preset.MonthCodeScheme,
+            YearFormat = yearFormatSpecified || entry.YearFormat is not FuturesYearFormat.Auto
+                ? entry.YearFormat
+                : preset.YearFormat,
         };
     }
 

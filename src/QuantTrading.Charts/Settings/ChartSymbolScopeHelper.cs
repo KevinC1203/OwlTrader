@@ -28,8 +28,21 @@ public static class ChartSymbolScopeHelper
             aliases.Add(marketData);
         }
 
+        if (store.TryGet(chart) is { ExecutionSymbol: { Length: > 0 } configuredExecution })
+        {
+            aliases.Add(configuredExecution);
+        }
+
         var mapper = store.CreateCanonicalMapper();
         var mapping = mapper.GetEffectiveMapping(chart);
+        foreach (var execution in mapping.ExecutionMappings)
+        {
+            if (!string.IsNullOrWhiteSpace(execution.SymbolCode))
+            {
+                aliases.Add(execution.SymbolCode);
+            }
+        }
+
         foreach (var external in mapping.ExternalCodes)
         {
             if (!string.IsNullOrWhiteSpace(external.Code))

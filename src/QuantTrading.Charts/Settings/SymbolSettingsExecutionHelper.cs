@@ -49,9 +49,26 @@ public static class SymbolSettingsExecutionHelper
             ? null
             : store.Dictionary.TryGet;
 
-        if (TryResolveConfiguredExecutionSymbol(def, store, symbol, asOfUtc, adapterId, specs, dictionary, out var fromConfig))
+        var mapper = store?.CreateCanonicalMapper();
+        var configuredExecution = !string.IsNullOrWhiteSpace(def?.ExecutionSymbol)
+            ? def.ExecutionSymbol!.Trim()
+            : mapper?.TryResolveExecutionSymbol(symbol, adapterId);
+        if (!string.IsNullOrWhiteSpace(configuredExecution)
+            && (TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(configuredExecution)
+                || TaiwanFuturesExecutableInstrument.IsExplicitCanonicalOutright(configuredExecution)))
         {
-            return fromConfig;
+            if (TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
+                    configuredExecution,
+                    asOfUtc,
+                    out var fromConfigured,
+                    symbolDef: null,
+                    dictionary,
+                    specs))
+            {
+                return fromConfigured;
+            }
+
+            return null;
         }
 
         if (TaiwanFuturesExecutableInstrument.IsAllDigitStock(symbol))
@@ -157,41 +174,6 @@ public static class SymbolSettingsExecutionHelper
 
     public static decimal ResolveBigPointValue(SymbolSettingsStore? store, string symbol, decimal fallback) =>
         store?.TryGet(symbol)?.BigPointValue ?? fallback;
-
-    private static bool TryResolveConfiguredExecutionSymbol(
-        SymbolDefinition? def,
-        SymbolSettingsStore? store,
-        string symbol,
-        DateTimeOffset asOfUtc,
-        string adapterId,
-        TaifexInstrumentSpecificationSource? specs,
-        Func<string, SymbolDictionaryEntry?>? dictionary,
-        out string? canonicalOutright)
-    {
-        canonicalOutright = null;
-        var mapper = store?.CreateCanonicalMapper();
-        var configured = !string.IsNullOrWhiteSpace(def?.ExecutionSymbol)
-            ? def.ExecutionSymbol!.Trim()
-            : mapper?.TryResolveExecutionSymbol(symbol, adapterId);
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            return false;
-        }
-
-        if (TaiwanFuturesExecutableInstrument.TryNormalizeToCanonicalOutright(
-                configured,
-                asOfUtc,
-                out var normalized,
-                def,
-                dictionary,
-                specs))
-        {
-            canonicalOutright = normalized;
-            return true;
-        }
-
-        return false;
-    }
 
     private static string? SelectEnabledBrokerDataSourceCode(ICanonicalSymbolMapper? mapper, string canonicalSymbol)
     {

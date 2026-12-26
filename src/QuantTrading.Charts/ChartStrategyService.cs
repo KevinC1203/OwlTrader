@@ -46,7 +46,7 @@ public sealed class ChartStrategyService
             _dataCatalog,
             holidays,
             _symbolSettings is null ? null : _symbolSettings.TryGet,
-            _symbolSettings?.CreateContinuousResolver(),
+            _symbolSettings?.CreateContinuousResolver(_dataCatalog),
             _symbolSettings?.CreateCanonicalMapper(),
             _symbolSettings is null
                 ? null

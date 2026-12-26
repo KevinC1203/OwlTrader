@@ -143,6 +143,12 @@ public static partial class QuoteManagerSymbolParser
             return null;
         }
 
+        var numericTight = TryParseNumericTightContract(core, options, suffix);
+        if (numericTight is not null)
+        {
+            return numericTight;
+        }
+
         if (!TryExtractTrailingYearToken(core, out var yearToken, out var head))
         {
             return null;
@@ -312,6 +318,61 @@ public static partial class QuoteManagerSymbolParser
             _ => 0,
         };
         return year >= 1990 && year <= 2099;
+    }
+
+    private static ParseResult? TryParseNumericTightContract(
+        string core,
+        QuoteManagerSymbolParseOptions options,
+        string suffix)
+    {
+        foreach (var yearLength in new[] { 4, 2, 1 })
+        {
+            if (core.Length < yearLength + 3)
+            {
+                continue;
+            }
+
+            var yearToken = core[^yearLength..];
+            if (!yearToken.All(char.IsDigit))
+            {
+                continue;
+            }
+
+            var head = core[..^yearLength];
+            if (head.Length < 3)
+            {
+                continue;
+            }
+
+            var monthToken = head[^2..];
+            if (!int.TryParse(monthToken, NumberStyles.None, CultureInfo.InvariantCulture, out var month)
+                || month is < 1 or > 12)
+            {
+                continue;
+            }
+
+            var root = head[..^2];
+            if (string.IsNullOrEmpty(root) || !root.Any(char.IsLetter))
+            {
+                continue;
+            }
+
+            var scheme = ResolveScheme(options, root);
+            if (scheme is not FuturesMonthCodeScheme.Numeric)
+            {
+                continue;
+            }
+
+            var yearFormat = ResolveYearFormat(options, root);
+            if (!TryResolveYear(yearToken, options.ReferenceYear, yearFormat, out var year))
+            {
+                continue;
+            }
+
+            return new ParseResult(root, true, year, month, string.IsNullOrEmpty(suffix) ? null : suffix);
+        }
+
+        return null;
     }
 
     /// <summary>Prefer 4-digit years (ESZ2026) before 1-digit broker codes (MXFA7).</summary>

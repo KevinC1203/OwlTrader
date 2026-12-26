@@ -179,7 +179,8 @@ public static class ContinuousFuturesHistoryService
                 symbolSettings?.CreateCanonicalMapper(),
                 symbolSettings is null
                     ? null
-                    : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf));
+                    : (sym, asOf) => symbolSettings.TryResolveFrontMonthOutright(sym, asOf),
+                symbolSettings is null ? null : symbolSettings.TryResolveBarStorageSlot);
             var bars = await loader.LoadAsync(
                 new BarDataSeriesConfig(symbol.Symbol, request.Kind == "1d" ? "1d" : "1m", request.Session!),
                 rangeStart,

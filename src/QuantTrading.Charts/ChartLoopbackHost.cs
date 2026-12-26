@@ -404,7 +404,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                         _symbolSettings,
                         symbol,
                         DateTimeOffset.UtcNow);
-                    await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
+                    var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+                    await marketData.SubscribeAsync(
+                        symbol,
+                        session,
+                        brokerId,
+                        slot?.StorageSourceId,
+                        slot?.SymbolCode,
+                        ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException)
                 {
@@ -1364,7 +1371,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     _symbolSettings,
                     symbol,
                     DateTimeOffset.UtcNow);
-            await marketData.SubscribeAsync(symbol, session, brokerId, ct).ConfigureAwait(false);
+            var slot = _symbolSettings?.TryResolveBarStorageSlot(symbol);
+            await marketData.SubscribeAsync(
+                symbol,
+                session,
+                brokerId,
+                slot?.StorageSourceId,
+                slot?.SymbolCode,
+                ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
         {
@@ -1702,7 +1716,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     _symbolSettings,
                     body.InstrumentId,
                     DateTimeOffset.UtcNow);
-                await marketData.SubscribeAsync(body.InstrumentId, body.Session, brokerId, ct).ConfigureAwait(false);
+                var slot = _symbolSettings?.TryResolveBarStorageSlot(body.InstrumentId);
+                await marketData.SubscribeAsync(
+                    body.InstrumentId,
+                    body.Session,
+                    brokerId,
+                    slot?.StorageSourceId,
+                    slot?.SymbolCode,
+                    ct).ConfigureAwait(false);
                 return Results.Ok();
             }
             catch (Exception ex)

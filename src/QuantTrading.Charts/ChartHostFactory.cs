@@ -225,7 +225,7 @@ public static class ChartHostFactory
         {
             await ContinuousFuturesHistoryService.EnsureContinuousHistoryAsync(
                 marketData,
-                symbolSettings.CreateContinuousResolver(),
+                symbolSettings.CreateContinuousResolver(marketData.Catalog),
                 continuousDef,
                 interval,
                 fromUtcSeconds,

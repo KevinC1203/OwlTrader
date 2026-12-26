@@ -20,6 +20,7 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, LiveInstrumentState> _live = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _quoteLogicalAliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, LivePersistenceSlot> _livePersistenceByLogical = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<TradeTick> _pendingTicks = [];
     private readonly List<Bar> _pendingClosedBars = [];
     private BackfillStatus _backfill = BackfillStatus.Idle;
@@ -300,19 +301,31 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     }
 
     public async Task SubscribeAsync(string instrumentId, string session, CancellationToken cancellationToken) =>
-        await SubscribeAsync(instrumentId, session, brokerInstrumentId: null, cancellationToken).ConfigureAwait(false);
+        await SubscribeAsync(instrumentId, session, brokerInstrumentId: null, storageSourceId: null, storageSymbolCode: null, cancellationToken)
+            .ConfigureAwait(false);
 
     public async Task SubscribeAsync(
         string logicalInstrumentId,
         string session,
         string? brokerInstrumentId,
+        CancellationToken cancellationToken) =>
+        await SubscribeAsync(logicalInstrumentId, session, brokerInstrumentId, storageSourceId: null, storageSymbolCode: null, cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task SubscribeAsync(
+        string logicalInstrumentId,
+        string session,
+        string? brokerInstrumentId,
+        string? storageSourceId,
+        string? storageSymbolCode,
         CancellationToken cancellationToken)
     {
         EnsureQuoteSession();
         var physical = string.IsNullOrWhiteSpace(brokerInstrumentId) ? logicalInstrumentId : brokerInstrumentId;
-        if (!string.Equals(physical, logicalInstrumentId, StringComparison.OrdinalIgnoreCase))
+        lock (_gate)
         {
-            lock (_gate)
+            RegisterLivePersistenceSlot(logicalInstrumentId, storageSourceId, storageSymbolCode);
+            if (!string.Equals(physical, logicalInstrumentId, StringComparison.OrdinalIgnoreCase))
             {
                 if (!_quoteLogicalAliases.TryGetValue(physical, out var logicals))
                 {
@@ -326,6 +339,20 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
 
         var instrument = ResolveInstrument(physical);
         await _gateway.SubscribeTradesAsync(instrument, session, OnLiveTrade, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal void RegisterLivePersistenceSlot(string logicalInstrumentId, string? storageSourceId, string? storageSymbolCode)
+    {
+        if (string.IsNullOrWhiteSpace(logicalInstrumentId)
+            || string.IsNullOrWhiteSpace(storageSourceId)
+            || string.IsNullOrWhiteSpace(storageSymbolCode))
+        {
+            return;
+        }
+
+        _livePersistenceByLogical[logicalInstrumentId.Trim().ToUpperInvariant()] = new LivePersistenceSlot(
+            CatalogDataSourceIds.Normalize(storageSourceId),
+            storageSymbolCode.Trim().ToUpperInvariant());
     }
 
     public Bar? GetLastBar(InstrumentId instrumentId, BarType barType)
@@ -666,13 +693,19 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
                 continue;
             }
 
-            await _catalog.MergeBarsAsync(
-                closed,
-                new InstrumentId(group.Key.Item1),
-                new BarType(group.Key.Item2),
-                "fubon-live",
-                CancellationToken.None,
-                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
+            foreach (var target in ResolveLivePersistenceTargets(group.Key.Item1))
+            {
+                var rewritten = closed
+                    .Select(b => b with { InstrumentId = new InstrumentId(target.SymbolCode) })
+                    .ToList();
+                await _catalog.MergeBarsAsync(
+                    rewritten,
+                    new InstrumentId(target.SymbolCode),
+                    new BarType(group.Key.Item2),
+                    "fubon-live",
+                    CancellationToken.None,
+                    target.StorageSourceId).ConfigureAwait(false);
+            }
         }
     }
 
@@ -680,14 +713,54 @@ public sealed class MarketDataCatalogApplicationService : IAsyncDisposable
     {
         foreach (var group in ticks.GroupBy(t => t.InstrumentId.Value))
         {
-            await _catalog.MergeTicksAsync(
-                group.ToList(),
-                new InstrumentId(group.Key),
-                "fubon-live",
-                CancellationToken.None,
-                CatalogDataSourceIds.Fubon).ConfigureAwait(false);
+            foreach (var target in ResolveLivePersistenceTargets(group.Key))
+            {
+                var rewritten = group
+                    .Select(t => t with { InstrumentId = new InstrumentId(target.SymbolCode) })
+                    .ToList();
+                await _catalog.MergeTicksAsync(
+                    rewritten,
+                    new InstrumentId(target.SymbolCode),
+                    "fubon-live",
+                    CancellationToken.None,
+                    target.StorageSourceId).ConfigureAwait(false);
+            }
         }
     }
+
+    private IReadOnlyList<LivePersistenceSlot> ResolveLivePersistenceTargets(string physicalInstrumentId)
+    {
+        lock (_gate)
+        {
+            var targets = new List<LivePersistenceSlot>();
+            if (_quoteLogicalAliases.TryGetValue(physicalInstrumentId, out var logicals))
+            {
+                foreach (var logical in logicals)
+                {
+                    if (_livePersistenceByLogical.TryGetValue(logical, out var slot))
+                    {
+                        targets.Add(slot);
+                    }
+                }
+            }
+
+            if (_livePersistenceByLogical.TryGetValue(physicalInstrumentId, out var direct))
+            {
+                targets.Add(direct);
+            }
+
+            if (targets.Count == 0)
+            {
+                targets.Add(new LivePersistenceSlot(CatalogDataSourceIds.Fubon, physicalInstrumentId));
+            }
+
+            return targets
+                .DistinctBy(t => $"{t.StorageSourceId}|{t.SymbolCode}", StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    private readonly record struct LivePersistenceSlot(string StorageSourceId, string SymbolCode);
 
     private Bar ToBar(FubonDirectoryEntry instrument, string kind, FubonHistoryBar row)
     {

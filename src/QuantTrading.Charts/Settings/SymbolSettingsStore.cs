@@ -45,8 +45,14 @@ public sealed class SymbolSettingsStore
 
     public SymbolDictionaryStore? Dictionary => _dictionary;
 
-    public SymbolContinuousContractResolver CreateContinuousResolver() =>
-        new(_holidays, _taifexRollover, LoadMarketDataPrefixes());
+    public SymbolContinuousContractResolver CreateContinuousResolver(Abstractions.IDataCatalog? metricsCatalog = null) =>
+        new(
+            _holidays,
+            _taifexRollover,
+            LoadMarketDataPrefixes(),
+            metricsCatalog is null
+                ? null
+                : Backtest.BarHistorical.ContinuousContractDailyMetricsLoader.Create(metricsCatalog));
 
     public (string StorageSourceId, string SymbolCode)? TryResolveBarStorageSlot(string symbol)
     {
@@ -56,9 +62,14 @@ public sealed class SymbolSettingsStore
         }
 
         var key = symbol.Trim().ToUpperInvariant();
-        var def = TryGet(key);
         lock (_gate)
         {
+            if (!_bySymbol.ContainsKey(key) && !_sourceMappings.ContainsKey(key))
+            {
+                return null;
+            }
+
+            var def = _bySymbol.GetValueOrDefault(key);
             var mapping = GetEffectiveSourceMappingUnlocked(key);
             var sourceId = QuoteManagerEffectiveSource.ResolveEffectiveStorageSourceId(def, mapping);
             var code = QuoteManagerEffectiveSource.ResolveStorageCode(def, mapping, key, sourceId);
