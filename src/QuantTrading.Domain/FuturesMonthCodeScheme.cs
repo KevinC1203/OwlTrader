@@ -14,6 +14,6 @@ public enum FuturesMonthCodeScheme
     /// <summary>TAIFEX / Fubon month letters A–L.</summary>
     TaifexAToL = 2,
 
-    /// <summary>Numeric and abbreviated months only (no ambiguous single letters).</summary>
+    /// <summary>Legacy JSON value only; not offered in UI. Parsed as <see cref="Auto"/>.</summary>
     Numeric = 3,
 }

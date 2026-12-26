@@ -65,22 +65,6 @@ public static partial class QuoteManagerSymbolParser
         ['L'] = 12,
     };
 
-    private static readonly Dictionary<string, int> AbbrevMonth = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["JAN"] = 1,
-        ["FEB"] = 2,
-        ["MAR"] = 3,
-        ["APR"] = 4,
-        ["MAY"] = 5,
-        ["JUN"] = 6,
-        ["JUL"] = 7,
-        ["AUG"] = 8,
-        ["SEP"] = 9,
-        ["OCT"] = 10,
-        ["NOV"] = 11,
-        ["DEC"] = 12,
-    };
-
     public static ParseResult Parse(string symbolName, int referenceYear = 0) =>
         Parse(symbolName, new QuoteManagerSymbolParseOptions { ReferenceYear = referenceYear });
 
@@ -98,7 +82,7 @@ public static partial class QuoteManagerSymbolParser
             raw = raw[1..];
         }
 
-        var dashYyyymm = TryParseRootDashYyyymm(raw);
+        var dashYyyymm = TryParseRootSeparatorYyyymm(raw);
         if (dashYyyymm is not null)
         {
             return dashYyyymm;
@@ -143,13 +127,37 @@ public static partial class QuoteManagerSymbolParser
             return null;
         }
 
-        var numericTight = TryParseNumericTightContract(core, options, suffix);
-        if (numericTight is not null)
+        var compact = core.Replace("_", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal);
+        if (compact.Length != core.Length)
         {
-            return numericTight;
+            var fromSeparators = TryParseConcatenatedCompact(compact, options, suffix);
+            if (fromSeparators is not null)
+            {
+                return fromSeparators;
+            }
         }
 
-        if (!TryExtractTrailingYearToken(core, out var yearToken, out var head))
+        var yearFirst = TryParseRootSuffixYyyymm(compact);
+        if (yearFirst is not null)
+        {
+            return yearFirst with { Suffix = string.IsNullOrEmpty(suffix) ? null : suffix };
+        }
+
+        return TryParseConcatenatedCompact(compact, options, suffix);
+    }
+
+    private static ParseResult? TryParseConcatenatedCompact(
+        string compact,
+        QuoteManagerSymbolParseOptions options,
+        string suffix)
+    {
+        if (compact.Length < 3 || compact.All(char.IsDigit))
+        {
+            return null;
+        }
+
+        if (!TryExtractTrailingYearToken(compact, out var yearToken, out var head))
         {
             return null;
         }
@@ -178,9 +186,14 @@ public static partial class QuoteManagerSymbolParser
 
     public static string InferSymbolRoot(string symbolName) => Parse(symbolName).SymbolRoot;
 
-    private static ParseResult? TryParseRootDashYyyymm(string raw)
+    private static ParseResult? TryParseRootSeparatorYyyymm(string raw) =>
+        TryParseRootYyyymmGroups(RootSeparatorYyyymmPattern().Match(raw));
+
+    private static ParseResult? TryParseRootSuffixYyyymm(string compact) =>
+        TryParseRootYyyymmGroups(RootTightYyyymmPattern().Match(compact));
+
+    private static ParseResult? TryParseRootYyyymmGroups(Match m)
     {
-        var m = RootDashYyyymmPattern().Match(raw);
         if (!m.Success)
         {
             return null;
@@ -274,18 +287,6 @@ public static partial class QuoteManagerSymbolParser
 
         var t = token.Trim().ToUpperInvariant();
 
-        if (t.Length == 3 && AbbrevMonth.TryGetValue(t, out month))
-        {
-            return true;
-        }
-
-        if (t.Length is 1 or 2
-            && int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out month)
-            && month is >= 1 and <= 12)
-        {
-            return true;
-        }
-
         if (t.Length != 1)
         {
             return false;
@@ -318,61 +319,6 @@ public static partial class QuoteManagerSymbolParser
             _ => 0,
         };
         return year >= 1990 && year <= 2099;
-    }
-
-    private static ParseResult? TryParseNumericTightContract(
-        string core,
-        QuoteManagerSymbolParseOptions options,
-        string suffix)
-    {
-        foreach (var yearLength in new[] { 4, 2, 1 })
-        {
-            if (core.Length < yearLength + 3)
-            {
-                continue;
-            }
-
-            var yearToken = core[^yearLength..];
-            if (!yearToken.All(char.IsDigit))
-            {
-                continue;
-            }
-
-            var head = core[..^yearLength];
-            if (head.Length < 3)
-            {
-                continue;
-            }
-
-            var monthToken = head[^2..];
-            if (!int.TryParse(monthToken, NumberStyles.None, CultureInfo.InvariantCulture, out var month)
-                || month is < 1 or > 12)
-            {
-                continue;
-            }
-
-            var root = head[..^2];
-            if (string.IsNullOrEmpty(root) || !root.Any(char.IsLetter))
-            {
-                continue;
-            }
-
-            var scheme = ResolveScheme(options, root);
-            if (scheme is not FuturesMonthCodeScheme.Numeric)
-            {
-                continue;
-            }
-
-            var yearFormat = ResolveYearFormat(options, root);
-            if (!TryResolveYear(yearToken, options.ReferenceYear, yearFormat, out var year))
-            {
-                continue;
-            }
-
-            return new ParseResult(root, true, year, month, string.IsNullOrEmpty(suffix) ? null : suffix);
-        }
-
-        return null;
     }
 
     /// <summary>Prefer 4-digit years (ESZ2026) before 1-digit broker codes (MXFA7).</summary>
@@ -435,15 +381,18 @@ public static partial class QuoteManagerSymbolParser
         return candidate;
     }
 
-    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)-(?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
-    private static partial Regex RootDashYyyymmPattern();
+    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)[-_](?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex RootSeparatorYyyymmPattern();
+
+    [GeneratedRegex(@"^(?<root>[A-Z][A-Z0-9]*)(?<yyyymm>\d{6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex RootTightYyyymmPattern();
 
     [GeneratedRegex(
-        @"^(?<root>[A-Z][A-Z0-9]*)\s*(?<month>[A-Z]{3}|\d{1,2}|[FGHJKMNQUVXZ]|[A-L])\s*(?<year>\d{1,4})(?<suffix>(?:[/-][A-Z0-9]{2,}))?$",
+        @"^(?<root>[A-Z][A-Z0-9]*)\s*(?<month>[FGHJKMNQUVXZ]|[A-L])\s*(?<year>\d{1,4})(?<suffix>(?:[/-][A-Z0-9]{2,}))?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex FuturesTemplatePattern();
 
-    [GeneratedRegex(@"(?<suffix>(?:[/-][A-Z0-9]{2,}))$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<suffix>/[A-Z0-9]{2,})$", RegexOptions.CultureInvariant)]
     private static partial Regex SuffixPattern();
 
 }

@@ -33,7 +33,7 @@ public sealed class FuturesContractFormatTests
             SymbolRoot = "TX",
             Exchange = "TAIFEX",
             BigPointValue = 200,
-            MonthCodeScheme = FuturesMonthCodeScheme.Numeric,
+            MonthCodeScheme = FuturesMonthCodeScheme.TaifexAToL,
             YearFormat = FuturesYearFormat.FourDigit,
         };
 
@@ -76,16 +76,12 @@ public sealed class FuturesContractFormatTests
         Assert.Equal(month, parsed.ExpiryMonth);
     }
 
-    [Theory]
-    [InlineData("TX 1 2027", 2027, 1)]
-    [InlineData("TX 03 27", 2027, 3)]
-    [InlineData("TX 12 7", 2027, 12)]
-    [InlineData("TX-202701", 2027, 1)]
-    public void REQ_SymbolDictionary_AC05_numeric_months_and_years(string code, int year, int month)
+    [Fact]
+    public void REQ_SymbolDictionary_AC05_year_first_canonical_yyyymm()
     {
         var tx = TxRoot();
-        var parsed = QuoteManagerSymbolParser.ParseForDictionary(code, tx, referenceYear: 2026);
-        Assert.Equal(year, parsed.ExpiryYear);
-        Assert.Equal(month, parsed.ExpiryMonth);
+        var parsed = QuoteManagerSymbolParser.ParseForDictionary("TX-202701", tx, referenceYear: 2026);
+        Assert.Equal(2027, parsed.ExpiryYear);
+        Assert.Equal(1, parsed.ExpiryMonth);
     }
 }

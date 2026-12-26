@@ -22,6 +22,8 @@ describe('symbol dictionary contract format UI', () => {
     const monthHtml = (document.getElementById('sym-dict-month-scheme') as HTMLSelectElement).innerHTML;
     expect(monthHtml).toContain('A–L（期交所／富邦）');
     expect(monthHtml).toContain('taifex_a_to_l');
+    expect(monthHtml).not.toContain('數字月份');
+    expect(monthHtml).not.toContain('numeric');
     const yearHtml = (document.getElementById('sym-dict-year-format') as HTMLSelectElement).innerHTML;
     expect(yearHtml).toContain('1 碼（7）');
     expect(yearHtml).toContain('one_digit');

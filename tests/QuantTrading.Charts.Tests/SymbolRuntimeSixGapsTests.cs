@@ -74,22 +74,20 @@ public sealed class SymbolRuntimeSixGapsTests
     }
 
     [Theory]
-    [InlineData("TX012027", 2027, 1)]
-    [InlineData("TX0127", 2027, 1)]
-    public void REQ_Runtime_AC05_NumericTightMonthYear(string code, int year, int month)
+    [InlineData("TX012027")]
+    [InlineData("TX0127")]
+    public void REQ_Runtime_AC05_NumericMonthBeforeYear_NotParsedAsFutures(string code)
     {
         var tx = new SymbolDictionaryEntry
         {
             SymbolRoot = "TX",
             Exchange = "TAIFEX",
             BigPointValue = 200,
-            MonthCodeScheme = FuturesMonthCodeScheme.Numeric,
+            MonthCodeScheme = FuturesMonthCodeScheme.TaifexAToL,
             YearFormat = FuturesYearFormat.FourDigit,
         };
         var parsed = QuoteManagerSymbolParser.ParseForDictionary(code, tx, referenceYear: 2026);
-        Assert.Equal("TX", parsed.SymbolRoot);
-        Assert.Equal(year, parsed.ExpiryYear);
-        Assert.Equal(month, parsed.ExpiryMonth);
+        Assert.False(parsed.IsFuturesContract);
     }
 
     [Fact]

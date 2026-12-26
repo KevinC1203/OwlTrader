@@ -185,7 +185,8 @@ public static class ChartHostFactory
         var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
             symbolSettings,
             symbol,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            metricsCatalog: marketData?.Catalog);
         if (!string.IsNullOrWhiteSpace(resolved))
         {
             return resolved;
@@ -239,7 +240,8 @@ public static class ChartHostFactory
         var backfillInstrument = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
             symbolSettings,
             symbol,
-            DateTimeOffset.UtcNow) ?? symbol;
+            DateTimeOffset.UtcNow,
+            marketData.Catalog) ?? symbol;
         var slot = symbolSettings.TryResolveBarStorageSlot(symbol);
         await marketData.EnsureHistoryAsync(
                 backfillInstrument,

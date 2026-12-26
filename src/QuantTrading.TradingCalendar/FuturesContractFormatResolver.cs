@@ -113,7 +113,6 @@ public static class FuturesContractFormatResolver
                     symbolName,
                     new QuoteManagerSymbolParser.QuoteManagerSymbolParseOptions
                     {
-                        MonthScheme = FuturesMonthCodeScheme.Numeric,
                         YearFormat = FuturesYearFormat.Auto,
                     })
                 .SymbolRoot;

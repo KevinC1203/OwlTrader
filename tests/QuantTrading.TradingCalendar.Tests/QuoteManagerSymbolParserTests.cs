@@ -13,7 +13,7 @@ public class QuoteManagerSymbolParserTests
     [InlineData("TX-202701", "TX", 2027, 1)]
     [InlineData("MTX-202701", "MTX", 2027, 1)]
     [InlineData("ESZ26/CME", "ES", 2026, 12)]
-    [InlineData("TXF 03 26", "TXF", 2026, 3)]
+    [InlineData("TXF C 26", "TXF", 2026, 3)]
     [InlineData("@ES", "ES", null, null)]
   public void REQ_QuoteManager_AC01_parses_contract_template(string input, string root, int? year, int? month)
     {

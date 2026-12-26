@@ -12,9 +12,9 @@ public static class SymbolDictionaryDefaults
         Broker("MXF", "小台期貨", 50, "MXF"),
         Broker("TMF", "微台期貨", 10, "TMF"),
         Broker("EXF", "電子期貨", 4000, "EXF"),
-        Entry("TE", "電子", 4000, exchange: "TAIFEX", prefix: "EXF", scheme: FuturesMonthCodeScheme.Numeric, year: FuturesYearFormat.FourDigit),
+        Entry("TE", "電子", 4000, exchange: "TAIFEX", prefix: "EXF", scheme: FuturesMonthCodeScheme.TaifexAToL, year: FuturesYearFormat.FourDigit),
         Broker("FXF", "金融期貨", 1000, "FXF"),
-        Entry("TF", "金融", 1000, prefix: "FXF", scheme: FuturesMonthCodeScheme.Numeric, year: FuturesYearFormat.FourDigit),
+        Entry("TF", "金融", 1000, prefix: "FXF", scheme: FuturesMonthCodeScheme.TaifexAToL, year: FuturesYearFormat.FourDigit),
         ..InternationalFutures(),
     ];
 
@@ -29,7 +29,7 @@ public static class SymbolDictionaryDefaults
     ];
 
     private static SymbolDictionaryEntry Canonical(string root, string? displayName, decimal pointValue) =>
-        Entry(root, displayName, pointValue, scheme: FuturesMonthCodeScheme.Numeric, year: FuturesYearFormat.FourDigit);
+        Entry(root, displayName, pointValue, scheme: FuturesMonthCodeScheme.TaifexAToL, year: FuturesYearFormat.FourDigit);
 
     private static SymbolDictionaryEntry Broker(string root, string? displayName, decimal pointValue, string prefix) =>
         Entry(

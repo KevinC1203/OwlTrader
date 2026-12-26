@@ -21,7 +21,6 @@ const MONTH_SCHEME_OPTIONS: { value: string; label: string }[] = [
   { value: 'auto', label: '自動' },
   { value: 'cme_f_to_z', label: 'F–Z（國際期貨 FGH..VXZ）' },
   { value: 'taifex_a_to_l', label: 'A–L（期交所／富邦）' },
-  { value: 'numeric', label: '1–12（數字月份）' },
 ];
 
 const YEAR_FORMAT_OPTIONS: { value: string; label: string }[] = [

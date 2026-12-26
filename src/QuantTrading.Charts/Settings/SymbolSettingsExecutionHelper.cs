@@ -16,14 +16,15 @@ public static class SymbolSettingsExecutionHelper
     public static string? TryResolveOutrightInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,
-        DateTimeOffset asOfUtc)
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog = null)
     {
         if (store?.TryGet(logicalSymbol) is not { IsContinuous: true } def)
         {
             return null;
         }
 
-        var active = store.CreateContinuousResolver().ResolveActiveContract(def, asOfUtc);
+        var active = store.CreateContinuousResolver(metricsCatalog).ResolveActiveContract(def, asOfUtc);
         return active.OutrightInstrumentId;
     }
 
@@ -35,7 +36,8 @@ public static class SymbolSettingsExecutionHelper
         SymbolSettingsStore? store,
         string logicalSymbol,
         DateTimeOffset asOfUtc,
-        string adapterId = "fubon")
+        string adapterId = "fubon",
+        IDataCatalog? metricsCatalog = null)
     {
         if (string.IsNullOrWhiteSpace(logicalSymbol))
         {
@@ -92,7 +94,7 @@ public static class SymbolSettingsExecutionHelper
 
         if (def is { IsContinuous: true })
         {
-            return TryResolveOutrightInstrumentId(store, symbol, asOfUtc);
+            return TryResolveOutrightInstrumentId(store, symbol, asOfUtc, metricsCatalog);
         }
 
         if (def is { StorageSourceId: { Length: > 0 } source }
@@ -109,7 +111,8 @@ public static class SymbolSettingsExecutionHelper
     public static string? TryResolveMarketDataInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,
-        DateTimeOffset asOfUtc)
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog = null)
     {
         if (string.IsNullOrWhiteSpace(logicalSymbol))
         {
@@ -138,7 +141,7 @@ public static class SymbolSettingsExecutionHelper
 
         if (store?.TryGet(symbol) is { IsContinuous: true } continuousDef)
         {
-            var active = store.CreateContinuousResolver().ResolveActiveContract(continuousDef, asOfUtc);
+            var active = store.CreateContinuousResolver(metricsCatalog).ResolveActiveContract(continuousDef, asOfUtc);
             var fromSources = TryResolveBrokerMarketDataPrefix(mapper, symbol);
             if (fromSources is not null
                 && !TaiwanFuturesExecutableInstrument.IsBrokerMonthContract(fromSources)
@@ -162,7 +165,7 @@ public static class SymbolSettingsExecutionHelper
             return brokerPrefix;
         }
 
-        var outright = TryResolveExecutableInstrumentId(store, symbol, asOfUtc);
+        var outright = TryResolveExecutableInstrumentId(store, symbol, asOfUtc, metricsCatalog: metricsCatalog);
         if (outright is not null
             && TaiwanFuturesExecutableInstrument.TryParseCanonicalOutright(outright, out _, out var yyyyMm))
         {

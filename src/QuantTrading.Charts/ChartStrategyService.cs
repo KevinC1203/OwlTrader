@@ -65,7 +65,8 @@ public sealed class ChartStrategyService
         var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
             _symbolSettings,
             entry.InstrumentId,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            metricsCatalog: _dataCatalog);
         return resolved ?? execSymbol;
     }
 

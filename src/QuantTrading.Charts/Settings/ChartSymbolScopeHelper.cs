@@ -1,5 +1,6 @@
 namespace QuantTrading.Charts.Settings;
 
+using QuantTrading.Abstractions;
 using QuantTrading.Strategy.Execution;
 
 /// <summary>
@@ -7,7 +8,11 @@ using QuantTrading.Strategy.Execution;
 /// </summary>
 public static class ChartSymbolScopeHelper
 {
-    public static ChartSymbolScopeDto? TryBuildScope(SymbolSettingsStore? store, string? chartSymbol, DateTimeOffset asOfUtc)
+    public static ChartSymbolScopeDto? TryBuildScope(
+        SymbolSettingsStore? store,
+        string? chartSymbol,
+        DateTimeOffset asOfUtc,
+        IDataCatalog? metricsCatalog = null)
     {
         if (store is null || string.IsNullOrWhiteSpace(chartSymbol))
         {
@@ -16,13 +21,21 @@ public static class ChartSymbolScopeHelper
 
         var chart = chartSymbol.Trim();
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { chart };
-        var executable = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(store, chart, asOfUtc);
+        var executable = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
+            store,
+            chart,
+            asOfUtc,
+            metricsCatalog: metricsCatalog);
         if (!string.IsNullOrWhiteSpace(executable))
         {
             aliases.Add(executable);
         }
 
-        var marketData = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(store, chart, asOfUtc);
+        var marketData = SymbolSettingsExecutionHelper.TryResolveMarketDataInstrumentId(
+            store,
+            chart,
+            asOfUtc,
+            metricsCatalog);
         if (!string.IsNullOrWhiteSpace(marketData))
         {
             aliases.Add(marketData);
@@ -62,7 +75,7 @@ public static class ChartSymbolScopeHelper
         if (store.TryGet(chart) is { IsContinuous: true, ContinuousConfig.RootSymbol: { Length: > 0 } root })
         {
             aliases.Add(root);
-            var active = store.CreateContinuousResolver().ResolveActiveContract(store.GetRequired(chart), asOfUtc);
+            var active = store.CreateContinuousResolver(metricsCatalog).ResolveActiveContract(store.GetRequired(chart), asOfUtc);
             if (!string.IsNullOrWhiteSpace(active.OutrightInstrumentId))
             {
                 aliases.Add(active.OutrightInstrumentId);

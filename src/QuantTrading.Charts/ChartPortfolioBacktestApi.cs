@@ -77,7 +77,8 @@ public sealed class ChartPortfolioBacktestService
             ExecutionInstrumentId = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
                 _symbolSettings,
                 run.InstrumentId,
-                DateTimeOffset.UtcNow) ?? run.ExecutionInstrumentId,
+                DateTimeOffset.UtcNow,
+                metricsCatalog: _dataCatalog) ?? run.ExecutionInstrumentId,
             StartInclusive = new UtcNanoseconds(start),
             EndExclusive = new UtcNanoseconds(end),
         };
