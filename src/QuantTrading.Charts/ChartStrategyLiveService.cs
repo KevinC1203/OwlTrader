@@ -313,7 +313,7 @@ public sealed class ChartStrategyLiveService : IDisposable
                 var asOf = new DateTimeOffset(
                     tradingDay.ToDateTime(new TimeOnly(12, 0)),
                     TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei").GetUtcOffset(tradingDay.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
-                return SymbolSettingsExecutionHelper.TryResolveOutrightInstrumentId(_symbolSettings, symbol, asOf);
+                return SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(_symbolSettings, symbol, asOf);
             });
 
         var context = new StrategyContext(

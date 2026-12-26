@@ -19,7 +19,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\QuantTrading.Backtest\QuantTrading.Backtest.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Charts\QuantTrading.Charts.csproj" />
+    <ProjectReference Include="..\..\src\QuantTrading.Execution\QuantTrading.Execution.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Application\QuantTrading.Application.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.Adapters.Fubon\QuantTrading.Adapters.Fubon.csproj" />
     <ProjectReference Include="..\..\src\QuantTrading.DataCatalog\QuantTrading.DataCatalog.csproj" />
