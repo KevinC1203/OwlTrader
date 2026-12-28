@@ -1,21 +1,43 @@
 param(
     [switch]$SelfContained = $true,
-    [switch]$Zip
+    [switch]$Zip,
+    [switch]$RebuildFrontend
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $chartsHost = Join-Path $repoRoot "src/QuantTrading.Desktop/charts-host"
+$chartsHostDistIndex = Join-Path $chartsHost "dist/index.html"
 $desktopProj = Join-Path $repoRoot "src/QuantTrading.Desktop/QuantTrading.Desktop.csproj"
 $runtime = "win-x64"
 
-Push-Location $chartsHost
-try {
-    npm ci
-    npm run build
+function Test-NpmAvailable {
+    $npm = Get-Command npm -ErrorAction SilentlyContinue
+    return $null -ne $npm
 }
-finally {
-    Pop-Location
+
+$distExists = Test-Path $chartsHostDistIndex
+$npmAvailable = Test-NpmAvailable
+
+if ($RebuildFrontend -or -not $distExists) {
+    if (-not $npmAvailable) {
+        throw "charts-host dist/index.html is missing and npm was not found on PATH. Restore dist from git or install Node.js, then run npm ci && npm run build in $chartsHost. Pass -RebuildFrontend only when npm is available."
+    }
+
+    Push-Location $chartsHost
+    try {
+        npm ci
+        npm run build
+    }
+    finally {
+        Pop-Location
+    }
+}
+elseif (-not $npmAvailable) {
+    Write-Host "Reusing prebuilt charts-host/dist (npm not on PATH; use -RebuildFrontend to rebuild when Node.js is installed)."
+}
+else {
+    Write-Host "Reusing existing charts-host/dist (pass -RebuildFrontend to rebuild with npm)."
 }
 
 $publishArgs = @(

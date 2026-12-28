@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OwlTrader</title>
+    <script type="module" crossorigin src="./assets/index-DsbXO1pD.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-LeZGloK4.css">
+  </head>
+  <body>
+    <div id="shell" class="oac-widget owl-shell">
+      <nav class="owl-nav" id="nav">
+        <div class="owl-nav__primary">
+          <div class="owl-brand">OwlTrader</div>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="chart" aria-pressed="true">圖表</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="login">登入</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="backtest">回測</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="instruments">商品</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="symbols">商品設定</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="system">系統</button>
+          <button type="button" class="oac-btn owl-kill-switch" id="btn-kill-switch" title="緊急停止交易並全平">緊急全平</button>
+          <span id="kill-switch-state" class="owl-kill-switch-state" aria-live="polite"></span>
+        </div>
+        <div class="owl-nav__trailing">
+          <div class="owl-status" id="shell-status">就緒</div>
+          <label class="owl-check owl-nav__arm"><input type="checkbox" id="chart-armed" /> 啟用圖表下單</label>
+          <div id="chart-trade-toggles" class="owl-nav__chart-toggles" aria-label="圖表交易顯示"></div>
+          <label class="owl-nav__account">帳號
+            <select id="chart-account"></select>
+          </label>
+        </div>
+      </nav>
+      <main class="owl-main">
+        <section class="owl-page" data-page="chart" id="page-chart">
+          <div class="owl-chart-workspace" id="chart-workspace">
+            <div id="terminal"></div>
+          </div>
+        </section>
+        <section class="owl-page owl-hidden" data-page="login" id="page-login"></section>
+        <section class="owl-page owl-hidden" data-page="backtest" id="page-backtest"></section>
+        <section class="owl-page owl-hidden" data-page="instruments" id="page-instruments"></section>
+        <section class="owl-page owl-hidden" data-page="symbols" id="page-symbols"></section>
+        <section class="owl-page owl-hidden" data-page="system" id="page-system"></section>
+      </main>
+    </div>
+  </body>
+</html>
