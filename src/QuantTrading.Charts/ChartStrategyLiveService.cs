@@ -64,11 +64,11 @@ public sealed class ChartStrategyLiveService : IDisposable
     public ChartLiveStrategyStatus? GetStatus(string entryId) =>
         _runners.TryGetValue(entryId, out var runner) ? runner.GetStatus() : null;
 
-    public async Task ValidateLiveEnableAsync(ChartStrategyEntry entry, CancellationToken cancellationToken)
+    public Task ValidateLiveEnableAsync(ChartStrategyEntry entry, CancellationToken cancellationToken)
     {
         if (!entry.LiveTradingEnabled)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (string.IsNullOrWhiteSpace(entry.AccountId))
@@ -82,6 +82,7 @@ public sealed class ChartStrategyLiveService : IDisposable
                 "Multi-broker live runtime is not started. Start the live runtime before enabling strategy live trading.");
         }
 
+        return Task.CompletedTask;
     }
 
     public async Task<ChartStrategyListDocument> ApplyPutAsync(

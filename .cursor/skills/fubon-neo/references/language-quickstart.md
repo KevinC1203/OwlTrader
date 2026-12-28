@@ -450,6 +450,6 @@ int main() {
 |---|---|
 | Python | Python 3.13.12 |
 | Node.js | Node.js 25.9.0 |
-| C# | .NET 10（SDK 10.0.301） |
+| C# | .NET 8（SDK 8.0.x） |
 | Go | Go 1.26.5 |
 | C++ | Apple clang 17.0.0（`-std=c++20`） |

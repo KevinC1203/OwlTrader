@@ -4,10 +4,10 @@ QuantTrading specification and agent guidance for a Taiwan futures trading engin
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (any **10.0.x** at or above the minimum in [`global.json`](global.json); `rollForward: latestFeature` picks the highest installed 10.0 SDK).
-- Windows desktop UI: SDK workload includes `net10.0-windows` (WPF).
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (any **8.0.x** at or above the minimum in [`global.json`](global.json); `rollForward: latestFeature` picks the highest installed 8.0 SDK).
+- Windows desktop UI: SDK workload includes `net8.0-windows` (WPF).
 
-If Visual Studio reports that it cannot resolve the SDK in `global.json`, install or update the .NET 10 SDK, then run `dotnet --list-sdks` and confirm a `10.0.xxx` entry exists.
+If Visual Studio reports that it cannot resolve the SDK in `global.json`, install or update the .NET 8 SDK, then run `dotnet --list-sdks` and confirm a `8.0.xxx` entry exists.
 
 - **[AGENTS.md](AGENTS.md)** — start here for AI-assisted development
 - **[docs/STRATEGY_AUTHORING_GUIDE.md](docs/STRATEGY_AUTHORING_GUIDE.md)** — 策略撰寫 API 完整列表、Roslyn 腳本規範與 **AI 生成策略 Prompt**（繁中）

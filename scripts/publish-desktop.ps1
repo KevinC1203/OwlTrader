@@ -32,7 +32,7 @@ else {
 
 dotnet @publishArgs
 
-$publishDir = Join-Path $repoRoot "src/QuantTrading.Desktop/bin/Release/net10.0-windows/$runtime/publish"
+$publishDir = Join-Path $repoRoot "src/QuantTrading.Desktop/bin/Release/net8.0-windows/$runtime/publish"
 if (-not (Test-Path $publishDir)) {
   $publishDir = Get-ChildItem -Path (Join-Path $repoRoot "src/QuantTrading.Desktop/bin/Release") -Recurse -Directory -Filter publish |
     Sort-Object LastWriteTime -Descending |

@@ -360,7 +360,7 @@ must never block the Trading Core.
 
 ## 10. Technology baseline
 
--   .NET 10 LTS (verify SDK/runtime availability at implementation
+-   .NET 8 LTS (verify SDK/runtime availability at implementation
     time).
 -   C#.
 -   WPF + MVVM.
