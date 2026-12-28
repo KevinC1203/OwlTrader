@@ -17,6 +17,8 @@ public sealed class DesktopRuntimeService
     private readonly IDesktopSecretStore _secrets;
     private readonly string _repoRoot;
     private readonly IRuntimeLogSink? _logs;
+    private readonly BrokerProfileService? _brokerProfiles;
+    private readonly SymbolMappingStore? _symbolMappings;
     private readonly object _gate = new();
     private string? _selectedAccountId;
     private string _statusText = "Idle";
@@ -31,7 +33,9 @@ public sealed class DesktopRuntimeService
         DesktopSettingsService settings,
         IDesktopSecretStore secrets,
         string repoRoot,
-        IRuntimeLogSink? logs = null)
+        IRuntimeLogSink? logs = null,
+        BrokerProfileService? brokerProfiles = null,
+        SymbolMappingStore? symbolMappings = null)
     {
         _trading = trading ?? throw new ArgumentNullException(nameof(trading));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -39,7 +43,15 @@ public sealed class DesktopRuntimeService
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
         _repoRoot = repoRoot;
         _logs = logs;
+        _brokerProfiles = brokerProfiles;
+        _symbolMappings = symbolMappings;
     }
+
+    public BrokerProfileService BrokerProfiles => _brokerProfiles
+        ?? throw new InvalidOperationException("Broker profiles are only available in the desktop host.");
+
+    public SymbolMappingStore SymbolMappings => _symbolMappings
+        ?? throw new InvalidOperationException("Symbol mappings are only available in the desktop host.");
 
     public object GetStatus()
     {
@@ -59,20 +71,36 @@ public sealed class DesktopRuntimeService
 
     public IReadOnlyList<object> ListAccounts()
     {
-        if (_trading.IsRuntimeActive)
-        {
-            return _trading.GetTradingAccounts()
-                .Select(a => (object)new { accountId = a.AccountId.Value, displayName = a.DisplayName })
-                .ToList();
-        }
-
         try
         {
             var loaded = BrokerConfigDocuments.LoadRequired(
                 _settings.Layout.BrokersPath,
                 _settings.Layout.AccountsPath);
-            return loaded.Accounts
-                .Select(a => (object)new { accountId = a.AccountId.Value, displayName = a.DisplayName })
+            var profileByClient = _brokerProfiles?.ListStatuses()
+                .ToDictionary(p => p.ClientId, p => p, StringComparer.OrdinalIgnoreCase)
+                ?? new Dictionary<string, BrokerProfileStatusDto>(StringComparer.OrdinalIgnoreCase);
+            IReadOnlyList<TradingAccountBinding> accounts = _trading.IsRuntimeActive
+                ? _trading.GetTradingAccounts()
+                : loaded.Accounts;
+            return accounts
+                .Select(a =>
+                {
+                    var clientId = a.ExecutionClientId.Value;
+                    profileByClient.TryGetValue(clientId, out var profile);
+                    var connected = _brokerProfiles?.IsClientConnected(clientId) == true;
+                    var label = profile is null
+                        ? a.DisplayName
+                        : $"{profile.DisplayName} · {a.AccountId.Value}";
+                    return (object)new
+                    {
+                        accountId = a.AccountId.Value,
+                        displayName = label,
+                        brokerProfileId = profile?.ProfileId,
+                        brokerProfileName = profile?.DisplayName,
+                        brokerClientId = clientId,
+                        brokerConnected = connected,
+                    };
+                })
                 .ToList();
         }
         catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or JsonException)
@@ -171,6 +199,80 @@ public sealed class DesktopRuntimeService
             _settings.Layout.BrokersPath,
             connectionRef,
             _secrets.Get);
+    }
+
+    public async Task ConnectBrokerProfileAsync(string profileId, CancellationToken cancellationToken)
+    {
+        var profiles = BrokerProfiles;
+        var entry = profiles.GetProfile(profileId);
+        if (!entry.Enabled)
+        {
+            throw new InvalidOperationException("Disabled broker profiles cannot connect.");
+        }
+
+        profiles.MarkConnecting(profileId);
+        try
+        {
+            if (!_trading.IsRuntimeActive)
+            {
+                var errors = DesktopSettingsValidation.CollectLiveStartupErrors(
+                    _settings.Layout.BrokersPath,
+                    _settings.Layout.AccountsPath,
+                    _settings.ResolveInstrumentsPath(),
+                    _settings.Layout.RiskLimitsPath,
+                    _settings.Layout.RuntimePath,
+                    _settings.Layout.CatalogPath,
+                    _settings.Layout.ReconciliationPath);
+                if (errors.Count > 0)
+                {
+                    throw new InvalidOperationException("Live startup blocked: " + string.Join(" ", errors));
+                }
+
+                var paths = BuildLocalLivePaths();
+                _trading.RuntimeLogs = _logs;
+                await _trading.StartLocalLiveAsync(paths, _secrets.Get, connectAllBrokers: false, cancellationToken)
+                    .ConfigureAwait(false);
+                SelectFirstAccount();
+            }
+
+            await _trading.ConnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
+                .ConfigureAwait(false);
+            profiles.MarkConnected(profileId);
+            SetStatus($"Broker '{entry.DisplayName}' connected");
+        }
+        catch (Exception ex)
+        {
+            profiles.MarkError(profileId, ex.Message);
+            throw;
+        }
+    }
+
+    public async Task DisconnectBrokerProfileAsync(string profileId, CancellationToken cancellationToken)
+    {
+        var profiles = BrokerProfiles;
+        var entry = profiles.GetProfile(profileId);
+        if (_trading.IsRuntimeActive)
+        {
+            await _trading.DisconnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        profiles.MarkDisconnected(profileId);
+        SetStatus($"Broker '{entry.DisplayName}' disconnected");
+    }
+
+    public async Task EnableBrokerProfileAsync(string profileId, bool enabled, CancellationToken cancellationToken)
+    {
+        if (!enabled)
+        {
+            var state = BrokerProfiles.GetConnectionState(profileId);
+            if (state is BrokerProfileConnectionState.Connected or BrokerProfileConnectionState.Connecting)
+            {
+                await DisconnectBrokerProfileAsync(profileId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        BrokerProfiles.SetEnabled(profileId, enabled);
     }
 
     public async Task TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)

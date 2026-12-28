@@ -951,6 +951,247 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
             }
         });
 
+        var brokerProfiles = _desktop.BrokerProfiles;
+        var symbolMappings = _desktop.SymbolMappings;
+        if (brokerProfiles is not null)
+        {
+            app.MapGet("/api/broker-profiles/adapters", () => WriteJson(new { adapters = brokerProfiles.RegisteredAdapterTypes() }));
+
+            app.MapGet("/api/broker-profiles", () => WriteJson(new { profiles = brokerProfiles.ListStatuses() }));
+
+            app.MapPost("/api/broker-profiles", async (HttpContext http, CancellationToken ct) =>
+            {
+                _ = ct;
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var adapterKind = doc.RootElement.GetProperty("adapterKind").GetString();
+                    var displayName = doc.RootElement.GetProperty("displayName").GetString();
+                    if (string.IsNullOrWhiteSpace(adapterKind) || string.IsNullOrWhiteSpace(displayName))
+                    {
+                        return Results.BadRequest("adapterKind and displayName are required.");
+                    }
+
+                    var created = brokerProfiles.AddProfile(adapterKind, displayName);
+                    return WriteJson(created);
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPut("/api/broker-profiles/{profileId}/rename", async (string profileId, HttpContext http, CancellationToken ct) =>
+            {
+                _ = ct;
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var displayName = doc.RootElement.GetProperty("displayName").GetString();
+                    if (string.IsNullOrWhiteSpace(displayName))
+                    {
+                        return Results.BadRequest("displayName is required.");
+                    }
+
+                    return WriteJson(brokerProfiles.RenameProfile(profileId, displayName));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPut("/api/broker-profiles/{profileId}/enabled", async (string profileId, HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var enabled = doc.RootElement.GetProperty("enabled").GetBoolean();
+                    await runtime.EnableBrokerProfileAsync(profileId, enabled, ct).ConfigureAwait(false);
+                    return WriteJson(brokerProfiles.ListStatuses().First(p => p.ProfileId == profileId));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPost("/api/broker-profiles/{profileId}/connect", async (string profileId, CancellationToken ct) =>
+            {
+                try
+                {
+                    await runtime.ConnectBrokerProfileAsync(profileId, ct).ConfigureAwait(false);
+                    return WriteJson(brokerProfiles.ListStatuses().First(p => p.ProfileId == profileId));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPost("/api/broker-profiles/{profileId}/disconnect", async (string profileId, CancellationToken ct) =>
+            {
+                try
+                {
+                    await runtime.DisconnectBrokerProfileAsync(profileId, ct).ConfigureAwait(false);
+                    return WriteJson(brokerProfiles.ListStatuses().First(p => p.ProfileId == profileId));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapDelete("/api/broker-profiles/{profileId}", async (string profileId, CancellationToken ct) =>
+            {
+                try
+                {
+                    await runtime.DisconnectBrokerProfileAsync(profileId, ct).ConfigureAwait(false);
+                    brokerProfiles.RemoveProfile(profileId);
+                    return Results.Ok();
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapGet("/api/broker-profiles/{profileId}/editor", (string profileId) =>
+            {
+                try
+                {
+                    var entry = brokerProfiles.GetProfile(profileId);
+                    object payload = string.Equals(entry.AdapterKind, BrokerAdapterKinds.PaperTrader, StringComparison.Ordinal)
+                        ? brokerProfiles.ReadPaperEditorPayload(profileId)
+                        : brokerProfiles.ReadFubonEditorPayload(profileId);
+                    return WriteJson(payload);
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPut("/api/broker-profiles/{profileId}/editor/fubon", async (string profileId, HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var root = doc.RootElement;
+                    var displayName = root.TryGetProperty("displayName", out var dn) ? dn.GetString() : null;
+                    var broker = root.GetProperty("broker");
+                    JsonElement? secrets = root.TryGetProperty("secrets", out var sec) ? sec : null;
+                    brokerProfiles.SaveFubonEditor(profileId, displayName, broker, secrets);
+                    return WriteJson(brokerProfiles.ReadFubonEditorPayload(profileId));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPut("/api/broker-profiles/{profileId}/editor/paper", async (string profileId, HttpContext http, CancellationToken ct) =>
+            {
+                _ = ct;
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+                    var root = doc.RootElement;
+                    var displayName = root.TryGetProperty("displayName", out var dn) ? dn.GetString() : null;
+                    var balance = root.TryGetProperty("paperInitialBalance", out var bal) ? bal.GetString() : null;
+                    brokerProfiles.SavePaperEditor(profileId, displayName, balance);
+                    return WriteJson(brokerProfiles.ReadPaperEditorPayload(profileId));
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapPost("/api/broker-profiles/{profileId}/test-connection", async (string profileId, CancellationToken ct) =>
+            {
+                try
+                {
+                    var entry = brokerProfiles.GetProfile(profileId);
+                    if (!string.Equals(entry.AdapterKind, BrokerAdapterKinds.FubonNeo, StringComparison.Ordinal))
+                    {
+                        return Results.BadRequest("Connection test is only available for Fubon Neo profiles.");
+                    }
+
+                    var connectionRef = ReadBrokerConnectionRef(settings.Layout.BrokersPath, entry.ClientId);
+                    await runtime.TestConnectionAsync(connectionRef, ct).ConfigureAwait(false);
+                    return WriteJson(new { ok = true });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+        }
+
+        if (symbolMappings is not null && brokerProfiles is not null)
+        {
+            app.MapGet("/api/symbol-mappings", () =>
+            {
+                var profiles = brokerProfiles.ListStatuses();
+                return WriteJson(new
+                {
+                    brokers = profiles.Select(
+                        p => new
+                        {
+                            profileId = p.ProfileId,
+                            displayName = p.DisplayName,
+                            clientId = p.ClientId,
+                            mappings = symbolMappings.GetMappingsForClient(p.ClientId),
+                        }),
+                });
+            });
+
+            app.MapPut("/api/symbol-mappings/{clientId}", async (string clientId, HttpContext http, CancellationToken ct) =>
+            {
+                _ = ct;
+                try
+                {
+                    var body = await JsonSerializer.DeserializeAsync<List<SymbolMappingRow>>(http.Request.Body, JsonOptions, ct)
+                        .ConfigureAwait(false) ?? [];
+                    symbolMappings.ReplaceMappingsForClient(clientId, body);
+                    return WriteJson(new { mappings = symbolMappings.GetMappingsForClient(clientId) });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+
+            app.MapDelete("/api/symbol-mappings/{clientId}", (string clientId) =>
+            {
+                symbolMappings.ClearMappingsForClient(clientId);
+                return Results.Ok();
+            });
+
+            app.MapGet("/api/symbol-mappings/{clientId}/export", (string clientId) =>
+            {
+                var export = SymbolMappingStore.ExportForClient(symbolMappings.Snapshot(), clientId);
+                return WriteJson(export);
+            });
+
+            app.MapPost("/api/symbol-mappings/{clientId}/import", async (string clientId, HttpContext http, CancellationToken ct) =>
+            {
+                try
+                {
+                    var payload = await JsonSerializer.DeserializeAsync<SymbolMappingExportDto>(http.Request.Body, JsonOptions, ct)
+                        .ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Import payload is required.");
+                    symbolMappings.ImportForClient(clientId, payload);
+                    return WriteJson(new { mappings = symbolMappings.GetMappingsForClient(clientId) });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+            });
+        }
+
         app.MapPost("/api/backtest/run", async (HttpContext http, CancellationToken ct) =>
         {
             try
@@ -1005,7 +1246,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 chartStrategies,
                 settings.ResolveInstrumentsPath(),
                 Path.Combine(settings.Layout.RepoRoot, "config"),
-                _symbolSettings);
+                _symbolSettings,
+                _desktop.SymbolMappings);
         }
 
         app.MapGet("/api/chart/strategies", () => WriteJson(chartStrategies.GetBootstrapPayload()));
@@ -1783,6 +2025,29 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private sealed class LiveStartRequest
     {
         public bool UseSamplePaths { get; init; }
+    }
+
+    private static string ReadBrokerConnectionRef(string brokersJsonPath, string clientId)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(brokersJsonPath));
+        foreach (var broker in doc.RootElement.GetProperty("brokers").EnumerateArray())
+        {
+            if (!string.Equals(broker.GetProperty("clientId").GetString(), clientId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!broker.TryGetProperty("connectionRef", out var cref)
+                || cref.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(cref.GetString()))
+            {
+                throw new InvalidOperationException($"Broker '{clientId}' requires connectionRef.");
+            }
+
+            return cref.GetString()!;
+        }
+
+        throw new InvalidOperationException($"Broker clientId '{clientId}' was not found.");
     }
 
     private sealed class TestConnectionRequest

@@ -34,7 +34,16 @@ public static class ChartHostFactory
         var settings = new DesktopSettingsService(layout);
         var secrets = secretStore ?? DesktopSecretStoreFactory.CreateDefault();
         var runtimeLogs = new RuntimeLogStore();
-        var runtime = new DesktopRuntimeService(trading, settings, secrets, repoRoot, runtimeLogs);
+        var brokerProfiles = new BrokerProfileService(layout, secrets);
+        var symbolMappings = new SymbolMappingStore(layout);
+        var runtime = new DesktopRuntimeService(
+            trading,
+            settings,
+            secrets,
+            repoRoot,
+            runtimeLogs,
+            brokerProfiles,
+            symbolMappings);
         var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(layout.CatalogPath, repoRoot);
         var riskAlerts = new DesktopRiskAlertService(trading, settings, runtimeLogs);
         var marketDepth = new ChartMarketDepthCache();
@@ -79,6 +88,8 @@ public static class ChartHostFactory
             RiskAlerts = riskAlerts,
             BrokerSymbolSpec = brokerSymbolSpec,
             RuntimeLogs = runtimeLogs,
+            BrokerProfiles = brokerProfiles,
+            SymbolMappings = symbolMappings,
         };
         return CreateCore(
             trading,
@@ -148,12 +159,18 @@ public static class ChartHostFactory
                 : query => SearchLocalCatalog(marketData, query),
             holidays,
             symbolSettings);
+        var symbolMappings = desktop?.SymbolMappings;
         var trade = new ChartTradingService(
             trading,
             registry.Search(string.Empty).FirstOrDefault()?.Exchange ?? "TAIFEX")
         {
             DenyStockOrOption = null,
-            ResolveOutrightSymbol = symbol => ResolveExecutionSymbol(symbol, symbolSettings, marketData),
+            ResolveOutrightSymbol = symbol => ResolveExecutionSymbol(symbol, symbolSettings, symbolMappings, null, marketData),
+            ResolveOutrightSymbolForAccount = (symbol, accountId) =>
+            {
+                var clientId = TryResolveBrokerClientId(trading, accountId);
+                return ResolveExecutionSymbol(symbol, symbolSettings, symbolMappings, clientId, marketData);
+            },
             Logs = runtimeLogs,
         };
         var liveHub = new ChartLiveBarHub(
@@ -177,12 +194,26 @@ public static class ChartHostFactory
             sessionTemplates);
     }
 
+    private static string? TryResolveBrokerClientId(TradingApplicationService trading, string? accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId))
+        {
+            return null;
+        }
+
+        return trading.TryGetExecutionClientId(new QuantTrading.Domain.AccountId(accountId))?.Value;
+    }
+
     private static string? ResolveExecutionSymbol(
         string symbol,
         SymbolSettingsStore symbolSettings,
+        SymbolMappingStore? symbolMappings,
+        string? brokerClientId,
         MarketDataCatalogApplicationService? marketData)
     {
-        var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
+        var resolved = SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentIdWithBrokerMapping(
+            symbolMappings,
+            brokerClientId,
             symbolSettings,
             symbol,
             DateTimeOffset.UtcNow,

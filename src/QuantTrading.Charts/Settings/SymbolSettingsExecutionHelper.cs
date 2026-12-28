@@ -32,6 +32,27 @@ public static class SymbolSettingsExecutionHelper
     /// Resolves a canonical or logical symbol to the internal outright instrument used for orders
     /// (e.g. MTX → MTX-202701, MXFA7 → MTX-202701). Shared by manual/on-chart orders and strategy live routing.
     /// </summary>
+    public static string? TryResolveExecutableInstrumentIdWithBrokerMapping(
+        SymbolMappingStore? mappings,
+        string? brokerClientId,
+        SymbolSettingsStore? store,
+        string logicalSymbol,
+        DateTimeOffset asOfUtc,
+        string adapterId = "fubon",
+        IDataCatalog? metricsCatalog = null)
+    {
+        if (!string.IsNullOrWhiteSpace(brokerClientId))
+        {
+            var manual = mappings?.TryGetManualOrderSymbol(brokerClientId, logicalSymbol);
+            if (!string.IsNullOrWhiteSpace(manual))
+            {
+                return manual.Trim();
+            }
+        }
+
+        return TryResolveExecutableInstrumentId(store, logicalSymbol, asOfUtc, adapterId, metricsCatalog);
+    }
+
     public static string? TryResolveExecutableInstrumentId(
         SymbolSettingsStore? store,
         string logicalSymbol,

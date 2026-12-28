@@ -23,6 +23,9 @@ public sealed class ChartTradingService
 
     public Func<string, string?>? ResolveOutrightSymbol { get; init; }
 
+    /// <summary>(chartSymbol, accountId) → execution instrument id.</summary>
+    public Func<string, string?, string?>? ResolveOutrightSymbolForAccount { get; init; }
+
     public IRuntimeLogSink? Logs { get; init; }
 
     public async Task<ManualTradingResult> PlaceOrderAsync(
@@ -35,7 +38,9 @@ public sealed class ChartTradingService
         }
 
         var account = ResolveAccountId(request.Account);
-        var symbol = ResolveOutrightSymbol?.Invoke(request.Symbol) ?? request.Symbol;
+        var symbol = ResolveOutrightSymbolForAccount?.Invoke(request.Symbol, request.Account)
+            ?? ResolveOutrightSymbol?.Invoke(request.Symbol)
+            ?? request.Symbol;
         var normalized = request with { Symbol = symbol };
         var orderRequest = ChartOrderMapper.ToOrderRequest(normalized, account);
         Logs.LogApi(

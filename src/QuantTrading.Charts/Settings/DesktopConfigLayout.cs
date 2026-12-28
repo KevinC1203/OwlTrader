@@ -41,6 +41,10 @@ public sealed class DesktopConfigLayout
 
     public string ChartOptimizerPresetsPath => Path.Combine(RootDirectory, "chart.strategy-optimizer-presets.json");
 
+    public string BrokerProfilesPath => Path.Combine(RootDirectory, "broker-profiles.json");
+
+    public string SymbolMappingsPath => Path.Combine(RootDirectory, "symbol-mappings.json");
+
     public string HolidayCalendarPath => Path.Combine(RepoRoot, "docs", "config", "taifex-holidays-2026.json");
 
     public string RepoInstrumentsPath => Path.Combine(RepoRoot, "docs", "config", InstrumentsFileName);
