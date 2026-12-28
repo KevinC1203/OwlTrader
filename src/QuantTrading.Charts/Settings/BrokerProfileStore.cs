@@ -510,7 +510,13 @@ public sealed class BrokerProfileService
                     continue;
                 }
 
-                existing[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                var merged = MergeBrokerPatchProperty(prop.Name, prop.Value);
+                if (merged is null)
+                {
+                    continue;
+                }
+
+                existing[prop.Name] = merged;
             }
 
             brokers[i] = JsonNode.Parse(existing.ToJsonString());
@@ -545,6 +551,36 @@ public sealed class BrokerProfileService
         }
     }
 
+    private static void PruneUnconfiguredBrokers(JsonArray brokers) =>
+        RemoveJsonNodes(brokers, b => !IsConfiguredBroker(b));
+
+    private static void PruneUnconfiguredAccounts(JsonArray accounts) =>
+        RemoveJsonNodes(accounts, a => !IsConfiguredAccount(a));
+
+    private static bool IsConfiguredBroker(JsonNode? node)
+    {
+        if (node is not JsonObject obj)
+        {
+            return false;
+        }
+
+        var clientId = obj["clientId"]?.GetValue<string>();
+        var adapter = obj["adapter"]?.GetValue<string>();
+        return !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(adapter);
+    }
+
+    private static bool IsConfiguredAccount(JsonNode? node)
+    {
+        if (node is not JsonObject obj)
+        {
+            return false;
+        }
+
+        var accountId = obj["accountId"]?.GetValue<string>();
+        var executionClientId = obj["executionClientId"]?.GetValue<string>();
+        return !string.IsNullOrWhiteSpace(accountId) && !string.IsNullOrWhiteSpace(executionClientId);
+    }
+
     private JsonElement RequireBrokerElementLocked(string clientId)
     {
         if (!File.Exists(_layout.BrokersPath))
@@ -555,14 +591,49 @@ public sealed class BrokerProfileService
         using var doc = JsonDocument.Parse(File.ReadAllText(_layout.BrokersPath));
         foreach (var element in doc.RootElement.GetProperty("brokers").EnumerateArray())
         {
-            if (string.Equals(element.GetProperty("clientId").GetString(), clientId, StringComparison.OrdinalIgnoreCase))
+            if (!element.TryGetProperty("clientId", out var cid)
+                || !string.Equals(cid.GetString(), clientId, StringComparison.OrdinalIgnoreCase))
             {
-                return element;
+                continue;
             }
+
+            return element.Clone();
         }
 
         throw new InvalidOperationException($"Broker clientId '{clientId}' was not found.");
     }
+
+    private static JsonNode? MergeBrokerPatchProperty(string name, JsonElement value)
+    {
+        if (IsForbiddenBrokerSecretKey(name))
+        {
+            return null;
+        }
+
+        if (string.Equals(name, "fubonAccount", StringComparison.OrdinalIgnoreCase)
+            && value.ValueKind == JsonValueKind.Object)
+        {
+            var fubon = new JsonObject();
+            foreach (var prop in value.EnumerateObject())
+            {
+                if (IsForbiddenBrokerSecretKey(prop.Name))
+                {
+                    continue;
+                }
+
+                fubon[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            return fubon;
+        }
+
+        return JsonNode.Parse(value.GetRawText());
+    }
+
+    private static bool IsForbiddenBrokerSecretKey(string name) =>
+        string.Equals(name, "password", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "apiKey", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "certPassword", StringComparison.OrdinalIgnoreCase);
 
     private string RequireConnectionRefLocked(string clientId)
     {
@@ -606,6 +677,17 @@ public sealed class BrokerProfileService
         Directory.CreateDirectory(_layout.RootDirectory);
         var brokersClone = JsonNode.Parse(brokers.ToJsonString())!.AsArray();
         var accountsClone = JsonNode.Parse(accounts.ToJsonString())!.AsArray();
+        PruneUnconfiguredBrokers(brokersClone);
+        PruneUnconfiguredAccounts(accountsClone);
+        if (brokersClone.Count == 0)
+        {
+            throw new InvalidOperationException("brokers.json must declare at least one configured broker.");
+        }
+
+        if (accountsClone.Count == 0)
+        {
+            throw new InvalidOperationException("accounts.json must declare at least one configured account.");
+        }
         File.WriteAllText(
             _layout.BrokersPath,
             new JsonObject { ["brokers"] = brokersClone }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));

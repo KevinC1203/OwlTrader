@@ -73,6 +73,115 @@ public sealed class BrokerProfileServiceTests
     }
 
     [Fact]
+    public void REQ011_FubonEditor_ReadPayload_AfterAddProfile_DoesNotUseDisposedJsonDocument()
+    {
+        using var env = new TestDesktopConfigEnv();
+        var service = new BrokerProfileService(env.Layout, env.Secrets);
+        var created = service.AddProfile(BrokerAdapterKinds.FubonNeo, "富邦 Neo");
+
+        var payload = service.ReadFubonEditorPayload(created.ProfileId);
+        var json = JsonSerializer.Serialize(payload);
+
+        Assert.Contains("connectionRef", json, StringComparison.Ordinal);
+        Assert.Contains("fubonAccount", json, StringComparison.Ordinal);
+        Assert.Contains(created.ClientId, json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void REQ011_FubonEditor_Save_WritesSecretsToStore_NotBrokersJson()
+    {
+        using var env = new TestDesktopConfigEnv();
+        var service = new BrokerProfileService(env.Layout, env.Secrets);
+        var created = service.AddProfile(BrokerAdapterKinds.FubonNeo, "富邦 Neo");
+        var connectionRef = "local-" + created.ClientId;
+
+        var brokerPatch = JsonSerializer.SerializeToElement(new
+        {
+            connectionRef,
+            fubonAccount = new
+            {
+                loginMode = "password",
+                branchNo = "001",
+                accountNumber = "1234567",
+                accountName = "Test",
+                accountType = "F",
+            },
+        });
+        var secretsPatch = JsonSerializer.SerializeToElement(new
+        {
+            userId = "A123456789",
+            password = "secret-password",
+            certPath = "/tmp/cert.p12",
+            certPassword = "cert-secret",
+        });
+
+        service.SaveFubonEditor(created.ProfileId, "富邦 Neo", brokerPatch, secretsPatch);
+
+        var brokersText = File.ReadAllText(env.Layout.BrokersPath);
+        var profilesText = File.ReadAllText(env.Layout.BrokerProfilesPath);
+        Assert.DoesNotContain("secret-password", brokersText);
+        Assert.DoesNotContain("cert-secret", brokersText);
+        Assert.DoesNotContain("A123456789", brokersText);
+        Assert.DoesNotContain("secret-password", profilesText);
+
+        Assert.True(env.Secrets.Has(connectionRef, "Password"));
+        Assert.Equal("secret-password", env.Secrets.Get(connectionRef, "Password"));
+        Assert.Equal("A123456789", env.Secrets.Get(connectionRef, "UserId"));
+
+        _ = service.ReadFubonEditorPayload(created.ProfileId);
+    }
+
+    [Fact]
+    public void REQ011_MergeBrokerJson_StripsPlaintextSecretKeysFromBrokerPatch()
+    {
+        using var env = new TestDesktopConfigEnv();
+        var service = new BrokerProfileService(env.Layout, env.Secrets);
+        var created = service.AddProfile(BrokerAdapterKinds.FubonNeo, "富邦 Neo");
+
+        var brokerPatch = JsonSerializer.SerializeToElement(new
+        {
+            connectionRef = "local-" + created.ClientId,
+            password = "top-level-evil",
+            apiKey = "top-api-evil",
+            certPassword = "top-cert-evil",
+            fubonAccount = new
+            {
+                loginMode = "apiKey",
+                branchNo = "001",
+                accountNumber = "1",
+                accountName = "N",
+                accountType = "F",
+                password = "nested-password",
+                apiKey = "nested-api",
+                certPassword = "nested-cert",
+            },
+        });
+
+        service.SaveFubonEditor(created.ProfileId, null, brokerPatch, null);
+        var brokersText = File.ReadAllText(env.Layout.BrokersPath);
+        Assert.DoesNotContain("top-level-evil", brokersText);
+        Assert.DoesNotContain("top-api-evil", brokersText);
+        Assert.DoesNotContain("top-cert-evil", brokersText);
+        Assert.DoesNotContain("nested-password", brokersText);
+        Assert.DoesNotContain("nested-api", brokersText);
+        Assert.DoesNotContain("nested-cert", brokersText);
+    }
+
+    [Fact]
+    public void REQ011_AddProfile_FromTemplateBrokersJson_SucceedsForFubonAndPaper()
+    {
+        using var env = new TemplateDesktopConfigEnv();
+        var service = new BrokerProfileService(env.Layout, env.Secrets);
+
+        var fubon = service.AddProfile(BrokerAdapterKinds.FubonNeo, "富邦 Neo");
+        var paper = service.AddProfile(BrokerAdapterKinds.PaperTrader, "Paper Trader");
+
+        Assert.Equal(BrokerAdapterKinds.FubonNeo, fubon.AdapterKind);
+        Assert.Equal(BrokerAdapterKinds.PaperTrader, paper.AdapterKind);
+        BrokerConfigDocuments.LoadRequired(env.Layout.BrokersPath, env.Layout.AccountsPath);
+    }
+
+    [Fact]
     public void REQ011_FubonEditor_PasswordVsApiKey_AssemblesCredentialsWithoutPlaintextInBrokersJson()
     {
         using var env = new TestDesktopConfigEnv();
@@ -158,6 +267,29 @@ public sealed class BrokerProfileServiceTests
                   ]
                 }
                 """);
+        }
+
+        public string Root { get; }
+
+        public DesktopConfigLayout Layout { get; }
+
+        public MemoryDesktopSecretStore Secrets { get; }
+
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
+
+    private sealed class TemplateDesktopConfigEnv : IDisposable
+    {
+        public TemplateDesktopConfigEnv()
+        {
+            var repo = RepoLayout.FindRepositoryRoot();
+            Root = Path.Combine(Path.GetTempPath(), $"owl-template-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Root);
+            Layout = new DesktopConfigLayout(Root, repo);
+            Secrets = new MemoryDesktopSecretStore();
+            File.Copy(Path.Combine(repo, "docs", "config", "templates", "brokers.json"), Layout.BrokersPath, overwrite: true);
+            File.Copy(Path.Combine(repo, "docs", "config", "templates", "accounts.json"), Layout.AccountsPath, overwrite: true);
+            File.WriteAllText(Layout.BrokerProfilesPath, """{"version":1,"profiles":[]}""");
         }
 
         public string Root { get; }

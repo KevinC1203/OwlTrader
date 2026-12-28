@@ -89,8 +89,8 @@ function mountFubonEditorSubModal(
               <label class="owl-field"><span>帳號</span><input class="owl-modal__input" data-f="accountNumber" value="${escapeHtml(String(fa.accountNumber ?? ''))}" /></label>
               <label class="owl-field"><span>戶名</span><input class="owl-modal__input" data-f="accountName" value="${escapeHtml(String(fa.accountName ?? ''))}" /></label>
               <label class="owl-field"><span>帳戶別</span><input class="owl-modal__input" data-f="accountType" value="${escapeHtml(String(fa.accountType ?? ''))}" /></label>
-              <label class="owl-field"><span>登入 ID</span><input class="owl-modal__input" data-f="userId" value="" autocomplete="off" placeholder="${secrets.hasUserId ? '（已儲存，留白保留）' : ''}" /></label>
-              <label class="owl-field ${mode === 'apiKey' ? 'owl-hidden' : ''}" data-row="password"><span>密碼</span><input class="owl-modal__input" type="password" data-f="password" value="" autocomplete="off" placeholder="${secrets.hasPassword ? '（已儲存）' : ''}" /></label>
+              <label class="owl-field"><span>登入ID</span><input class="owl-modal__input" data-f="userId" value="" autocomplete="off" placeholder="${secrets.hasUserId ? '（已儲存，留白保留）' : ''}" /></label>
+              <label class="owl-field ${mode === 'apiKey' ? 'owl-hidden' : ''}" data-row="password"><span>登入密碼</span><input class="owl-modal__input" type="password" data-f="password" value="" autocomplete="off" placeholder="${secrets.hasPassword ? '（已儲存）' : ''}" /></label>
               <label class="owl-field ${mode === 'password' ? 'owl-hidden' : ''}" data-row="apiKey"><span>API Key</span><input class="owl-modal__input" type="password" data-f="apiKey" value="" autocomplete="off" placeholder="${secrets.hasApiKey ? '（已儲存）' : ''}" /></label>
               <label class="owl-field"><span>憑證路徑</span><input class="owl-modal__input" data-f="certPath" value="${escapeHtml(String(secrets.certPath ?? ''))}" /></label>
               <label class="owl-field"><span>憑證密碼</span><input class="owl-modal__input" type="password" data-f="certPassword" value="" autocomplete="off" placeholder="${secrets.hasCertPassword ? '（已儲存）' : ''}" /></label>
