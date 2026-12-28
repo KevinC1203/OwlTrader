@@ -234,7 +234,7 @@ export function openSymbolMappingDialog(root?: HTMLElement): Promise<void> {
       overlay.querySelector('[data-action="add"]')?.addEventListener('click', () => {
         const chart = globalThis.prompt('圖表代碼', '');
         if (!chart?.trim()) return;
-        rows.push({ chartSymbol: chart.trim(), mode: 'manual', orderSymbol: '' });
+        rows.push({ chartSymbol: chart.trim(), mode: 'auto', orderSymbol: null });
         selectedIndex = rows.length - 1;
         void persist();
       });

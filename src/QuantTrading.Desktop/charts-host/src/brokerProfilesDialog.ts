@@ -16,17 +16,16 @@ import {
   type FubonEditorPayload,
   type PaperEditorPayload,
 } from './brokerProfileApi';
+import {
+  buildFubonSaveBody,
+  createFubonDraft,
+  normalizeFubonLoginMode,
+} from './brokerProfileFubonForm';
 import { bringModalToFront } from './modalStack';
 import { sendJson } from './settingsApi';
 
-type FubonLoginMode = 'password' | 'apiKey';
-
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-}
-
-function normalizeLoginMode(raw: unknown): FubonLoginMode {
-  return raw === 'apiKey' ? 'apiKey' : 'password';
 }
 
 function statusCell(profile: BrokerProfileStatus): string {
@@ -49,15 +48,13 @@ function mountFubonEditorSubModal(
   onSaved: () => void,
 ): Promise<void> {
   return new Promise((resolve) => {
-    const fa = payload.fubonAccount ?? {};
-    const loginMode = normalizeLoginMode(fa.loginMode);
     const secrets = payload.secrets ?? {};
     const sub = document.createElement('div');
     sub.className = 'owl-modal owl-mc-dialog owl-mc-dialog--nested';
     parent.append(sub);
     bringModalToFront(sub);
 
-    let mode = loginMode;
+    const draft = createFubonDraft(payload);
     let message = '';
     let messageClass = 'owl-muted';
     let saving = false;
@@ -67,7 +64,26 @@ function mountFubonEditorSubModal(
       resolve();
     };
 
+    const syncDraftFromDom = (): void => {
+      const field = (name: string): string => {
+        const el = sub.querySelector(`[data-f="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
+        return el?.value ?? '';
+      };
+      draft.displayName = field('displayName');
+      draft.loginMode = normalizeFubonLoginMode(field('loginMode'));
+      draft.branchNo = field('branchNo');
+      draft.accountNumber = field('accountNumber');
+      draft.accountName = field('accountName');
+      draft.accountType = field('accountType');
+      draft.userId = field('userId');
+      draft.password = field('password');
+      draft.apiKey = field('apiKey');
+      draft.certPath = field('certPath');
+      draft.certPassword = field('certPassword');
+    };
+
     const paint = (): void => {
+      const mode = draft.loginMode;
       sub.innerHTML = `
         <div class="owl-modal__dialog owl-mc-dialog__panel" role="dialog" aria-modal="true">
           <header class="owl-modal__header">
@@ -76,7 +92,7 @@ function mountFubonEditorSubModal(
           </header>
           <div class="owl-modal__body">
             <label class="owl-field"><span>顯示名稱</span>
-              <input class="owl-modal__input" data-f="displayName" value="${escapeHtml(payload.displayName)}" />
+              <input class="owl-modal__input" data-f="displayName" value="${escapeHtml(draft.displayName)}" />
             </label>
             <label class="owl-field"><span>登入模式</span>
               <select class="owl-modal__input" data-f="loginMode">
@@ -85,15 +101,15 @@ function mountFubonEditorSubModal(
               </select>
             </label>
             <div class="owl-grid">
-              <label class="owl-field"><span>分公司</span><input class="owl-modal__input" data-f="branchNo" value="${escapeHtml(String(fa.branchNo ?? ''))}" /></label>
-              <label class="owl-field"><span>帳號</span><input class="owl-modal__input" data-f="accountNumber" value="${escapeHtml(String(fa.accountNumber ?? ''))}" /></label>
-              <label class="owl-field"><span>戶名</span><input class="owl-modal__input" data-f="accountName" value="${escapeHtml(String(fa.accountName ?? ''))}" /></label>
-              <label class="owl-field"><span>帳戶別</span><input class="owl-modal__input" data-f="accountType" value="${escapeHtml(String(fa.accountType ?? ''))}" /></label>
-              <label class="owl-field"><span>登入ID</span><input class="owl-modal__input" data-f="userId" value="" autocomplete="off" placeholder="${secrets.hasUserId ? '（已儲存，留白保留）' : ''}" /></label>
-              <label class="owl-field ${mode === 'apiKey' ? 'owl-hidden' : ''}" data-row="password"><span>登入密碼</span><input class="owl-modal__input" type="password" data-f="password" value="" autocomplete="off" placeholder="${secrets.hasPassword ? '（已儲存）' : ''}" /></label>
-              <label class="owl-field ${mode === 'password' ? 'owl-hidden' : ''}" data-row="apiKey"><span>API Key</span><input class="owl-modal__input" type="password" data-f="apiKey" value="" autocomplete="off" placeholder="${secrets.hasApiKey ? '（已儲存）' : ''}" /></label>
-              <label class="owl-field"><span>憑證路徑</span><input class="owl-modal__input" data-f="certPath" value="${escapeHtml(String(secrets.certPath ?? ''))}" /></label>
-              <label class="owl-field"><span>憑證密碼</span><input class="owl-modal__input" type="password" data-f="certPassword" value="" autocomplete="off" placeholder="${secrets.hasCertPassword ? '（已儲存）' : ''}" /></label>
+              <label class="owl-field"><span>分公司</span><input class="owl-modal__input" data-f="branchNo" value="${escapeHtml(draft.branchNo)}" /></label>
+              <label class="owl-field"><span>帳號</span><input class="owl-modal__input" data-f="accountNumber" value="${escapeHtml(draft.accountNumber)}" /></label>
+              <label class="owl-field"><span>戶名</span><input class="owl-modal__input" data-f="accountName" value="${escapeHtml(draft.accountName)}" /></label>
+              <label class="owl-field"><span>帳戶別</span><input class="owl-modal__input" data-f="accountType" value="${escapeHtml(draft.accountType)}" /></label>
+              <label class="owl-field"><span>登入ID</span><input class="owl-modal__input" data-f="userId" value="${escapeHtml(draft.userId)}" autocomplete="off" placeholder="${secrets.hasUserId ? '（已儲存，留白保留）' : ''}" /></label>
+              <label class="owl-field ${mode === 'apiKey' ? 'owl-hidden' : ''}" data-row="password"><span>登入密碼</span><input class="owl-modal__input" type="password" data-f="password" value="${escapeHtml(draft.password)}" autocomplete="off" placeholder="${secrets.hasPassword ? '（已儲存）' : ''}" /></label>
+              <label class="owl-field ${mode === 'password' ? 'owl-hidden' : ''}" data-row="apiKey"><span>API Key</span><input class="owl-modal__input" type="password" data-f="apiKey" value="${escapeHtml(draft.apiKey)}" autocomplete="off" placeholder="${secrets.hasApiKey ? '（已儲存）' : ''}" /></label>
+              <label class="owl-field"><span>憑證路徑</span><input class="owl-modal__input" data-f="certPath" value="${escapeHtml(draft.certPath)}" /></label>
+              <label class="owl-field"><span>憑證密碼</span><input class="owl-modal__input" type="password" data-f="certPassword" value="${escapeHtml(draft.certPassword)}" autocomplete="off" placeholder="${secrets.hasCertPassword ? '（已儲存）' : ''}" /></label>
             </div>
             <p class="owl-muted owl-mc-dialog__hint">密鑰欄位留白不會覆寫既有值。</p>
             <p class="${messageClass}" data-msg role="status">${escapeHtml(message)}</p>
@@ -107,8 +123,13 @@ function mountFubonEditorSubModal(
         </div>`;
 
       sub.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
+      sub.querySelectorAll('[data-f]').forEach((el) => {
+        el.addEventListener('input', syncDraftFromDom);
+        el.addEventListener('change', syncDraftFromDom);
+      });
       sub.querySelector('[data-f="loginMode"]')?.addEventListener('change', (ev) => {
-        mode = normalizeLoginMode((ev.target as HTMLSelectElement).value);
+        syncDraftFromDom();
+        draft.loginMode = normalizeFubonLoginMode((ev.target as HTMLSelectElement).value);
         paint();
       });
       sub.querySelector('[data-browse-cert]')?.addEventListener('click', () => {
@@ -118,6 +139,7 @@ function mountFubonEditorSubModal(
             filter: 'Certificate (*.pfx;*.p12)|*.pfx;*.p12|All files (*.*)|*.*',
           });
           if (result.path) {
+            draft.certPath = result.path;
             const input = sub.querySelector('[data-f="certPath"]') as HTMLInputElement | null;
             if (input) input.value = result.path;
           }
@@ -125,12 +147,14 @@ function mountFubonEditorSubModal(
       });
       sub.querySelector('[data-test]')?.addEventListener('click', () => {
         void (async () => {
+          syncDraftFromDom();
+          const body = buildFubonSaveBody(draft, true);
           saving = true;
           message = '測試連線中…';
           messageClass = 'owl-muted';
           paint();
           try {
-            await saveFromForm(true);
+            await saveFubonEditor(profile.profileId, body);
             await testBrokerProfileConnection(profile.profileId);
             message = '連線測試成功';
             messageClass = 'owl-ok';
@@ -145,11 +169,13 @@ function mountFubonEditorSubModal(
       });
       sub.querySelector('[data-save]')?.addEventListener('click', () => {
         void (async () => {
+          syncDraftFromDom();
+          const body = buildFubonSaveBody(draft, false);
           saving = true;
           message = '';
           paint();
           try {
-            await saveFromForm(false);
+            await saveFubonEditor(profile.profileId, body);
             message = '已儲存';
             messageClass = 'owl-ok';
             onSaved();
@@ -168,42 +194,6 @@ function mountFubonEditorSubModal(
       });
     };
 
-    const field = (name: string): string => {
-      const el = sub.querySelector(`[data-f="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
-      return el?.value ?? '';
-    };
-
-    const saveFromForm = async (forTest: boolean): Promise<void> => {
-      const loginModeVal = normalizeLoginMode(field('loginMode'));
-      const secretsBody: Record<string, string> = {};
-      const assign = (key: string, formKey: string): void => {
-        const v = field(formKey);
-        if (v) secretsBody[key] = v;
-      };
-      assign('userId', 'userId');
-      assign('certPath', 'certPath');
-      assign('certPassword', 'certPassword');
-      if (loginModeVal === 'password') {
-        assign('password', 'password');
-      } else {
-        assign('apiKey', 'apiKey');
-      }
-
-      await saveFubonEditor(profile.profileId, {
-        displayName: field('displayName') || undefined,
-        broker: {
-          fubonAccount: {
-            loginMode: loginModeVal,
-            branchNo: field('branchNo') || null,
-            accountNumber: field('accountNumber') || null,
-            accountName: field('accountName') || null,
-            accountType: field('accountType') || null,
-          },
-        },
-        secrets: Object.keys(secretsBody).length > 0 ? secretsBody : forTest ? {} : undefined,
-      });
-    };
-
     paint();
   });
 }
@@ -219,6 +209,10 @@ function mountPaperEditorSubModal(
     parent.append(sub);
     bringModalToFront(sub);
 
+    const draft = {
+      displayName: payload.displayName,
+      paperInitialBalance: payload.paperInitialBalance,
+    };
     let message = '';
     let messageClass = 'owl-muted';
     let saving = false;
@@ -226,6 +220,14 @@ function mountPaperEditorSubModal(
     const close = (): void => {
       sub.remove();
       resolve();
+    };
+
+    const syncDraftFromDom = (): void => {
+      draft.displayName =
+        (sub.querySelector('[data-f="displayName"]') as HTMLInputElement | null)?.value ?? draft.displayName;
+      draft.paperInitialBalance =
+        (sub.querySelector('[data-f="paperInitialBalance"]') as HTMLInputElement | null)?.value
+        ?? draft.paperInitialBalance;
     };
 
     const paint = (): void => {
@@ -237,10 +239,10 @@ function mountPaperEditorSubModal(
           </header>
           <div class="owl-modal__body">
             <label class="owl-field"><span>顯示名稱</span>
-              <input class="owl-modal__input" data-f="displayName" value="${escapeHtml(payload.displayName)}" />
+              <input class="owl-modal__input" data-f="displayName" value="${escapeHtml(draft.displayName)}" />
             </label>
             <label class="owl-field"><span>初始餘額</span>
-              <input class="owl-modal__input owl-tabnum" data-f="paperInitialBalance" value="${escapeHtml(payload.paperInitialBalance)}" />
+              <input class="owl-modal__input owl-tabnum" data-f="paperInitialBalance" value="${escapeHtml(draft.paperInitialBalance)}" />
             </label>
             <p class="${messageClass}" role="status">${escapeHtml(message)}</p>
           </div>
@@ -251,14 +253,21 @@ function mountPaperEditorSubModal(
         </div>`;
 
       sub.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
+      sub.querySelectorAll('[data-f]').forEach((el) => {
+        el.addEventListener('input', syncDraftFromDom);
+        el.addEventListener('change', syncDraftFromDom);
+      });
       sub.querySelector('[data-save]')?.addEventListener('click', () => {
         void (async () => {
+          syncDraftFromDom();
+          const saveBody = {
+            displayName: draft.displayName,
+            paperInitialBalance: draft.paperInitialBalance,
+          };
           saving = true;
           paint();
           try {
-            const displayName = (sub.querySelector('[data-f="displayName"]') as HTMLInputElement).value;
-            const paperInitialBalance = (sub.querySelector('[data-f="paperInitialBalance"]') as HTMLInputElement).value;
-            await savePaperEditor(payload.profileId, { displayName, paperInitialBalance });
+            await savePaperEditor(payload.profileId, saveBody);
             onSaved();
             close();
           } catch (err) {
@@ -299,6 +308,7 @@ export function openBrokerProfilesDialog(root?: HTMLElement): Promise<void> {
       profiles.find((p) => p.profileId === selectedId);
 
     const finish = (): void => {
+      host.querySelectorAll('.owl-mc-dialog--nested').forEach((el) => el.remove());
       overlay.remove();
       resolve();
     };
@@ -499,14 +509,14 @@ export function openBrokerProfilesDialog(root?: HTMLElement): Promise<void> {
 
     const openFubonEditor = (profile: BrokerProfileStatus): Promise<void> =>
       fetchBrokerEditor(profile.profileId).then((payload) =>
-        mountFubonEditorSubModal(overlay, profile, payload as FubonEditorPayload, () => {
+        mountFubonEditorSubModal(host, profile, payload as FubonEditorPayload, () => {
           void reload();
         }),
       );
 
     const openPaperEditor = (profile: BrokerProfileStatus): Promise<void> =>
       fetchBrokerEditor(profile.profileId).then((payload) =>
-        mountPaperEditorSubModal(overlay, payload as PaperEditorPayload, () => {
+        mountPaperEditorSubModal(host, payload as PaperEditorPayload, () => {
           void reload();
         }),
       );

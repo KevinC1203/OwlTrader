@@ -64,4 +64,48 @@ describe('symbolMappingDialog', () => {
     await closed;
     expect(host.querySelector('.owl-mc-dialog')).toBeNull();
   });
+
+  it('add row defaults to auto mode in PUT payload', async () => {
+    const captured: {
+      putRows?: Array<{ chartSymbol: string; mode: string; orderSymbol: string | null }>;
+    } = {};
+    vi.stubGlobal('prompt', vi.fn(() => 'MXF'));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input instanceof Request
+              ? input.url
+              : String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/symbol-mappings/fubon-1') && method === 'PUT') {
+        captured.putRows = JSON.parse(String(init?.body ?? '')) as typeof captured.putRows;
+        return jsonResponse({ mappings: captured.putRows });
+      }
+      if (url.includes('/api/symbol-mappings')) return jsonResponse(mappingsPayload);
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    void openSymbolMappingDialog(host);
+    await vi.waitFor(() => {
+      const btn = host.querySelector('[data-action="add"]') as HTMLButtonElement | null;
+      expect(btn).toBeTruthy();
+      expect(btn!.disabled).toBe(false);
+    });
+
+    host.querySelector('[data-action="add"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(captured.putRows?.some((r) => r.chartSymbol === 'MXF')).toBe(true);
+    });
+
+    const added = captured.putRows!.find((r) => r.chartSymbol === 'MXF');
+    expect(added).toBeDefined();
+    expect(added!.mode).toBe('auto');
+    expect(added!.orderSymbol).toBeNull();
+  });
 });
