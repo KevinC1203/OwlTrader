@@ -21,6 +21,8 @@ import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
+import { openBrokerProfilesDialog } from './brokerProfilesDialog';
+import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
 import {
@@ -164,6 +166,10 @@ async function renderLogin(): Promise<void> {
       : {};
     root.innerHTML = `
       <div class="owl-panel">
+        <div class="owl-card owl-login-banner">
+          <p class="owl-muted">連線與券商設定建議使用工具列 <strong>經紀商</strong> 對話框（MultiCharts 風格）。下方為進階 JSON 設定。</p>
+          <button type="button" class="oac-btn oac-btn--secondary" id="login-open-broker-profiles">開啟經紀商</button>
+        </div>
         <div class="owl-card">
           <h2>券商與帳號</h2>
           <div class="owl-grid">
@@ -261,6 +267,9 @@ async function renderLogin(): Promise<void> {
       accounts.accounts.push({ accountId: `acct-${accounts.accounts.length + 1}` });
       selectedAccountIndex = accounts.accounts.length - 1;
       void renderLogin();
+    });
+    document.getElementById('login-open-broker-profiles')?.addEventListener('click', () => {
+      void openBrokerProfilesDialog();
     });
     document.getElementById('fubon-mode')?.addEventListener('change', () => syncFubonLoginFieldVisibility());
     syncFubonLoginFieldVisibility();
@@ -1342,6 +1351,8 @@ async function bootstrap(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
   });
+  document.getElementById('btn-broker-profiles')?.addEventListener('click', () => void openBrokerProfilesDialog());
+  document.getElementById('btn-symbol-mapping')?.addEventListener('click', () => void openSymbolMappingDialog());
   document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
   document.getElementById('chart-account')?.addEventListener('change', () => {
     const value = (document.getElementById('chart-account') as HTMLSelectElement).value;
