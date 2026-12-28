@@ -30,7 +30,7 @@ public static class TaifexDailySalesRptParser
         var skippedInvalid = 0;
         var filter = string.IsNullOrWhiteSpace(productFilter) ? null : productFilter.Trim().ToUpperInvariant();
 
-        foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var rawLine in text.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
             var line = rawLine.Trim();
             if (line.Length == 0)

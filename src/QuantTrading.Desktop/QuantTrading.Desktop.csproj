@@ -7,6 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ChartsHostDir>$(MSBuildProjectDirectory)/charts-host/</ChartsHostDir>
+    <ChartsHostDistIndex>$(ChartsHostDir)dist/index.html</ChartsHostDistIndex>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,11 +21,42 @@
     <PackageReference Include="Microsoft.Web.WebView2" />
   </ItemGroup>
 
+  <!-- dist content is included dynamically after BuildChartsHost (static globs miss freshly built files). -->
   <ItemGroup>
-    <Content Include="charts-host\dist\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>charts-host\dist\%(RecursiveDir)%(Filename)%(Extension)</Link>
-    </Content>
+    <_ChartsHostInput Include="$(ChartsHostDir)src/**" />
+    <_ChartsHostInput Include="$(ChartsHostDir)index.html" />
+    <_ChartsHostInput Include="$(ChartsHostDir)package.json" />
+    <_ChartsHostInput Include="$(ChartsHostDir)package-lock.json" />
+    <_ChartsHostInput Include="$(ChartsHostDir)vite.config.*" />
+    <_ChartsHostInput Include="$(ChartsHostDir)tsconfig.json" />
   </ItemGroup>
+
+  <Target Name="BuildChartsHost"
+          BeforeTargets="AssignTargetPaths"
+          Condition="'$(SkipChartsHostBuild)' != 'true'"
+          Inputs="@(_ChartsHostInput)"
+          Outputs="$(ChartsHostDistIndex)">
+    <Message Importance="high" Text="Building charts-host (dist/index.html missing or older than sources)..." />
+    <Exec Condition="!Exists('$(ChartsHostDir)node_modules')"
+          Command="npm ci"
+          WorkingDirectory="$(ChartsHostDir)" />
+    <Exec Command="npm run build"
+          WorkingDirectory="$(ChartsHostDir)" />
+    <Error Condition="!Exists('$(ChartsHostDistIndex)')"
+           Text="charts-host build did not produce dist/index.html. From $(ChartsHostDir), run: npm ci &amp;&amp; npm run build. Set SkipChartsHostBuild=true to skip this step." />
+  </Target>
+
+  <Target Name="IncludeChartsHostDistContent"
+          AfterTargets="BuildChartsHost"
+          BeforeTargets="AssignTargetPaths"
+          Condition="'$(SkipChartsHostBuild)' != 'true'">
+    <ItemGroup Condition="Exists('$(ChartsHostDistIndex)')">
+      <_ChartsHostDistOutput Include="$(ChartsHostDir)dist/**" />
+      <Content Include="@(_ChartsHostDistOutput)">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Link>charts-host/dist/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </Content>
+    </ItemGroup>
+  </Target>
 
 </Project>

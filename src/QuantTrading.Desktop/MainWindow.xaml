@@ -3,5 +3,32 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="OwlTrader" Height="900" Width="1280" WindowState="Maximized">
-  <wv2:WebView2 x:Name="ChartWebView" />
+  <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+  </Window.Resources>
+  <Grid>
+    <wv2:WebView2 x:Name="ChartWebView" />
+    <Border x:Name="StartupErrorOverlay"
+            Background="#F3F4F6"
+            BorderBrush="#D1D5DB"
+            BorderThickness="0,0,0,1"
+            Padding="32"
+            Visibility="{Binding IsStartupErrorOverlayVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="960">
+          <TextBlock Text="{Binding StartupErrorTitle}"
+                     FontSize="22"
+                     FontWeight="SemiBold"
+                     Foreground="#B91C1C"
+                     Margin="0,0,0,12" />
+          <TextBlock Text="{Binding StartupErrorDetails}"
+                     FontFamily="Consolas, Courier New, monospace"
+                     FontSize="13"
+                     Foreground="#1F2937"
+                     TextWrapping="Wrap"
+                     LineHeight="20" />
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
 </Window>
