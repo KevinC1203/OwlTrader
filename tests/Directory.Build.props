@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <ItemGroup>
+    <!-- BCL AsyncEnumerable / ToAsyncEnumerable (.NET 9+); backport for net8.0 test stubs. -->
+    <PackageReference Include="System.Linq.AsyncEnumerable" />
+  </ItemGroup>
+</Project>

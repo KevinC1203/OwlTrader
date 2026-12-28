@@ -79,7 +79,7 @@ public sealed class BrokerSymbolCatalogSourceFilterTests
 
         public BrokerSymbolCatalogService Service { get; private set; } = null!;
 
-        public static async Task<LocalHarness> CreateAsync()
+        public static Task<LocalHarness> CreateAsync()
         {
             var repoRoot = FindRepoRoot();
             var root = Path.Combine(Path.GetTempPath(), "owl-search-" + Guid.NewGuid().ToString("N"));
@@ -101,7 +101,7 @@ public sealed class BrokerSymbolCatalogSourceFilterTests
                 () => false);
             marketData.LocalCatalog.UpsertTaifexFuture("TXFA6", "臺股期貨", "TXF", "202601");
             var service = new BrokerSymbolCatalogService(null, marketData: marketData);
-            return new LocalHarness { MarketData = marketData, Service = service };
+            return Task.FromResult(new LocalHarness { MarketData = marketData, Service = service });
         }
     }
 
