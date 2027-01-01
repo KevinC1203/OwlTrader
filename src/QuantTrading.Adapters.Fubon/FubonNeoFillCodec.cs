@@ -24,7 +24,7 @@ public static class FubonNeoFillCodec
         }
 
         var instrument = trackedInstrumentId ?? ResolveFutOptInstrument(data, specifications);
-        var orderId = trackedOrderId ?? ResolveFutOptOrderId(data);
+        var orderId = trackedOrderId ?? ResolveOrderId(data.userDef, data.orderNo);
         var qty = new Quantity(data.filledLot);
         var price = new Price((decimal)data.filledPrice);
         var eventTime = TryParseFillTimestamp(data.date, data.filledTime, clock);
@@ -69,25 +69,11 @@ public static class FubonNeoFillCodec
         return FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol!, data.expiryDate!, specifications);
     }
 
-    private static OrderId ResolveFutOptOrderId(FutOptFilledData data)
-    {
-        if (!string.IsNullOrWhiteSpace(data.userDef))
-        {
-            return new OrderId(data.userDef.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(data.orderNo))
-        {
-            return new OrderId($"broker:{data.orderNo.Trim()}");
-        }
-
-        throw new InvalidOperationException("Fubon fill is missing both userDef and orderNo.");
-    }
-
     public static Fill ToDomainFill(
         FilledData data,
         AccountId accountId,
-        Func<UtcNanoseconds> clock)
+        Func<UtcNanoseconds> clock,
+        OrderId? trackedOrderId = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (string.IsNullOrWhiteSpace(data.stockNo))
@@ -95,6 +81,7 @@ public static class FubonNeoFillCodec
             throw new InvalidOperationException("Fubon stock fill is missing stockNo.");
         }
 
+        var orderId = trackedOrderId ?? ResolveOrderId(data.userDef, data.orderNo);
         var qty = new Quantity(data.filledQty);
         var price = new Price((decimal)data.filledPrice);
         var eventTime = TryParseFillTimestamp(data.date, data.filledTime, clock);
@@ -103,7 +90,7 @@ public static class FubonNeoFillCodec
         return new Fill
         {
             FillId = new FillId(BuildStockDeduplicationKey(data)),
-            OrderId = new OrderId(data.userDef ?? string.Empty),
+            OrderId = orderId,
             InstrumentId = new InstrumentId(data.stockNo),
             Side = data.buySell == BsAction.Buy ? OrderSide.Buy : OrderSide.Sell,
             Quantity = qty,
@@ -114,6 +101,21 @@ public static class FubonNeoFillCodec
             ReceiveTimestamp = clock(),
             VenueExecutionId = data.filledNo,
         };
+    }
+
+    private static OrderId ResolveOrderId(string? userDef, string? orderNo)
+    {
+        if (!string.IsNullOrWhiteSpace(userDef))
+        {
+            return new OrderId(userDef.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(orderNo))
+        {
+            return new OrderId($"broker:{orderNo.Trim()}");
+        }
+
+        throw new InvalidOperationException("Fubon fill is missing both userDef and orderNo.");
     }
 
     public static string BuildDeduplicationKey(FutOptFilledData data) =>

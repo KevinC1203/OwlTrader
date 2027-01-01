@@ -249,7 +249,11 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
             foreach (var row in response.data)
             {
-                var orderId = _book.ResolveOrderId(row.userDef, row.orderNo)
+                var orderId = _book.ResolveOrderId(
+                        row.userDef,
+                        row.orderNo,
+                        FubonBrokerOrderChannel.FutOpt,
+                        binding.AccountId)
                     ?? new OrderId($"broker:{row.orderNo}");
                 var clientId = ResolveClientOrderId(orderId, row.userDef, row.orderNo);
                 _book.RememberFutOpt(orderId, clientId, binding.AccountId, row);
@@ -487,7 +491,11 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
             foreach (var row in response.data)
             {
-                var resolved = _book.ResolveOrderId(row.userDef, row.orderNo);
+                var resolved = _book.ResolveOrderId(
+                    row.userDef,
+                    row.orderNo,
+                    FubonBrokerOrderChannel.FutOpt,
+                    binding.AccountId);
                 var match = string.Equals(row.orderNo, orderId.Value, StringComparison.Ordinal)
                     || string.Equals(row.userDef, orderId.Value, StringComparison.Ordinal)
                     || resolved?.Value == orderId.Value;

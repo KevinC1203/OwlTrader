@@ -58,19 +58,36 @@ public sealed class FubonNeoIngressRouter
         return null;
     }
 
-    private AccountId? ResolveAccountId(
-        OrderId orderId,
-        ClientOrderId? clientOrderId,
+    private bool TryResolvePayloadAccount(
         string? branchNo,
         string? account,
-        string accountType)
+        string accountType,
+        out AccountId? payloadAccountId)
     {
+        payloadAccountId = null;
         if (_catalog is not null
             && _clientId is not null
             && !string.IsNullOrWhiteSpace(branchNo)
             && !string.IsNullOrWhiteSpace(account))
         {
-            return ResolveAccountIdForPayload(branchNo, account, accountType);
+            payloadAccountId = ResolveAccountIdForPayload(branchNo, account, accountType);
+            return payloadAccountId is not null;
+        }
+
+        return true;
+    }
+
+    private AccountId? ResolveAccountId(
+        OrderId orderId,
+        ClientOrderId? clientOrderId,
+        AccountId? payloadAccountId,
+        string? branchNo,
+        string? account,
+        string accountType)
+    {
+        if (payloadAccountId.HasValue)
+        {
+            return payloadAccountId;
         }
 
         return _book.ResolveAccountId(orderId)
@@ -81,13 +98,18 @@ public sealed class FubonNeoIngressRouter
     public void HandleFutOptOrderResult(FutOptOrderResult result, bool isChanged)
     {
         ArgumentNullException.ThrowIfNull(result);
-        if (_book.ResolveOrderId(result.userDef, result.orderNo) is not { } orderId)
+        if (!TryResolvePayloadAccount(result.branchNo, result.account, "futopt", out var payloadAccountId))
+        {
+            return;
+        }
+
+        if (_book.ResolveOrderId(result.userDef, result.orderNo, FubonBrokerOrderChannel.FutOpt, payloadAccountId) is not { } orderId)
         {
             return;
         }
 
         var clientOrderId = ResolveClientOrderId(orderId, result.userDef, result.orderNo);
-        var accountId = ResolveAccountId(orderId, clientOrderId, result.branchNo, result.account, "futopt");
+        var accountId = ResolveAccountId(orderId, clientOrderId, payloadAccountId, result.branchNo, result.account, "futopt");
         if (accountId is null)
         {
             return;
@@ -107,13 +129,18 @@ public sealed class FubonNeoIngressRouter
     public void HandleStockOrderResult(OrderResult result, bool isChanged)
     {
         ArgumentNullException.ThrowIfNull(result);
-        if (_book.ResolveOrderId(result.userDef, result.orderNo) is not { } orderId)
+        if (!TryResolvePayloadAccount(result.branchNo, result.account, "stock", out var payloadAccountId))
+        {
+            return;
+        }
+
+        if (_book.ResolveOrderId(result.userDef, result.orderNo, FubonBrokerOrderChannel.Stock, payloadAccountId) is not { } orderId)
         {
             return;
         }
 
         var clientOrderId = ResolveClientOrderId(orderId, result.userDef, result.orderNo);
-        var accountId = ResolveAccountId(orderId, clientOrderId, result.branchNo, result.account, "stock");
+        var accountId = ResolveAccountId(orderId, clientOrderId, payloadAccountId, result.branchNo, result.account, "stock");
         if (accountId is null)
         {
             return;
@@ -133,13 +160,18 @@ public sealed class FubonNeoIngressRouter
     public void HandleFutOptFill(FutOptFilledData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        if (_book.ResolveOrderId(data.userDef, data.orderNo) is not { } orderId)
+        if (!TryResolvePayloadAccount(data.branchNo, data.account, "futopt", out var payloadAccountId))
+        {
+            return;
+        }
+
+        if (_book.ResolveOrderId(data.userDef, data.orderNo, FubonBrokerOrderChannel.FutOpt, payloadAccountId) is not { } orderId)
         {
             return;
         }
 
         var clientOrderId = TryResolveClientOrderId(orderId, data.userDef);
-        var accountId = ResolveAccountId(orderId, clientOrderId, data.branchNo, data.account, "futopt");
+        var accountId = ResolveAccountId(orderId, clientOrderId, payloadAccountId, data.branchNo, data.account, "futopt");
         if (accountId is null)
         {
             return;
@@ -174,19 +206,24 @@ public sealed class FubonNeoIngressRouter
     public void HandleStockFill(FilledData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        if (_book.ResolveOrderId(data.userDef, data.orderNo) is not { } orderId)
+        if (!TryResolvePayloadAccount(data.branchNo, data.account, "stock", out var payloadAccountId))
+        {
+            return;
+        }
+
+        if (_book.ResolveOrderId(data.userDef, data.orderNo, FubonBrokerOrderChannel.Stock, payloadAccountId) is not { } orderId)
         {
             return;
         }
 
         var clientOrderId = TryResolveClientOrderId(orderId, data.userDef);
-        var accountId = ResolveAccountId(orderId, clientOrderId, data.branchNo, data.account, "stock");
+        var accountId = ResolveAccountId(orderId, clientOrderId, payloadAccountId, data.branchNo, data.account, "stock");
         if (accountId is null)
         {
             return;
         }
 
-        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId.Value, _clock) with { OrderId = orderId };
+        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId.Value, _clock, trackedOrderId: orderId);
         var key = FubonNeoFillCodec.BuildStockDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
     }

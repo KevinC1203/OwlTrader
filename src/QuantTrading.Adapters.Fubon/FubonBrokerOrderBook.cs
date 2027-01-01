@@ -21,48 +21,33 @@ public sealed class FubonBrokerOrderHandle
 /// <summary>Maps core <see cref="OrderId"/> to broker order handles for cancel/modify/query.</summary>
 public class FubonBrokerOrderBook
 {
+    private readonly record struct VenueOrderKey(
+        FubonBrokerOrderChannel Channel,
+        AccountId AccountId,
+        string VenueOrderId);
+
     private readonly object _gate = new();
     private readonly Dictionary<OrderId, FubonBrokerOrderHandle> _byOrderId = new();
     private readonly Dictionary<ClientOrderId, OrderId> _byClientOrderId = new();
     private readonly Dictionary<OrderId, ClientOrderId> _clientOrderIdByOrderId = new();
-    private readonly Dictionary<string, OrderId> _byVenueOrderId = new(StringComparer.Ordinal);
+    private readonly Dictionary<VenueOrderKey, OrderId> _byVenueOrderId = new();
     private readonly Dictionary<OrderId, InstrumentId> _instrumentByOrderId = new();
     private readonly Dictionary<ClientOrderId, AccountId> _accountByClientOrderId = new();
     private readonly Dictionary<OrderId, AccountId> _accountByOrderId = new();
 
-    public void RememberFutOpt(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FutOptOrderResult result)
-    {
+    public void RememberFutOpt(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FutOptOrderResult result) =>
         Remember(orderId, clientOrderId, accountId, new FubonBrokerOrderHandle
         {
             Channel = FubonBrokerOrderChannel.FutOpt,
             FutOpt = result,
         });
 
-        if (!string.IsNullOrWhiteSpace(result?.orderNo))
-        {
-            lock (_gate)
-            {
-                _byVenueOrderId[result.orderNo.Trim()] = orderId;
-            }
-        }
-    }
-
-    public void RememberStock(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, OrderResult result)
-    {
+    public void RememberStock(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, OrderResult result) =>
         Remember(orderId, clientOrderId, accountId, new FubonBrokerOrderHandle
         {
             Channel = FubonBrokerOrderChannel.Stock,
             Stock = result,
         });
-
-        if (!string.IsNullOrWhiteSpace(result?.orderNo))
-        {
-            lock (_gate)
-            {
-                _byVenueOrderId[result.orderNo.Trim()] = orderId;
-            }
-        }
-    }
 
     public void RememberPendingOrder(OrderId orderId, ClientOrderId clientOrderId) =>
         RememberPendingOrder(orderId, clientOrderId, instrumentId: null);
@@ -82,6 +67,11 @@ public class FubonBrokerOrderBook
 
     public void Remember(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FubonBrokerOrderHandle handle)
     {
+        ArgumentNullException.ThrowIfNull(handle);
+        var venueOrderId = handle.Channel == FubonBrokerOrderChannel.Stock
+            ? handle.Stock?.orderNo
+            : handle.FutOpt?.orderNo;
+
         lock (_gate)
         {
             _byOrderId[orderId] = handle;
@@ -89,6 +79,10 @@ public class FubonBrokerOrderBook
             _clientOrderIdByOrderId[orderId] = clientOrderId;
             _accountByClientOrderId[clientOrderId] = accountId;
             _accountByOrderId[orderId] = accountId;
+            if (!string.IsNullOrWhiteSpace(venueOrderId))
+            {
+                _byVenueOrderId[new VenueOrderKey(handle.Channel, accountId, venueOrderId.Trim())] = orderId;
+            }
         }
     }
 
@@ -123,20 +117,51 @@ public class FubonBrokerOrderBook
         }
     }
 
-    public OrderId? ResolveOrderIdByVenueOrderId(string? venueOrderId)
+    public OrderId? ResolveOrderIdByVenueOrderId(
+        FubonBrokerOrderChannel channel,
+        AccountId? accountId,
+        string? venueOrderId)
     {
         if (string.IsNullOrWhiteSpace(venueOrderId))
         {
             return null;
         }
 
+        var normalized = venueOrderId.Trim();
         lock (_gate)
         {
-            return _byVenueOrderId.TryGetValue(venueOrderId.Trim(), out var id) ? id : null;
+            if (accountId.HasValue)
+            {
+                return _byVenueOrderId.TryGetValue(
+                    new VenueOrderKey(channel, accountId.Value, normalized),
+                    out var exact)
+                    ? exact
+                    : null;
+            }
+
+            OrderId? match = null;
+            foreach (var (key, id) in _byVenueOrderId)
+            {
+                if (key.Channel == channel && string.Equals(key.VenueOrderId, normalized, StringComparison.Ordinal))
+                {
+                    if (match.HasValue && match.Value != id)
+                    {
+                        return null;
+                    }
+
+                    match = id;
+                }
+            }
+
+            return match;
         }
     }
 
-    public OrderId? ResolveOrderId(string? userDef, string? venueOrderId)
+    public OrderId? ResolveOrderId(
+        string? userDef,
+        string? venueOrderId,
+        FubonBrokerOrderChannel channel,
+        AccountId? accountId = null)
     {
         if (!string.IsNullOrWhiteSpace(userDef))
         {
@@ -147,7 +172,7 @@ public class FubonBrokerOrderBook
             }
         }
 
-        return ResolveOrderIdByVenueOrderId(venueOrderId);
+        return ResolveOrderIdByVenueOrderId(channel, accountId, venueOrderId);
     }
 
     public InstrumentId? ResolveInstrumentId(OrderId orderId)

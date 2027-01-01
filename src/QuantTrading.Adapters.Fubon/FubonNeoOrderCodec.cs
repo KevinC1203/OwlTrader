@@ -43,10 +43,12 @@ public static class FubonNeoOrderCodec
             }
 
             var secondLeg = order.SecondLeg!;
-            if (secondLeg.Side is OrderSide.Unknown || secondLeg.Side == order.Side)
+            if (order.Side is OrderSide.Unknown
+                || secondLeg.Side is OrderSide.Unknown
+                || secondLeg.Side == order.Side)
             {
                 throw new InvalidOperationException(
-                    "Calendar spread second leg side must be specified and oppose leg 1 side.");
+                    "Calendar spread orders require explicit opposing leg sides (Buy/Sell).");
             }
 
             if (!CalendarSpreadSymbol.TryValidateLegOrder(
@@ -174,9 +176,30 @@ public static class FubonNeoOrderCodec
         }
 
         var trimmed = orderSymbol.Trim();
-        return trimmed.All(char.IsAsciiLetter)
-            ? TaifexBrokerContractCodec.FormatMarketDataSymbol(trimmed, expiryYyyyMm)
-            : trimmed;
+        return IsContractSymbolForExpiry(trimmed, expiryYyyyMm)
+            ? trimmed
+            : TaifexBrokerContractCodec.FormatMarketDataSymbol(trimmed, expiryYyyyMm);
+    }
+
+    private static bool IsContractSymbolForExpiry(string symbol, string expiryYyyyMm)
+    {
+        if (symbol.Length > 6 && symbol.EndsWith(expiryYyyyMm, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (symbol.Length >= 5
+            && expiryYyyyMm.Length == 6
+            && int.TryParse(expiryYyyyMm.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var month)
+            && month is >= 1 and <= 12)
+        {
+            var expectedMonthLetter = (char)('A' + month - 1);
+            var expectedYearDigit = expiryYyyyMm[3];
+            return char.ToUpperInvariant(symbol[^2]) == expectedMonthLetter
+                && symbol[^1] == expectedYearDigit;
+        }
+
+        return false;
     }
 
     private static InstrumentId ResolveSpreadSessionInstrument(

@@ -265,7 +265,9 @@ public sealed class FubonNeoSpreadOrderCodecTests
 
         Assert.Single(events);
         Assert.Equal(futAcct.AccountId, book.ResolveAccountId(spreadOrderId));
-        Assert.Equal(spreadOrderId, book.ResolveOrderIdByVenueOrderId("VORD-SP-1"));
+        Assert.Equal(
+            spreadOrderId,
+            book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.FutOpt, futAcct.AccountId, "VORD-SP-1"));
 
         // 1) Fill callback carrying ClientOrderId (userDef) + leg-2 fields + negative fill price.
         var negativeFillData = CreateSpreadFill(
@@ -308,6 +310,176 @@ public sealed class FubonNeoSpreadOrderCodecTests
             specs);
         Assert.Equal("TX-202607/202608", standaloneFill.InstrumentId.Value);
         Assert.Equal(-12m, standaloneFill.Price.Value);
+    }
+
+    [Fact]
+    public void REQ014_AC03_VenueOrderIdCorrelation_IsolatesAcrossChannelsAndMultipleAccounts_WhenUserDefAbsent()
+    {
+        var clientId = new BrokerClientId("fubon-1");
+        var futAcct1 = new TradingAccountBinding
+        {
+            AccountId = new AccountId("fubon-1-fut-1"),
+            DisplayName = "Fubon Futures 1",
+            ExecutionClientId = clientId,
+            DataClientId = clientId,
+            FubonBranchNo = "F002000",
+            FubonAccountNumber = "1111111",
+            FubonAccountType = "futopt",
+        };
+        var futAcct2 = new TradingAccountBinding
+        {
+            AccountId = new AccountId("fubon-1-fut-2"),
+            DisplayName = "Fubon Futures 2",
+            ExecutionClientId = clientId,
+            DataClientId = clientId,
+            FubonBranchNo = "F002000",
+            FubonAccountNumber = "2222222",
+            FubonAccountType = "futopt",
+        };
+        var stockAcct = new TradingAccountBinding
+        {
+            AccountId = new AccountId("fubon-1-stk-1"),
+            DisplayName = "Fubon Stock 1",
+            ExecutionClientId = clientId,
+            DataClientId = clientId,
+            FubonBranchNo = "9809",
+            FubonAccountNumber = "3333333",
+            FubonAccountType = "stock",
+        };
+
+        var catalog = new FakeAccountBindingCatalog([futAcct1, futAcct2, stockAcct]);
+        var specs = TaifexInstrumentSpecificationSource.LoadFromFile(InstrumentsPath);
+        var events = new List<IExecutionIngressEvent>();
+        var book = new FubonNeoOrderResultBook();
+        var publisher = new FubonIngressPublisher(events.Add);
+        var router = new FubonNeoIngressRouter(
+            publisher,
+            book,
+            _ => OrderStatus.Submitted,
+            () => new UtcNanoseconds(1_000),
+            events.Add,
+            specifications: specs,
+            catalog: catalog,
+            clientId: clientId);
+
+        const string sharedOrderNo = "SAME-001";
+        var futOrder1 = new OrderId("ord-fut-acct1");
+        var futOrder2 = new OrderId("ord-fut-acct2");
+        var stockOrder = new OrderId("ord-stk-acct1");
+
+        var spread1 = new InstrumentId("TXF202607/202608");
+        var spread2 = new InstrumentId("MXF202607/202608");
+
+        book.RememberPendingOrder(futOrder1, new ClientOrderId("FUTA1"), spread1);
+        book.RememberPendingOrder(futOrder2, new ClientOrderId("FUTA2"), spread2);
+        book.RememberPendingOrder(stockOrder, new ClientOrderId("STKA1"), new InstrumentId("2330"));
+
+        router.HandleFutOptOrderResult(
+            CreateSpreadOrderResult("F002000", "1111111", sharedOrderNo, "FUTA1", status: 10, price: -10d),
+            isChanged: false);
+        router.HandleFutOptOrderResult(
+            CreateSpreadOrderResult("F002000", "2222222", sharedOrderNo, "FUTA2", status: 10, price: -20d),
+            isChanged: false);
+        router.HandleStockOrderResult(
+            CreateStockOrderResult("9809", "3333333", sharedOrderNo, "STKA1", status: 10),
+            isChanged: false);
+
+        // Ambiguous accountless lookup across two FutOpt accounts sharing orderNo must return null.
+        Assert.Null(book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.FutOpt, null, sharedOrderNo));
+        Assert.Equal(futOrder1, book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.FutOpt, futAcct1.AccountId, sharedOrderNo));
+        Assert.Equal(futOrder2, book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.FutOpt, futAcct2.AccountId, sharedOrderNo));
+        Assert.Equal(stockOrder, book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.Stock, stockAcct.AccountId, sharedOrderNo));
+        Assert.Null(book.ResolveOrderIdByVenueOrderId(FubonBrokerOrderChannel.Stock, futAcct1.AccountId, sharedOrderNo));
+
+        events.Clear();
+
+        // Fill without userDef for FutOpt Account 2 must route strictly to futOrder2 / spread2.
+        router.HandleFutOptFill(CreateSpreadFill("F002000", "2222222", sharedOrderNo, "F2", userDef: null, filledPrice: -20d));
+        var fill2 = Assert.IsType<BrokerFillReceivedIngress>(Assert.Single(events));
+        Assert.Equal(futOrder2, fill2.Fill.OrderId);
+        Assert.Equal(spread2, fill2.Fill.InstrumentId);
+
+        // Fill without userDef for Stock Account must route strictly to stockOrder (never futOrder1/2).
+        router.HandleStockFill(CreateStockFill("9809", "3333333", sharedOrderNo, "SF1", userDef: null));
+        Assert.Equal(2, events.Count);
+        var stockFill = Assert.IsType<BrokerFillReceivedIngress>(events[1]);
+        Assert.Equal(stockOrder, stockFill.Fill.OrderId);
+        Assert.Equal("2330", stockFill.Fill.InstrumentId.Value);
+
+        // Fill without userDef from an unknown account sharing orderNo must be ignored.
+        router.HandleFutOptFill(CreateSpreadFill("F002000", "9999999", sharedOrderNo, "F-UNK", userDef: null, filledPrice: -5d));
+        Assert.Equal(2, events.Count);
+    }
+
+    [Theory]
+    [InlineData(OrderSide.Unknown, OrderSide.Sell)]
+    [InlineData(OrderSide.Unknown, OrderSide.Buy)]
+    [InlineData(OrderSide.Buy, OrderSide.Unknown)]
+    [InlineData(OrderSide.Sell, OrderSide.Unknown)]
+    [InlineData(OrderSide.Buy, OrderSide.Buy)]
+    [InlineData(OrderSide.Sell, OrderSide.Sell)]
+    public void REQ014_AC03_ToFutOptOrder_RejectsUnknownOrSameSideSpreadLegs(OrderSide leg1Side, OrderSide leg2Side)
+    {
+        var stubFutOpt = CreateStubFutOpt();
+        var specs = new PrefixBrokerSymbolSpecs("TXF");
+        var order = CreateSpreadDomainOrder(
+            "TXF202607/202608",
+            "TXF202607",
+            leg1Side,
+            "TXF202608",
+            leg2Side,
+            limitPrice: -5m,
+            tif: DomainTimeInForce.ImmediateOrCancel);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            FubonNeoOrderCodec.ToFutOptOrder(order, stubFutOpt, specs, DayClock, allowCalendarSpreadOrders: true));
+    }
+
+    [Theory]
+    [InlineData("E4F", "E4FG6", "E4FH6")]
+    [InlineData("F1F", "F1FG6", "F1FH6")]
+    [InlineData("G2F", "G2FG6", "G2FH6")]
+    public void REQ014_AC03_ToFutOptOrder_FormatsAlphanumericTaifexProductPrefixes(
+        string prefix,
+        string expectedNear,
+        string expectedFar)
+    {
+        var stubFutOpt = CreateStubFutOpt();
+        var specs = new PrefixBrokerSymbolSpecs(prefix);
+        var order = CreateSpreadDomainOrder(
+            $"{prefix}202607/202608",
+            $"{prefix}202607",
+            OrderSide.Buy,
+            $"{prefix}202608",
+            OrderSide.Sell,
+            limitPrice: -3m,
+            tif: DomainTimeInForce.Day);
+
+        var result = FubonNeoOrderCodec.ToFutOptOrder(
+            order,
+            stubFutOpt,
+            specs,
+            DayClock,
+            allowCalendarSpreadOrders: true);
+
+        Assert.Equal(expectedNear, result.symbol);
+        Assert.Equal(expectedFar, result.symbol2);
+
+        // Already-formatted contract symbols with alphanumeric prefixes must also remain intact.
+        var perLegSpecs = new PerLegBrokerSymbolSpecs(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [$"{prefix}202607"] = expectedNear,
+            [$"{prefix}202608"] = expectedFar,
+        });
+        var perLegResult = FubonNeoOrderCodec.ToFutOptOrder(
+            order,
+            stubFutOpt,
+            perLegSpecs,
+            DayClock,
+            allowCalendarSpreadOrders: true);
+
+        Assert.Equal(expectedNear, perLegResult.symbol);
+        Assert.Equal(expectedFar, perLegResult.symbol2);
     }
 
     [Fact]
@@ -496,6 +668,66 @@ public sealed class FubonNeoSpreadOrderCodecTests
             strikePriceLeg2: null,
             callPutLeg2: null,
             buySellLeg2: BsAction.Sell,
+            userDef: userDef);
+
+    private static OrderResult CreateStockOrderResult(
+        string branchNo,
+        string account,
+        string orderNo,
+        string? userDef,
+        int status) =>
+        new(
+            functionType: 0,
+            date: "2026/07/10",
+            seqNo: "1",
+            branchNo: branchNo,
+            account: account,
+            orderNo: orderNo,
+            assetType: 0,
+            market: "TAIEX",
+            marketType: MarketType.Common,
+            stockNo: "2330",
+            buySell: BsAction.Buy,
+            priceType: PriceType.Limit,
+            price: 1000,
+            quantity: 1000,
+            timeInForce: FubonNeo.Sdk.TimeInForce.Rod,
+            orderType: FubonNeo.Sdk.OrderType.Stock,
+            isPreOrder: false,
+            status: status,
+            afterPriceType: PriceType.Limit,
+            afterPrice: 1000,
+            unit: 1000,
+            afterQty: 1000,
+            filledQty: 0,
+            filledMoney: 0,
+            beforeQty: 1000,
+            beforePrice: 1000,
+            userDef: userDef,
+            lastTime: "09:00:00",
+            errorMessage: null,
+            details: null);
+
+    private static FilledData CreateStockFill(
+        string branchNo,
+        string account,
+        string orderNo,
+        string filledNo,
+        string? userDef) =>
+        new(
+            date: "2026/07/10",
+            branchNo: branchNo,
+            account: account,
+            orderNo: orderNo,
+            seqNo: "1",
+            stockNo: "2330",
+            buySell: BsAction.Buy,
+            filledNo: filledNo,
+            filledAvgPrice: 1000,
+            filledQty: 1000,
+            filledPrice: 1000,
+            orderType: FubonNeo.Sdk.OrderType.Stock,
+            filledTime: "09:01:02",
             userDef: userDef);
 
     private sealed class PerLegBrokerSymbolSpecs : IInstrumentSpecificationSource
