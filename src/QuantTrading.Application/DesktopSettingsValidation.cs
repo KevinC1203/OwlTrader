@@ -28,8 +28,8 @@ public static class DesktopSettingsValidation
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var root = doc.RootElement;
         RequireNonEmptyString(root, "barTimestampConvention");
-        RequirePositiveNumber(root, "marketDataMaxStalenessSeconds");
-        RequirePositiveNumber(root, "coreQueueLatencyWarnMs");
+        OptionalPositiveNumber(root, "marketDataMaxStalenessSeconds");
+        OptionalPositiveNumber(root, "coreQueueLatencyWarnMs");
     }
 
     public static void ValidateCatalogFile(string path)
@@ -71,11 +71,12 @@ public static class DesktopSettingsValidation
         string riskLimitsPath,
         string runtimePath,
         string catalogPath,
-        string reconciliationPath)
+        string reconciliationPath,
+        bool requireVerifiedForLive = true)
     {
         var errors = new List<string>();
         Try(errors, () => ValidateBrokersAndAccounts(brokersJsonPath, accountsJsonPath));
-        errors.AddRange(ValidateInstrumentsFile(instrumentsPath, requireVerifiedForLive: true));
+        errors.AddRange(ValidateInstrumentsFile(instrumentsPath, requireVerifiedForLive));
         Try(errors, () => ValidateRiskLimitsFile(riskLimitsPath));
         Try(errors, () => ValidateRuntimeFile(runtimePath));
         Try(errors, () => ValidateCatalogFile(catalogPath));
@@ -110,6 +111,19 @@ public static class DesktopSettingsValidation
             || !prop.TryGetDecimal(out var value) || value <= 0)
         {
             throw new InvalidDataException($"Required positive number '{name}' is missing or invalid.");
+        }
+    }
+
+    private static void OptionalPositiveNumber(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDecimal(out var value) || value <= 0)
+        {
+            throw new InvalidDataException($"Optional positive number '{name}' is invalid.");
         }
     }
 }

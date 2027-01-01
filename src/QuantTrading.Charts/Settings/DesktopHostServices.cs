@@ -21,4 +21,8 @@ public sealed class DesktopHostServices
     public DesktopRiskAlertService? RiskAlerts { get; init; }
 
     public IBrokerSymbolSpecProvider? BrokerSymbolSpec { get; init; }
+
+    public BrokerProfileService? BrokerProfiles { get; init; }
+
+    public SymbolMappingStore? SymbolMappings { get; init; }
 }

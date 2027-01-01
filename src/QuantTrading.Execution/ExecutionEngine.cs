@@ -73,22 +73,23 @@ public sealed class ExecutionEngine : IExecutionEngine
 
         if (!TryValidateAccountRouting(request, out var routeReason))
         {
-            var deniedRoute = CreateInitializedOrder(request, now);
+            var deniedRoute = CreateInitializedOrder(request, now) with { RejectReason = routeReason };
             ApplyTransition(deniedRoute, OrderStimulus.LocalValidationFailed, now, routeReason);
             return;
         }
 
         if (!AccountAssetRoutingValidator.TryValidate(request, _accountCatalog, out var assetReason))
         {
-            var deniedAsset = CreateInitializedOrder(request, now);
+            var deniedAsset = CreateInitializedOrder(request, now) with { RejectReason = assetReason };
             ApplyTransition(deniedAsset, OrderStimulus.LocalValidationFailed, now, assetReason);
             return;
         }
 
         if (!EquityOrderShapeValidator.TryValidate(request, out var equityCode, out var equityReason))
         {
-            var deniedEquity = CreateInitializedOrder(request, now);
-            ApplyTransition(deniedEquity, OrderStimulus.LocalValidationFailed, now, $"{equityCode}:{equityReason}");
+            var fullEquityReason = $"{equityCode}:{equityReason}";
+            var deniedEquity = CreateInitializedOrder(request, now) with { RejectReason = fullEquityReason };
+            ApplyTransition(deniedEquity, OrderStimulus.LocalValidationFailed, now, fullEquityReason);
             return;
         }
 
@@ -100,7 +101,7 @@ public sealed class ExecutionEngine : IExecutionEngine
                 _sessionKind(),
                 _requireVerifiedProducts))
         {
-            var denied = CreateInitializedOrder(request, now);
+            var denied = CreateInitializedOrder(request, now) with { RejectReason = preReason };
             ApplyTransition(denied, OrderStimulus.LocalValidationFailed, now, preReason);
             return;
         }

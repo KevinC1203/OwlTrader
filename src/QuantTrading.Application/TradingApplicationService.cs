@@ -88,6 +88,14 @@ public sealed class TradingApplicationService : ITradingApplicationService
     public async Task StartMultiBrokerAsync(
         MultiBrokerApplicationPaths paths,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
+        CancellationToken cancellationToken) =>
+        await StartMultiBrokerAsync(paths, fubonConnections, connectAllBrokers: true, cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task StartMultiBrokerAsync(
+        MultiBrokerApplicationPaths paths,
+        IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
+        bool connectAllBrokers,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(paths);
@@ -116,7 +124,18 @@ public sealed class TradingApplicationService : ITradingApplicationService
             holder.PostMarket,
             fubonConnections,
             marginCheckEnabled: paths.MarginCheckEnabled,
-            runtimeLogs: RuntimeLogs);
+            runtimeLogs: RuntimeLogs,
+            onFubonConnected: (clientId, displayName, discovered) =>
+            {
+                FubonNeoAccountsSynchronizer.SyncDiscoveredAccounts(
+                    paths.BrokersJsonPath,
+                    paths.AccountsJsonPath,
+                    clientId,
+                    displayName,
+                    discovered);
+                var reloaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
+                _accountCatalog?.ReplaceBindingsForClient(clientId, reloaded.Accounts.Where(a => a.ExecutionClientId == clientId || a.DataClientId == clientId).ToList());
+            });
 
         holder.Kernel = components.Runtime.Kernel;
         _live = components.Runtime;
@@ -131,7 +150,49 @@ public sealed class TradingApplicationService : ITradingApplicationService
         _positionQuery = components.Registry.CreateCompositePositionQuery(components.Catalog);
         _requireAccountIdOnOrders = true;
         await _live.Kernel.StartAsync(cancellationToken).ConfigureAwait(false);
-        await components.Registry.ConnectAllAsync(cancellationToken).ConfigureAwait(false);
+        if (connectAllBrokers)
+        {
+            await components.Registry.ConnectAllAsync(cancellationToken).ConfigureAwait(false);
+            await CompleteStartupReconciliationAsync(paths, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            _live.EnableTradingAfterReconcile();
+        }
+    }
+
+    public Task ConnectBrokerClientAsync(BrokerClientId clientId, CancellationToken cancellationToken)
+    {
+        var registry = _brokerRegistry
+            ?? throw new InvalidOperationException("Multi-broker runtime is not active.");
+        return registry.ConnectClientAsync(clientId, cancellationToken);
+    }
+
+    public Task DisconnectBrokerClientAsync(BrokerClientId clientId, CancellationToken cancellationToken)
+    {
+        var registry = _brokerRegistry
+            ?? throw new InvalidOperationException("Multi-broker runtime is not active.");
+        return registry.DisconnectClientAsync(clientId, cancellationToken);
+    }
+
+    public BrokerClientId? TryGetExecutionClientId(AccountId accountId)
+    {
+        if (_brokerAccountCatalog?.TryResolve(accountId, out var binding) == true)
+        {
+            return binding.ExecutionClientId;
+        }
+
+        return null;
+    }
+
+    private async Task CompleteStartupReconciliationAsync(
+        MultiBrokerApplicationPaths paths,
+        CancellationToken cancellationToken)
+    {
+        if (_live is null)
+        {
+            return;
+        }
 
         if (paths.RequireBrokerReconciliation)
         {
@@ -171,6 +232,13 @@ public sealed class TradingApplicationService : ITradingApplicationService
     public Task StartLocalLiveAsync(
         MultiBrokerApplicationPaths paths,
         Func<string, string, string?> readSecret,
+        CancellationToken cancellationToken) =>
+        StartLocalLiveAsync(paths, readSecret, connectAllBrokers: true, cancellationToken);
+
+    public Task StartLocalLiveAsync(
+        MultiBrokerApplicationPaths paths,
+        Func<string, string, string?> readSecret,
+        bool connectAllBrokers,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(paths);
@@ -179,12 +247,15 @@ public sealed class TradingApplicationService : ITradingApplicationService
             paths.BrokersJsonPath,
             paths.AccountsJsonPath,
             readSecret);
-        return StartMultiBrokerAsync(paths, connections, cancellationToken);
+        return StartMultiBrokerAsync(paths, connections, connectAllBrokers, cancellationToken);
     }
 
-    public Task TestLocalFubonConnectionAsync(
+    public Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>> TestLocalFubonConnectionAsync(
         string brokersJsonPath,
+        string accountsJsonPath,
         string connectionRef,
+        BrokerClientId clientId,
+        string displayName,
         Func<string, string, string?> readSecret,
         CancellationToken cancellationToken)
     {
@@ -192,10 +263,16 @@ public sealed class TradingApplicationService : ITradingApplicationService
             brokersJsonPath,
             connectionRef,
             readSecret);
-        return TestFubonConnectionAsync(options, cancellationToken);
+        return TestFubonConnectionAsync(brokersJsonPath, accountsJsonPath, clientId, displayName, options, cancellationToken);
     }
 
-    public Task TestFubonConnectionAsync(FubonNeoConnectionOptions options, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>> TestFubonConnectionAsync(
+        string brokersJsonPath,
+        string accountsJsonPath,
+        BrokerClientId clientId,
+        string displayName,
+        FubonNeoConnectionOptions options,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.ValidateOrThrow();
@@ -205,7 +282,14 @@ public sealed class TradingApplicationService : ITradingApplicationService
                 cancellationToken.ThrowIfCancellationRequested();
                 using var session = new FubonNeoSession(options);
                 session.Connect();
+                var discovered = session.DiscoveredAccounts;
                 session.Disconnect();
+                return FubonNeoAccountsSynchronizer.SyncDiscoveredAccounts(
+                    brokersJsonPath,
+                    accountsJsonPath,
+                    clientId,
+                    displayName,
+                    discovered);
             },
             cancellationToken);
     }

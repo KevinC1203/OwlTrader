@@ -16,7 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
-  <PackageReference Include="FubonNeo" />
+    <InternalsVisibleTo Include="QuantTrading.Adapters.Fubon.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FubonNeo" />
   </ItemGroup>
 
 </Project>

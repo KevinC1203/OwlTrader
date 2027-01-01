@@ -24,11 +24,7 @@ public sealed class DesktopFubonCredentialAssemblerTests
                       "adapter": "fubon-neo",
                       "connectionRef": "local-fubon",
                       "fubonAccount": {
-                        "loginMode": "apiKey",
-                        "branchNo": "001",
-                        "accountNumber": "123",
-                        "accountName": "Test",
-                        "accountType": "F"
+                        "loginMode": "apiKey"
                       }
                     }
                   ]

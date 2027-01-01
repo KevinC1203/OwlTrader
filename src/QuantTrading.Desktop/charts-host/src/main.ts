@@ -21,6 +21,9 @@ import { mountChartTradingUi, type ChartTradingUiHandle } from './chartTradingUi
 import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
+import { openBrokerProfilesDialog } from './brokerProfilesDialog';
+import { formatAccountSelectorLabel, type RuntimeAccountItem } from './accountSelectorLabel';
+import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
 import {
@@ -164,6 +167,10 @@ async function renderLogin(): Promise<void> {
       : {};
     root.innerHTML = `
       <div class="owl-panel">
+        <div class="owl-card owl-login-banner">
+          <p class="owl-muted">連線與券商設定建議使用工具列 <strong>經紀商</strong> 對話框（MultiCharts 風格）。下方為進階 JSON 設定。</p>
+          <button type="button" class="oac-btn oac-btn--secondary" id="login-open-broker-profiles">開啟經紀商</button>
+        </div>
         <div class="owl-card">
           <h2>券商與帳號</h2>
           <div class="owl-grid">
@@ -213,10 +220,6 @@ async function renderLogin(): Promise<void> {
                 <option value="apiKey" ${fubonLoginMode === 'apiKey' ? 'selected' : ''}>API Key 登入</option>
               </select>
             </label>
-            ${field('BranchNo', 'fubon-branchNo', fubon.branchNo)}
-            ${field('AccountNumber', 'fubon-accountNumber', fubon.accountNumber)}
-            ${field('AccountName', 'fubon-accountName', fubon.accountName)}
-            ${field('AccountType', 'fubon-accountType', fubon.accountType)}
             ${field('帳號', 'fubon-userId', '')}
             <div id="fubon-row-password" class="${fubonLoginMode === 'apiKey' ? 'owl-hidden' : ''}">${field('密碼', 'fubon-password', '', 'password')}</div>
             <div id="fubon-row-apiKey" class="${fubonLoginMode === 'password' ? 'owl-hidden' : ''}">${field('API Key', 'fubon-apiKey', '', 'password')}</div>
@@ -261,6 +264,9 @@ async function renderLogin(): Promise<void> {
       accounts.accounts.push({ accountId: `acct-${accounts.accounts.length + 1}` });
       selectedAccountIndex = accounts.accounts.length - 1;
       void renderLogin();
+    });
+    document.getElementById('login-open-broker-profiles')?.addEventListener('click', () => {
+      void openBrokerProfilesDialog().then(() => refreshAccounts());
     });
     document.getElementById('fubon-mode')?.addEventListener('change', () => syncFubonLoginFieldVisibility());
     syncFubonLoginFieldVisibility();
@@ -311,10 +317,6 @@ async function saveLogin(
     const loginMode = normalizeFubonUiLoginMode(inputValue('fubon-mode'));
     broker.fubonAccount = {
       loginMode,
-      branchNo: inputValue('fubon-branchNo') || null,
-      accountNumber: inputValue('fubon-accountNumber') || null,
-      accountName: inputValue('fubon-accountName') || null,
-      accountType: inputValue('fubon-accountType') || null,
     };
     if (!brokers.brokers[selectedBrokerIndex]) {
       brokers.brokers[selectedBrokerIndex] = broker;
@@ -375,10 +377,11 @@ function numberOrNull(value: string): number | null {
 async function testConnection(): Promise<void> {
   const msg = document.getElementById('login-msg');
   try {
-    await sendJson('/api/runtime/live/test-connection', 'POST', { connectionRef: inputValue('broker-connectionRef') });
+    const res = await sendJson<{ ok: boolean, accounts?: { displaySummary: string }[] }>('/api/runtime/live/test-connection', 'POST', { connectionRef: inputValue('broker-connectionRef') });
     if (msg) {
       msg.className = 'owl-ok';
-      msg.textContent = '測試連線成功';
+      const summaries = res.accounts?.map(a => a.displaySummary).join(', ') ?? '';
+      msg.textContent = summaries ? `測試連線成功 (Accounts: ${summaries})` : '測試連線成功';
     }
   } catch (err) {
     if (msg) {
@@ -1075,13 +1078,18 @@ async function refreshAccounts(): Promise<void> {
   const select = document.getElementById('chart-account') as HTMLSelectElement | null;
   if (!select) return;
   const status = await getJson<{ selectedAccountId?: string | null }>('/api/runtime/status');
-  const payload = await getJson<{ accounts: Array<{ accountId: string; displayName: string }> }>('/api/runtime/accounts');
+  const payload = await getJson<{ accounts: RuntimeAccountItem[] }>('/api/runtime/accounts');
   select.innerHTML = payload.accounts
-    .map((a) => `<option value="${escapeAttr(a.accountId)}">${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})</option>`)
+    .map((a) => {
+      const label = formatAccountSelectorLabel(a);
+      return `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(label)}">${escapeAttr(label)}</option>`;
+    })
     .join('');
   const selected = status.selectedAccountId ?? payload.accounts[0]?.accountId ?? '';
   if (selected) {
     select.value = selected;
+    const selectedText = select.options[select.selectedIndex]?.text ?? '';
+    select.title = selectedText;
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
     await sendJson('/api/runtime/selected-account', 'PUT', { accountId: selected });
   }
@@ -1342,9 +1350,15 @@ async function bootstrap(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
   });
+  document.getElementById('btn-broker-profiles')?.addEventListener('click', () => {
+    void openBrokerProfilesDialog().then(() => refreshAccounts());
+  });
+  document.getElementById('btn-symbol-mapping')?.addEventListener('click', () => void openSymbolMappingDialog());
   document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
   document.getElementById('chart-account')?.addEventListener('change', () => {
-    const value = (document.getElementById('chart-account') as HTMLSelectElement).value;
+    const el = document.getElementById('chart-account') as HTMLSelectElement;
+    const value = el.value;
+    el.title = el.options[el.selectedIndex]?.text ?? '';
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = value;
     void sendJson('/api/runtime/selected-account', 'PUT', { accountId: value });
     void chartTradingUi?.refreshSnapshot();

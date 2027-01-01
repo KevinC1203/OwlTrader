@@ -18,6 +18,15 @@ public sealed record TradingAccountBinding
     /// <summary>When empty, defaults to Taiwan futures only.</summary>
     public IReadOnlyList<AssetClass> AllowedAssetClasses { get; init; } = [AssetClass.Future];
 
+    /// <summary>Fubon Neo branch code from login discovery (accounts.json <c>fubonBranchNo</c>).</summary>
+    public string? FubonBranchNo { get; init; }
+
+    /// <summary>Fubon Neo account number from login discovery (accounts.json <c>fubonAccountNumber</c>).</summary>
+    public string? FubonAccountNumber { get; init; }
+
+    /// <summary>Fubon Neo account type (<c>stock</c> / <c>futopt</c>) from login discovery.</summary>
+    public string? FubonAccountType { get; init; }
+
     public bool AllowsAssetClass(AssetClass assetClass) =>
         AllowedAssetClasses.Contains(assetClass);
 }

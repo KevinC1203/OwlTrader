@@ -81,35 +81,43 @@ public sealed class BrokerRuntimeRegistry
 
     public async Task ConnectAllAsync(CancellationToken cancellationToken)
     {
-        var connectedExecution = new HashSet<IExecutionClient>();
-        foreach (var client in _execution.Values)
+        foreach (var clientId in _execution.Keys)
         {
-            if (connectedExecution.Add(client))
-            {
-                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await ConnectClientAsync(clientId, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task ConnectClientAsync(BrokerClientId clientId, CancellationToken cancellationToken)
+    {
+        if (_execution.TryGetValue(clientId, out var execution))
+        {
+            await execution.ConnectAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var connectedData = new HashSet<IDataClient>();
-        foreach (var client in _marketData.Values)
+        if (_marketData.TryGetValue(clientId, out var data))
         {
-            if (connectedData.Add(client))
-            {
-                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await data.ConnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task DisconnectClientAsync(BrokerClientId clientId, CancellationToken cancellationToken)
+    {
+        if (_marketData.TryGetValue(clientId, out var data))
+        {
+            await data.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (_execution.TryGetValue(clientId, out var execution))
+        {
+            await execution.DisconnectAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
     public async Task DisconnectAllAsync(CancellationToken cancellationToken)
     {
-        foreach (var client in _marketData.Values)
+        foreach (var clientId in _execution.Keys.ToList())
         {
-            await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        foreach (var client in _execution.Values)
-        {
-            await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+            await DisconnectClientAsync(clientId, cancellationToken).ConfigureAwait(false);
         }
     }
 }

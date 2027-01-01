@@ -33,10 +33,10 @@ public static class FubonNeoConnectionLoader
             CertPassword = Env(prefix, "CERT_PASSWORD"),
             ApiKey = Env(prefix, "API_KEY"),
             RealtimeWebSocketBaseUrl = Env(prefix, "REALTIME_WEBSOCKET_BASE_URL"),
-            BranchNo = Required(prefix, "BRANCH_NO"),
-            AccountNumber = Required(prefix, "ACCOUNT_NUMBER"),
-            AccountName = Required(prefix, "ACCOUNT_NAME"),
-            AccountType = Required(prefix, "ACCOUNT_TYPE"),
+            BranchNo = Env(prefix, "BRANCH_NO"),
+            AccountNumber = Env(prefix, "ACCOUNT_NUMBER"),
+            AccountName = Env(prefix, "ACCOUNT_NAME"),
+            AccountType = Env(prefix, "ACCOUNT_TYPE"),
         };
         options.ValidateOrThrow();
         return options;

@@ -24,27 +24,47 @@ public class FubonBrokerOrderBook
     private readonly object _gate = new();
     private readonly Dictionary<OrderId, FubonBrokerOrderHandle> _byOrderId = new();
     private readonly Dictionary<ClientOrderId, OrderId> _byClientOrderId = new();
+    private readonly Dictionary<ClientOrderId, AccountId> _accountByClientOrderId = new();
+    private readonly Dictionary<OrderId, AccountId> _accountByOrderId = new();
 
-    public void RememberFutOpt(OrderId orderId, ClientOrderId clientOrderId, FutOptOrderResult result) =>
-        Remember(orderId, clientOrderId, new FubonBrokerOrderHandle
+    public void RememberFutOpt(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FutOptOrderResult result) =>
+        Remember(orderId, clientOrderId, accountId, new FubonBrokerOrderHandle
         {
             Channel = FubonBrokerOrderChannel.FutOpt,
             FutOpt = result,
         });
 
-    public void RememberStock(OrderId orderId, ClientOrderId clientOrderId, OrderResult result) =>
-        Remember(orderId, clientOrderId, new FubonBrokerOrderHandle
+    public void RememberStock(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, OrderResult result) =>
+        Remember(orderId, clientOrderId, accountId, new FubonBrokerOrderHandle
         {
             Channel = FubonBrokerOrderChannel.Stock,
             Stock = result,
         });
 
-    public void Remember(OrderId orderId, ClientOrderId clientOrderId, FubonBrokerOrderHandle handle)
+    public void RememberPendingOrder(OrderId orderId, ClientOrderId clientOrderId)
+    {
+        lock (_gate)
+        {
+            _byClientOrderId[clientOrderId] = orderId;
+        }
+    }
+
+    public void Remember(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FubonBrokerOrderHandle handle)
     {
         lock (_gate)
         {
             _byOrderId[orderId] = handle;
             _byClientOrderId[clientOrderId] = orderId;
+            _accountByClientOrderId[clientOrderId] = accountId;
+            _accountByOrderId[orderId] = accountId;
+        }
+    }
+
+    public AccountId? ResolveAccountId(OrderId orderId)
+    {
+        lock (_gate)
+        {
+            return _accountByOrderId.TryGetValue(orderId, out var id) ? id : null;
         }
     }
 
@@ -68,6 +88,14 @@ public class FubonBrokerOrderBook
         lock (_gate)
         {
             return _byClientOrderId.TryGetValue(clientOrderId, out var id) ? id : null;
+        }
+    }
+
+    public AccountId? ResolveAccountId(ClientOrderId clientOrderId)
+    {
+        lock (_gate)
+        {
+            return _accountByClientOrderId.TryGetValue(clientOrderId, out var id) ? id : null;
         }
     }
 }

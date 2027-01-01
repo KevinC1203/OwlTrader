@@ -58,14 +58,15 @@ body,
 
 .owl-nav__account select {
   height: var(--oac-ctl-h, 28px);
-  min-width: 100px;
-  max-width: min(200px, 28vw);
+  min-width: 140px;
+  max-width: min(480px, 42vw);
   padding: 0 8px;
   border: 1px solid var(--oac-bd, #343b48);
   border-radius: var(--oac-radius, 5px);
   background: var(--oac-elev, #222833);
   color: var(--oac-tx, #d9dfe8);
   font: inherit;
+  text-overflow: ellipsis;
 }
 
 .owl-nav__arm {
@@ -3202,4 +3203,150 @@ body,
 
 .owl-optimizer-preset-select {
   min-width: 160px;
+}
+
+.owl-mc-dialog .owl-modal__dialog {
+  width: min(560px, 100%);
+}
+
+.owl-mc-dialog--wide .owl-modal__dialog {
+  width: min(720px, 100%);
+}
+
+.owl-mc-dialog--nested {
+  z-index: 10020;
+}
+
+.owl-mc-dialog__body {
+  gap: 12px;
+}
+
+.owl-mc-dialog__layout {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.owl-mc-dialog__table-wrap {
+  overflow: auto;
+  max-height: min(50vh, 360px);
+  border: 1px solid var(--oac-bd-soft, #2a3140);
+  border-radius: 6px;
+}
+
+.owl-mc-dialog__table-wrap--tall {
+  max-height: min(55vh, 420px);
+}
+
+.owl-mc-dialog__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.owl-mc-dialog__table th,
+.owl-mc-dialog__table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--oac-bd-soft, #2a3140);
+}
+
+.owl-mc-dialog__table th {
+  position: sticky;
+  top: 0;
+  background: var(--oac-elev, #222833);
+  font-weight: 600;
+}
+
+.owl-mc-dialog__row {
+  cursor: pointer;
+}
+
+.owl-mc-dialog__row.is-selected td {
+  background: rgba(80, 140, 255, 0.12);
+}
+
+.owl-mc-dialog__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 108px;
+}
+
+.owl-mc-dialog__actions .oac-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.owl-mc-dialog__dropdown {
+  position: relative;
+}
+
+.owl-mc-dialog__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 2;
+  min-width: 200px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--oac-bd, #343b48);
+  background: var(--oac-surface, #1a1f29);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.owl-mc-dialog__menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--oac-tx, #d9dfe8);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.owl-mc-dialog__menu-item:hover {
+  background: var(--oac-elev, #222833);
+}
+
+.owl-mc-dialog__symbol-cell {
+  white-space: nowrap;
+}
+
+.owl-mc-dialog__picker {
+  margin-left: 4px;
+  padding: 0 6px;
+  min-height: 22px;
+  font-size: 11px;
+}
+
+.owl-mc-dialog__broker-field {
+  max-width: 320px;
+}
+
+.owl-mc-dialog__footer {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.owl-mc-dialog__hint {
+  margin: 0;
+  font-size: 11px;
+}
+
+.owl-login-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.owl-login-banner p {
+  margin: 0;
+  flex: 1 1 200px;
 }

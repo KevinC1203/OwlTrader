@@ -17,6 +17,8 @@ public sealed class DesktopRuntimeService
     private readonly IDesktopSecretStore _secrets;
     private readonly string _repoRoot;
     private readonly IRuntimeLogSink? _logs;
+    private readonly BrokerProfileService? _brokerProfiles;
+    private readonly SymbolMappingStore? _symbolMappings;
     private readonly object _gate = new();
     private string? _selectedAccountId;
     private string _statusText = "Idle";
@@ -26,12 +28,16 @@ public sealed class DesktopRuntimeService
 
     public TradingApplicationService Trading => _trading;
 
+    internal Func<string, string, BrokerClientId, string, FubonNeoConnectionOptions, CancellationToken, Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>>>? TestFubonConnectionOverride { get; set; }
+
     public DesktopRuntimeService(
         TradingApplicationService trading,
         DesktopSettingsService settings,
         IDesktopSecretStore secrets,
         string repoRoot,
-        IRuntimeLogSink? logs = null)
+        IRuntimeLogSink? logs = null,
+        BrokerProfileService? brokerProfiles = null,
+        SymbolMappingStore? symbolMappings = null)
     {
         _trading = trading ?? throw new ArgumentNullException(nameof(trading));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -39,7 +45,15 @@ public sealed class DesktopRuntimeService
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
         _repoRoot = repoRoot;
         _logs = logs;
+        _brokerProfiles = brokerProfiles;
+        _symbolMappings = symbolMappings;
     }
+
+    public BrokerProfileService BrokerProfiles => _brokerProfiles
+        ?? throw new InvalidOperationException("Broker profiles are only available in the desktop host.");
+
+    public SymbolMappingStore SymbolMappings => _symbolMappings
+        ?? throw new InvalidOperationException("Symbol mappings are only available in the desktop host.");
 
     public object GetStatus()
     {
@@ -59,20 +73,37 @@ public sealed class DesktopRuntimeService
 
     public IReadOnlyList<object> ListAccounts()
     {
-        if (_trading.IsRuntimeActive)
-        {
-            return _trading.GetTradingAccounts()
-                .Select(a => (object)new { accountId = a.AccountId.Value, displayName = a.DisplayName })
-                .ToList();
-        }
-
         try
         {
             var loaded = BrokerConfigDocuments.LoadRequired(
                 _settings.Layout.BrokersPath,
                 _settings.Layout.AccountsPath);
-            return loaded.Accounts
-                .Select(a => (object)new { accountId = a.AccountId.Value, displayName = a.DisplayName })
+            var profileByClient = _brokerProfiles?.ListStatuses()
+                .ToDictionary(p => p.ClientId, p => p, StringComparer.OrdinalIgnoreCase)
+                ?? new Dictionary<string, BrokerProfileStatusDto>(StringComparer.OrdinalIgnoreCase);
+            IReadOnlyList<TradingAccountBinding> accounts = _trading.IsRuntimeActive
+                ? _trading.GetTradingAccounts()
+                : loaded.Accounts;
+            return accounts
+                .Select(a =>
+                {
+                    var clientId = a.ExecutionClientId.Value;
+                    profileByClient.TryGetValue(clientId, out var profile);
+                    var connected = _brokerProfiles?.IsClientConnected(clientId) == true;
+                    var label = FormatAccountLabel(a, profile);
+                    return (object)new
+                    {
+                        accountId = a.AccountId.Value,
+                        displayName = label,
+                        brokerProfileId = profile?.ProfileId,
+                        brokerProfileName = profile?.DisplayName,
+                        brokerClientId = clientId,
+                        brokerConnected = connected,
+                        fubonBranchNo = a.FubonBranchNo,
+                        fubonAccountNumber = a.FubonAccountNumber,
+                        fubonAccountType = a.FubonAccountType,
+                    };
+                })
                 .ToList();
         }
         catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or JsonException)
@@ -173,16 +204,216 @@ public sealed class DesktopRuntimeService
             _secrets.Get);
     }
 
-    public async Task TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)
+    public async Task ConnectBrokerProfileAsync(string profileId, CancellationToken cancellationToken)
+    {
+        var profiles = BrokerProfiles;
+        var entry = profiles.GetProfile(profileId);
+        if (!entry.Enabled)
+        {
+            throw new InvalidOperationException("Disabled broker profiles cannot connect.");
+        }
+
+        profiles.MarkConnecting(profileId);
+        try
+        {
+            if (!_trading.IsRuntimeActive)
+            {
+                var errors = DesktopSettingsValidation.CollectLiveStartupErrors(
+                    _settings.Layout.BrokersPath,
+                    _settings.Layout.AccountsPath,
+                    _settings.ResolveInstrumentsPath(),
+                    _settings.Layout.RiskLimitsPath,
+                    _settings.Layout.RuntimePath,
+                    _settings.Layout.CatalogPath,
+                    _settings.Layout.ReconciliationPath,
+                    requireVerifiedForLive: false);
+                if (errors.Count > 0)
+                {
+                    throw new InvalidOperationException("Live startup blocked: " + string.Join(" ", errors));
+                }
+
+                var paths = BuildLocalLivePaths();
+                _trading.RuntimeLogs = _logs;
+                await _trading.StartLocalLiveAsync(paths, _secrets.Get, connectAllBrokers: false, cancellationToken)
+                    .ConfigureAwait(false);
+                SelectFirstAccount();
+            }
+
+            await _trading.ConnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
+                .ConfigureAwait(false);
+            if (SelectedAccountId is null)
+            {
+                SelectFirstAccount();
+            }
+
+            profiles.MarkConnected(profileId);
+            SetStatus($"Broker '{entry.DisplayName}' connected");
+        }
+        catch (Exception ex)
+        {
+            profiles.MarkError(profileId, ex.Message);
+            throw;
+        }
+    }
+
+    public async Task DisconnectBrokerProfileAsync(string profileId, CancellationToken cancellationToken)
+    {
+        var profiles = BrokerProfiles;
+        var entry = profiles.GetProfile(profileId);
+        if (_trading.IsRuntimeActive)
+        {
+            await _trading.DisconnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        profiles.MarkDisconnected(profileId);
+        SetStatus($"Broker '{entry.DisplayName}' disconnected");
+    }
+
+    public async Task EnableBrokerProfileAsync(string profileId, bool enabled, CancellationToken cancellationToken)
+    {
+        if (!enabled)
+        {
+            var state = BrokerProfiles.GetConnectionState(profileId);
+            if (state is BrokerProfileConnectionState.Connected or BrokerProfileConnectionState.Connecting)
+            {
+                await DisconnectBrokerProfileAsync(profileId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        BrokerProfiles.SetEnabled(profileId, enabled);
+    }
+
+    public async Task<object> TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
-        await _trading.TestLocalFubonConnectionAsync(
+        var entry = ResolveFubonProfileForConnectionRef(connectionRef);
+        var options = DesktopFubonCredentialAssembler.BuildForConnectionRef(
             _settings.Layout.BrokersPath,
             connectionRef,
+            _secrets.Get);
+
+        var testConnection = TestFubonConnectionOverride ?? _trading.TestFubonConnectionAsync;
+        var summaries = await testConnection(
+            _settings.Layout.BrokersPath,
+            _settings.Layout.AccountsPath,
+            new BrokerClientId(entry.ClientId),
+            entry.DisplayName,
+            options,
+            cancellationToken).ConfigureAwait(false);
+        SetStatus($"Connection '{connectionRef}' succeeded");
+        _logs?.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}). Discovered {summaries.Count} accounts.");
+        return new { ok = true, accounts = summaries };
+    }
+
+    internal BrokerProfileEntry ResolveFubonProfileForConnectionRef(string connectionRef)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        if (_brokerProfiles is null)
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        var brokerClientId = FindBrokerClientIdByConnectionRef(_settings.Layout.BrokersPath, connectionRef);
+        if (string.IsNullOrWhiteSpace(brokerClientId))
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        var status = _brokerProfiles.ListStatuses().FirstOrDefault(p =>
+            string.Equals(p.ClientId, brokerClientId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(p.AdapterKind, BrokerAdapterKinds.FubonNeo, StringComparison.OrdinalIgnoreCase));
+        if (status is null)
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        return _brokerProfiles.GetProfile(status.ProfileId);
+    }
+
+    internal static string FormatAccountLabel(TradingAccountBinding account, BrokerProfileStatusDto? profile)
+    {
+        var profileName = profile?.DisplayName?.Trim();
+        if (FubonNeoAccountKey.TryFromBinding(account) is { } fubonKey)
+        {
+            var typeLabel = fubonKey.AccountType switch
+            {
+                "stock" => "證券",
+                "futopt" => "期貨",
+                _ => fubonKey.AccountType,
+            };
+            var core = $"{fubonKey.BranchNo}-{fubonKey.AccountNumber} ({typeLabel})";
+            return string.IsNullOrWhiteSpace(profileName)
+                ? core
+                : $"{profileName} · {core}";
+        }
+
+        if (string.IsNullOrWhiteSpace(profileName))
+        {
+            return account.DisplayName;
+        }
+
+        if (string.Equals(account.DisplayName.Trim(), profileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return profileName;
+        }
+
+        return $"{profileName} · {account.DisplayName}";
+    }
+
+    private static string? FindBrokerClientIdByConnectionRef(string brokersJsonPath, string connectionRef)
+    {
+        if (!File.Exists(brokersJsonPath))
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(brokersJsonPath));
+        if (!doc.RootElement.TryGetProperty("brokers", out var brokers) || brokers.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var broker in brokers.EnumerateArray())
+        {
+            var itemRef = broker.TryGetProperty("connectionRef", out var r) && r.ValueKind == JsonValueKind.String
+                ? r.GetString()
+                : null;
+            if (!string.Equals(itemRef, connectionRef, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var clientId = broker.TryGetProperty("clientId", out var c) && c.ValueKind == JsonValueKind.String
+                ? c.GetString()
+                : null;
+            if (!string.IsNullOrWhiteSpace(clientId))
+            {
+                return clientId;
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<object> TestConnectionAsync(string profileId, string connectionRef, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        var entry = BrokerProfiles.GetProfile(profileId);
+        var summaries = await _trading.TestLocalFubonConnectionAsync(
+            _settings.Layout.BrokersPath,
+            _settings.Layout.AccountsPath,
+            connectionRef,
+            new BrokerClientId(entry.ClientId),
+            entry.DisplayName,
             _secrets.Get,
             cancellationToken).ConfigureAwait(false);
         SetStatus($"Connection '{connectionRef}' succeeded");
-        _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}).");
+        _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}). Discovered {summaries.Count} accounts.");
+        return new { ok = true, accounts = summaries };
     }
 
     public async Task<object> RunBacktestAsync(JsonElement? overrideProfile, CancellationToken cancellationToken)

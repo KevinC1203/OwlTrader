@@ -62,7 +62,7 @@ public sealed class MultiAccountRoutingTests
                 ReportedAccountQueryRatePerSecond = 100,
             },
     };
-    Assert.Throws<InvalidOperationException>(() => _ = new AccountBindingCatalog([], brokers));
+    _ = new AccountBindingCatalog([], brokers);
   }
 
   [Fact]

@@ -22,6 +22,12 @@ public static class FubonNeoOrderCodec
         var orderSymbol = specifications is not null
             ? FubonInstrumentSymbols.ResolveOrderSymbol(specifications, order.InstrumentId)
             : null;
+        if (specifications is not null && string.IsNullOrWhiteSpace(orderSymbol))
+        {
+            throw new InvalidOperationException(
+                $"Cannot submit order for '{order.InstrumentId.Value}': brokerSymbols.order is not configured.");
+        }
+
         var brokerSymbol = orderSymbol ?? futOpt.ConvertSymbol(product, expiry, null, null);
 
         var sessionOverride = FubonNeoFutOptSessionResolver.ParseOverride(order.Tags);

@@ -19,6 +19,7 @@ describe('shell layout', () => {
     expect(html).toMatch(/id="chart-trade-toggles"/);
 
     expect(css).toMatch(/\.owl-nav__trailing\s*\{[^}]*margin-left:\s*auto/s);
+    expect(css).toMatch(/\.owl-nav__account select\s*\{[^}]*max-width:\s*min\(480px,\s*42vw\)/s);
     expect(css).toMatch(/\.owl-nav__chart-toggles/);
     expect(css).not.toMatch(/\.owl-chart-toolbar\s*\{/);
     expect(css).toMatch(/#terminal \.oac-sym__ex\s*\{[^}]*display:\s*none !important/s);

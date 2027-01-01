@@ -33,6 +33,23 @@ public static class FubonNeoLiveBootstrap
         ArgumentNullException.ThrowIfNull(postExecutionIngress);
         ArgumentNullException.ThrowIfNull(postMarketDataIngress);
 
+        var clientId = new BrokerClientId("fubon");
+        var catalog = new QuantTrading.BrokerRouting.AccountBindingCatalog(
+            [],
+            [
+                new BrokerCapabilityDeclaration
+                {
+                    ClientId = clientId,
+                    Adapter = "fubon-neo",
+                    Venue = "TAIFEX",
+                    SupportsMarginQuery = false,
+                    SupportsSequenceGapDetection = false,
+                    FilledHistoryMaxDays = 1,
+                    ReportedOrderRatePerSecond = 10,
+                    ReportedAccountQueryRatePerSecond = 10,
+                }
+            ]);
+
         var session = new FubonNeoSession(connectionOptions);
         var book = new FubonNeoOrderResultBook();
         var publisher = new FubonIngressPublisher(postExecutionIngress);
@@ -40,21 +57,43 @@ public static class FubonNeoLiveBootstrap
             publisher,
             book,
             tryGetOrderStatus ?? (_ => null),
-            accountId,
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
             postExecutionIngress,
-            specifications);
+            specifications,
+            catalog,
+            clientId);
 
         var execution = new FubonNeoExecutionClient(
             session,
             book,
             publisher,
             router,
+            catalog,
+            clientId,
             postExecutionIngress,
             specifications,
-            sessionKind);
+            sessionKind,
+            onConnected: discovered =>
+            {
+                var bindings = discovered.Select(d =>
+                {
+                    var key = FubonNeoAccountKey.FromSdkAccount(d);
+                    return new TradingAccountBinding
+                    {
+                        AccountId = new AccountId($"{clientId.Value}-{key.BranchNo}-{key.AccountNumber}-{key.AccountType}"),
+                        DisplayName = "Fubon",
+                        ExecutionClientId = clientId,
+                        DataClientId = clientId,
+                        LiveTradingEnabled = true,
+                        FubonBranchNo = key.BranchNo,
+                        FubonAccountNumber = key.AccountNumber,
+                        FubonAccountType = key.AccountType
+                    };
+                }).ToList();
+                catalog.ReplaceBindingsForClient(clientId, bindings);
+            });
 
-        var queries = new FubonNeoBrokerQueries(session, specifications);
+        var queries = new FubonNeoBrokerQueries(session, catalog, specifications);
         var marginCache = new CachedMarginRiskSnapshotProvider(TimeSpan.FromSeconds(30));
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
 

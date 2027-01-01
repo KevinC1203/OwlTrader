@@ -6,8 +6,8 @@ using QuantTrading.Domain;
 /// <summary>Backward-compatible name; stores futopt and stock broker handles.</summary>
 public sealed class FubonNeoOrderResultBook : FubonBrokerOrderBook
 {
-    public void Remember(OrderId orderId, ClientOrderId clientOrderId, FutOptOrderResult result) =>
-        RememberFutOpt(orderId, clientOrderId, result);
+    public void Remember(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FutOptOrderResult result) =>
+        RememberFutOpt(orderId, clientOrderId, accountId, result);
 
     public bool TryGetFutOpt(OrderId orderId, out FutOptOrderResult? result)
     {
@@ -21,9 +21,13 @@ public sealed class FubonNeoOrderResultBook : FubonBrokerOrderBook
         return false;
     }
 
-    public void RememberBrokerOnly(ClientOrderId? clientOrderId, FutOptOrderResult result)
+    public void RememberBrokerOnly(AccountId accountId, ClientOrderId? clientOrderId, FutOptOrderResult result)
     {
         var syntheticId = new OrderId($"broker:{result.orderNo}");
-        Remember(syntheticId, clientOrderId ?? new ClientOrderId(result.orderNo ?? syntheticId.Value), result);
+        Remember(
+            syntheticId,
+            clientOrderId ?? new ClientOrderId(result.orderNo ?? syntheticId.Value),
+            accountId,
+            result);
     }
 }

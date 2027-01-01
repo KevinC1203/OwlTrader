@@ -3,24 +3,39 @@ namespace QuantTrading.Adapters.Fubon;
 using FubonNeo.Sdk;
 using FugleMarketData.WebsocketClient;
 using FugleMarketData.WebsocketModels;
+using QuantTrading.Abstractions;
+using QuantTrading.Domain;
 
 public sealed class FubonNeoSession : IDisposable
 {
     private readonly FubonNeoConnectionOptions _options;
     private readonly object _gate = new();
     private FubonSDK? _sdk;
-    private Account? _account;
+    private IReadOnlyList<Account> _discoveredAccounts = [];
+    private readonly Dictionary<FubonNeoAccountKey, Account> _accountsByKey = new();
     private bool _realtimeInitialized;
 
     public FubonNeoSession(FubonNeoConnectionOptions options)
     {
         _options = options;
-        options.ValidateOrThrow();
+        options.ValidateCredentialsOrThrow();
     }
 
-    public Account Account => _account ?? throw new InvalidOperationException("Fubon session is not connected.");
+    public IReadOnlyList<Account> DiscoveredAccounts
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _discoveredAccounts;
+            }
+        }
+    }
 
     public FubonSDK Sdk => _sdk ?? throw new InvalidOperationException("Fubon session is not connected.");
+
+    /// <summary>Legacy single-account accessor; use <see cref="ResolveSdkAccount"/> for routed trading.</summary>
+    public Account Account => ResolveSdkAccountFallback();
 
     public void Connect()
     {
@@ -38,11 +53,34 @@ public sealed class FubonNeoSession : IDisposable
                 throw new InvalidOperationException($"Fubon login failed: {login.message}");
             }
 
-            _account = new Account(
-                _options.AccountName,
-                _options.BranchNo,
-                _options.AccountNumber,
-                _options.AccountType);
+            ApplyDiscoveredAccounts(FubonNeoLoginAccounts.ExtractAccounts(login));
+        }
+    }
+
+    public Account ResolveSdkAccount(AccountId accountId, IAccountBindingCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (!catalog.TryResolve(accountId, out var binding))
+        {
+            throw new InvalidOperationException($"Unknown account '{accountId.Value}'.");
+        }
+
+        return ResolveSdkAccount(binding);
+    }
+
+    public Account ResolveSdkAccount(TradingAccountBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        lock (_gate)
+        {
+            EnsureConnectedLocked();
+            if (FubonNeoAccountKey.TryFromBinding(binding) is { } key && _accountsByKey.TryGetValue(key, out var match))
+            {
+                return match;
+            }
+
+            throw new InvalidOperationException(
+                $"Fubon account '{binding.AccountId.Value}' is not bound to a discovered Neo account (branch/account/type).");
         }
     }
 
@@ -104,7 +142,8 @@ public sealed class FubonNeoSession : IDisposable
             _sdk.Logout();
             _sdk.Dispose();
             _sdk = null;
-            _account = null;
+            _discoveredAccounts = [];
+            _accountsByKey.Clear();
             _realtimeInitialized = false;
         }
     }
@@ -132,6 +171,78 @@ public sealed class FubonNeoSession : IDisposable
 
     public static string? NormalizeRealtimeWebSocketBaseUrl(string? configured) =>
         string.IsNullOrWhiteSpace(configured) ? null : configured.Trim();
+
+    internal void ApplyDiscoveredAccountsForTests(IReadOnlyList<Account> accounts)
+    {
+        lock (_gate)
+        {
+            ApplyDiscoveredAccounts(accounts);
+        }
+    }
+
+    private void ApplyDiscoveredAccounts(IReadOnlyList<Account> accounts)
+    {
+        _discoveredAccounts = accounts;
+        _accountsByKey.Clear();
+        foreach (var account in accounts)
+        {
+            _accountsByKey[FubonNeoAccountKey.FromSdkAccount(account)] = account;
+        }
+    }
+
+    private Account ResolveSdkAccountFallback()
+    {
+        lock (_gate)
+        {
+            EnsureConnectedLocked();
+            if (TryResolveLegacyOptionsLocked() is { } legacy)
+            {
+                return legacy;
+            }
+
+            if (_discoveredAccounts.Count == 1)
+            {
+                return _discoveredAccounts[0];
+            }
+
+            if (_discoveredAccounts.Count > 1)
+            {
+                throw new InvalidOperationException(
+                    "Multiple Fubon accounts are available; resolve by core AccountId instead of using the default Account.");
+            }
+
+            throw new InvalidOperationException("Fubon login returned no accounts.");
+        }
+    }
+
+    private Account? TryResolveLegacyOptionsLocked()
+    {
+        if (string.IsNullOrWhiteSpace(_options.BranchNo)
+            || string.IsNullOrWhiteSpace(_options.AccountNumber)
+            || string.IsNullOrWhiteSpace(_options.AccountType))
+        {
+            return null;
+        }
+
+        var key = FubonNeoAccountKey.FromPayload(
+            _options.BranchNo,
+            _options.AccountNumber,
+            _options.AccountType);
+        if (_accountsByKey.TryGetValue(key, out var found))
+        {
+            return found;
+        }
+
+        return null;
+    }
+
+    private void EnsureConnectedLocked()
+    {
+        if (_sdk is null && _discoveredAccounts.Count == 0)
+        {
+            throw new InvalidOperationException("Fubon session is not connected.");
+        }
+    }
 
     private static LoginResponse Login(FubonSDK sdk, FubonNeoConnectionOptions options)
     {

@@ -38,7 +38,8 @@ public static class MultiBrokerLiveBootstrap
         Action<MarketDataEvent> postMarketDataIngress,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections = null,
         bool marginCheckEnabled = false,
-        IRuntimeLogSink? runtimeLogs = null)
+        IRuntimeLogSink? runtimeLogs = null,
+        Action<BrokerClientId, string, IReadOnlyList<FubonNeo.Sdk.Account>>? onFubonConnected = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(strategy);
@@ -78,13 +79,15 @@ public static class MultiBrokerLiveBootstrap
                 registry,
                 broker,
                 loaded.Accounts,
+                catalog,
                 postExecutionIngress,
                 postMarketDataIngress,
                 fubonConnections,
                 specifications,
                 statusBridge.TryGetStatus,
                 sessionKind,
-                runtimeLogs);
+                runtimeLogs,
+                onFubonConnected);
         }
 
         var routingExecution = registry.CreateRoutingExecutionClient(catalog);
@@ -93,7 +96,7 @@ public static class MultiBrokerLiveBootstrap
         var positionQuery = registry.CreateCompositePositionQuery(catalog);
         var marketRouter = registry.CreateAccountMarketDataRouter(catalog);
 
-        var defaultAccount = loaded.Accounts[0].AccountId;
+        var defaultAccount = loaded.Accounts.Count > 0 ? loaded.Accounts[0].AccountId : new AccountId("none");
         var liveConfig = new LiveRuntimeConfig
         {
             ConfigPaths = paths.TradingPaths,
@@ -123,13 +126,15 @@ public static class MultiBrokerLiveBootstrap
         BrokerRuntimeRegistry registry,
         BrokerCapabilityDeclaration broker,
         IReadOnlyList<TradingAccountBinding> accounts,
+        IAccountBindingCatalog catalog,
         Action<IExecutionIngressEvent> postExecutionIngress,
         Action<MarketDataEvent> postMarketDataIngress,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
         IInstrumentSpecificationSource specifications,
         Func<OrderId, OrderStatus?> tryGetCoreStatus,
         Func<TradingSessionKind> sessionKind,
-        IRuntimeLogSink? runtimeLogs)
+        IRuntimeLogSink? runtimeLogs,
+        Action<BrokerClientId, string, IReadOnlyList<FubonNeo.Sdk.Account>>? onFubonConnected)
     {
         var clientId = broker.ClientId;
         if (string.Equals(broker.Adapter, "example", StringComparison.OrdinalIgnoreCase))
@@ -146,7 +151,12 @@ public static class MultiBrokerLiveBootstrap
             throw new InvalidOperationException($"Fubon connection options required for broker client '{clientId}'.");
         }
 
-        var fubonAccount = accounts.First(a => a.ExecutionClientId == clientId);
+        var fubonAccount = accounts.FirstOrDefault(a => a.ExecutionClientId == clientId);
+        var brokerDisplayName = fubonAccount is not null && string.IsNullOrWhiteSpace(fubonAccount.FubonBranchNo)
+            ? fubonAccount.DisplayName
+            : fubonAccount?.DisplayName.Split(" · ", 2, StringSplitOptions.None)[0] is { Length: > 0 } prefix
+                ? prefix
+                : "Fubon Neo";
         var session = new FubonNeoSession(connection);
         var book = new FubonNeoOrderResultBook();
         var publisher = new FubonIngressPublisher(postExecutionIngress);
@@ -154,20 +164,30 @@ public static class MultiBrokerLiveBootstrap
             publisher,
             book,
             tryGetCoreStatus,
-            fubonAccount.AccountId,
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
-            postExecutionIngress);
+            postExecutionIngress,
+            specifications: specifications,
+            catalog: catalog,
+            clientId: clientId);
+
+        Action<IReadOnlyList<FubonNeo.Sdk.Account>>? onConnected = onFubonConnected is null ? null : discovered =>
+        {
+            onFubonConnected(clientId, brokerDisplayName, discovered);
+        };
 
         var fubonExecution = new FubonNeoExecutionClient(
             session,
             book,
             publisher,
             router,
+            catalog,
+            clientId,
             postExecutionIngress,
             specifications,
-            sessionKind);
+            sessionKind,
+            onConnected: onConnected);
 
-        var fubonQueries = new FubonNeoBrokerQueries(session, specifications, runtimeLogs);
+        var fubonQueries = new FubonNeoBrokerQueries(session, catalog, specifications, runtimeLogs);
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
         registry.Register(clientId, fubonExecution, marketData, fubonQueries, fubonQueries, fubonQueries);
     }

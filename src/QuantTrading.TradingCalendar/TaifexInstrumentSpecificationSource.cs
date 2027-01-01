@@ -75,6 +75,13 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
             return InstrumentSpecificationValidation.Reject("REQ000_UNVERIFIED", $"{productCode}: verified must be true.");
         }
 
+        if (requireVerifiedProducts && string.IsNullOrWhiteSpace(rules.BrokerOrderSymbol))
+        {
+            return InstrumentSpecificationValidation.Reject(
+                "REQ000_MISSING_ORDER_SYMBOL",
+                $"{productCode}: brokerSymbols.order is required to submit live orders.");
+        }
+
         var isNight = sessionKind == TradingSessionKind.Night;
         if (isNight && !rules.SupportsNightSession)
         {

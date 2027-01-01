@@ -20,6 +20,8 @@ public sealed class ChartStrategyLiveService : IDisposable
     private readonly ParquetDataCatalog _dataCatalog;
     private readonly ChartStrategyService _strategies;
     private readonly SymbolSettingsStore? _symbolSettings;
+
+    private readonly SymbolMappingStore? _symbolMappings;
     private readonly TaifexContractRollover _rollover;
     private readonly TaifexHolidayCalendar _holidays;
     private readonly Dictionary<string, string> _logicalByPhysicalQuote = new(StringComparer.OrdinalIgnoreCase);
@@ -37,13 +39,15 @@ public sealed class ChartStrategyLiveService : IDisposable
         ChartStrategyService strategies,
         string instrumentsConfigPath,
         string holidayConfigPath,
-        SymbolSettingsStore? symbolSettings = null)
+        SymbolSettingsStore? symbolSettings = null,
+        SymbolMappingStore? symbolMappings = null)
     {
         _trading = trading;
         _catalog = catalog;
         _dataCatalog = dataCatalog;
         _strategies = strategies;
         _symbolSettings = symbolSettings;
+        _symbolMappings = symbolMappings;
         _holidays = Directory.Exists(holidayConfigPath)
             ? TaifexHolidayCalendar.LoadFromDirectory(holidayConfigPath)
             : TaifexHolidayCalendar.LoadFromFile(holidayConfigPath);
@@ -314,7 +318,12 @@ public sealed class ChartStrategyLiveService : IDisposable
                 var asOf = new DateTimeOffset(
                     tradingDay.ToDateTime(new TimeOnly(12, 0)),
                     TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei").GetUtcOffset(tradingDay.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
-                return SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentId(
+                var brokerClientId = _trading is TradingApplicationService tas
+                    ? tas.TryGetExecutionClientId(account)?.Value
+                    : null;
+                return SymbolSettingsExecutionHelper.TryResolveExecutableInstrumentIdWithBrokerMapping(
+                    _symbolMappings,
+                    brokerClientId,
                     _symbolSettings,
                     symbol,
                     asOf,

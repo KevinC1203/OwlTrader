@@ -89,6 +89,28 @@ public sealed class TaifexInstrumentSpecificationSourceTests
       Assert.Equal("REQ000_UNVERIFIED", result.Code);
   }
 
+    [Fact]
+    public void REQ000_AC07_missing_broker_order_symbol_denied_for_live()
+    {
+        var source = LoadRepoConfig();
+        var request = new OrderRequest
+        {
+            InstrumentId = new InstrumentId("TX-202612"),
+            Side = OrderSide.Buy,
+            OrderType = OrderType.Limit,
+            Quantity = new Quantity(1),
+            LimitPrice = new Price(21000),
+            StrategyId = new StrategyId("s1"),
+            AccountId = new AccountId("acc1"),
+            ClientOrderId = new ClientOrderId("nosym01"),
+        };
+
+        var result = source.ValidateOrder(request, TradingSessionKind.Day, requireVerifiedProducts: true);
+        Assert.False(result.IsValid);
+        Assert.Equal("REQ000_MISSING_ORDER_SYMBOL", result.Code);
+        Assert.Contains("brokerSymbols.order", result.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static TaifexInstrumentSpecificationSource LoadRepoConfig()
     {
         var path = Path.GetFullPath(Path.Combine(
