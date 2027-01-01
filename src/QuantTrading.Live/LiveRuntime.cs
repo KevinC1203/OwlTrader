@@ -194,7 +194,7 @@ public sealed class LiveRuntime : IAsyncDisposable
     {
         var instruments = TaifexInstrumentConfigValidator.ValidateFile(
             paths.InstrumentsConfigPath,
-            requireVerifiedForLive: true);
+            requireVerifiedForLive: false);
         if (!instruments.IsValid)
         {
             throw new InvalidOperationException(

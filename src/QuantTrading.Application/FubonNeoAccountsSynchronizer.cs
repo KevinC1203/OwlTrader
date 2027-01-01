@@ -36,7 +36,10 @@ public static class FubonNeoAccountsSynchronizer
         {
             var key = FubonNeoAccountKey.FromSdkAccount(account);
             var accountId = BuildAccountId(brokerClientId, key);
-            var display = $"{brokerDisplayName.Trim()} · {key.BranchNo}-{key.AccountNumber} ({key.AccountType})";
+            var typeLabel = string.Equals(key.AccountType, "stock", StringComparison.OrdinalIgnoreCase)
+                ? "證券"
+                : "期貨";
+            var display = $"{brokerDisplayName.Trim()} · {key.BranchNo}-{key.AccountNumber} ({typeLabel})";
             var assetClasses = string.Equals(key.AccountType, "stock", StringComparison.OrdinalIgnoreCase)
                 ? new JsonArray("Stock")
                 : new JsonArray("Future");

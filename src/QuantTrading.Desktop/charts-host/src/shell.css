@@ -58,8 +58,8 @@ body,
 
 .owl-nav__account select {
   height: var(--oac-ctl-h, 28px);
-  min-width: 100px;
-  max-width: min(320px, 35vw);
+  min-width: 140px;
+  max-width: min(480px, 42vw);
   padding: 0 8px;
   border: 1px solid var(--oac-bd, #343b48);
   border-radius: var(--oac-radius, 5px);

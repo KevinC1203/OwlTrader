@@ -116,12 +116,14 @@ public static class DesktopSettingsValidation
 
     private static void OptionalPositiveNumber(JsonElement root, string name)
     {
-        if (root.TryGetProperty(name, out var prop))
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind == JsonValueKind.Null)
         {
-            if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDecimal(out var value) || value <= 0)
-            {
-                throw new InvalidDataException($"Optional positive number '{name}' is invalid.");
-            }
+            return;
+        }
+
+        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDecimal(out var value) || value <= 0)
+        {
+            throw new InvalidDataException($"Optional positive number '{name}' is invalid.");
         }
     }
 }

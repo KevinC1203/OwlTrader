@@ -28,6 +28,8 @@ public sealed class DesktopRuntimeService
 
     public TradingApplicationService Trading => _trading;
 
+    internal Func<string, string, BrokerClientId, string, FubonNeoConnectionOptions, CancellationToken, Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>>>? TestFubonConnectionOverride { get; set; }
+
     public DesktopRuntimeService(
         TradingApplicationService trading,
         DesktopSettingsService settings,
@@ -88,9 +90,7 @@ public sealed class DesktopRuntimeService
                     var clientId = a.ExecutionClientId.Value;
                     profileByClient.TryGetValue(clientId, out var profile);
                     var connected = _brokerProfiles?.IsClientConnected(clientId) == true;
-                    var label = profile is null
-                        ? a.DisplayName
-                        : $"{profile.DisplayName} · {a.AccountId.Value}";
+                    var label = FormatAccountLabel(a, profile);
                     return (object)new
                     {
                         accountId = a.AccountId.Value,
@@ -99,6 +99,9 @@ public sealed class DesktopRuntimeService
                         brokerProfileName = profile?.DisplayName,
                         brokerClientId = clientId,
                         brokerConnected = connected,
+                        fubonBranchNo = a.FubonBranchNo,
+                        fubonAccountNumber = a.FubonAccountNumber,
+                        fubonAccountType = a.FubonAccountType,
                     };
                 })
                 .ToList();
@@ -238,6 +241,11 @@ public sealed class DesktopRuntimeService
 
             await _trading.ConnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
                 .ConfigureAwait(false);
+            if (SelectedAccountId is null)
+            {
+                SelectFirstAccount();
+            }
+
             profiles.MarkConnected(profileId);
             SetStatus($"Broker '{entry.DisplayName}' connected");
         }
@@ -279,26 +287,116 @@ public sealed class DesktopRuntimeService
     public async Task<object> TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        var entry = ResolveFubonProfileForConnectionRef(connectionRef);
         var options = DesktopFubonCredentialAssembler.BuildForConnectionRef(
             _settings.Layout.BrokersPath,
             connectionRef,
             _secrets.Get);
 
-        var profileId = _brokerProfiles?.ListStatuses().FirstOrDefault(p => string.Equals(p.AdapterKind, BrokerAdapterKinds.FubonNeo, StringComparison.OrdinalIgnoreCase))?.ProfileId;
-        var entry = profileId is null ? null : _brokerProfiles?.GetProfile(profileId);
-        var clientId = entry?.ClientId ?? "fubon";
-        var displayName = entry?.DisplayName ?? "Fubon";
-
-        var summaries = await _trading.TestFubonConnectionAsync(
+        var testConnection = TestFubonConnectionOverride ?? _trading.TestFubonConnectionAsync;
+        var summaries = await testConnection(
             _settings.Layout.BrokersPath,
             _settings.Layout.AccountsPath,
-            new BrokerClientId(clientId),
-            displayName,
+            new BrokerClientId(entry.ClientId),
+            entry.DisplayName,
             options,
             cancellationToken).ConfigureAwait(false);
         SetStatus($"Connection '{connectionRef}' succeeded");
         _logs?.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}). Discovered {summaries.Count} accounts.");
         return new { ok = true, accounts = summaries };
+    }
+
+    internal BrokerProfileEntry ResolveFubonProfileForConnectionRef(string connectionRef)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        if (_brokerProfiles is null)
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        var brokerClientId = FindBrokerClientIdByConnectionRef(_settings.Layout.BrokersPath, connectionRef);
+        if (string.IsNullOrWhiteSpace(brokerClientId))
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        var status = _brokerProfiles.ListStatuses().FirstOrDefault(p =>
+            string.Equals(p.ClientId, brokerClientId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(p.AdapterKind, BrokerAdapterKinds.FubonNeo, StringComparison.OrdinalIgnoreCase));
+        if (status is null)
+        {
+            throw new InvalidOperationException(
+                $"No Fubon broker profile owns connectionRef '{connectionRef}'.");
+        }
+
+        return _brokerProfiles.GetProfile(status.ProfileId);
+    }
+
+    internal static string FormatAccountLabel(TradingAccountBinding account, BrokerProfileStatusDto? profile)
+    {
+        var profileName = profile?.DisplayName?.Trim();
+        if (FubonNeoAccountKey.TryFromBinding(account) is { } fubonKey)
+        {
+            var typeLabel = fubonKey.AccountType switch
+            {
+                "stock" => "證券",
+                "futopt" => "期貨",
+                _ => fubonKey.AccountType,
+            };
+            var core = $"{fubonKey.BranchNo}-{fubonKey.AccountNumber} ({typeLabel})";
+            return string.IsNullOrWhiteSpace(profileName)
+                ? core
+                : $"{profileName} · {core}";
+        }
+
+        if (string.IsNullOrWhiteSpace(profileName))
+        {
+            return account.DisplayName;
+        }
+
+        if (string.Equals(account.DisplayName.Trim(), profileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return profileName;
+        }
+
+        return $"{profileName} · {account.DisplayName}";
+    }
+
+    private static string? FindBrokerClientIdByConnectionRef(string brokersJsonPath, string connectionRef)
+    {
+        if (!File.Exists(brokersJsonPath))
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(brokersJsonPath));
+        if (!doc.RootElement.TryGetProperty("brokers", out var brokers) || brokers.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var broker in brokers.EnumerateArray())
+        {
+            var itemRef = broker.TryGetProperty("connectionRef", out var r) && r.ValueKind == JsonValueKind.String
+                ? r.GetString()
+                : null;
+            if (!string.Equals(itemRef, connectionRef, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var clientId = broker.TryGetProperty("clientId", out var c) && c.ValueKind == JsonValueKind.String
+                ? c.GetString()
+                : null;
+            if (!string.IsNullOrWhiteSpace(clientId))
+            {
+                return clientId;
+            }
+        }
+
+        return null;
     }
 
     public async Task<object> TestConnectionAsync(string profileId, string connectionRef, CancellationToken cancellationToken)

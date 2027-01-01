@@ -33,17 +33,6 @@ public static class FubonNeoLiveBootstrap
         ArgumentNullException.ThrowIfNull(postExecutionIngress);
         ArgumentNullException.ThrowIfNull(postMarketDataIngress);
 
-        var session = new FubonNeoSession(connectionOptions);
-        var book = new FubonNeoOrderResultBook();
-        var publisher = new FubonIngressPublisher(postExecutionIngress);
-        var router = new FubonNeoIngressRouter(
-            publisher,
-            book,
-            tryGetOrderStatus ?? (_ => null),
-            () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
-            postExecutionIngress,
-            specifications);
-
         var clientId = new BrokerClientId("fubon");
         var catalog = new QuantTrading.BrokerRouting.AccountBindingCatalog(
             [],
@@ -60,6 +49,19 @@ public static class FubonNeoLiveBootstrap
                     ReportedAccountQueryRatePerSecond = 10,
                 }
             ]);
+
+        var session = new FubonNeoSession(connectionOptions);
+        var book = new FubonNeoOrderResultBook();
+        var publisher = new FubonIngressPublisher(postExecutionIngress);
+        var router = new FubonNeoIngressRouter(
+            publisher,
+            book,
+            tryGetOrderStatus ?? (_ => null),
+            () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
+            postExecutionIngress,
+            specifications,
+            catalog,
+            clientId);
 
         var execution = new FubonNeoExecutionClient(
             session,

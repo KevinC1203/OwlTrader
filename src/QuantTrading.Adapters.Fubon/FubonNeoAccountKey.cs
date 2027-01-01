@@ -53,8 +53,5 @@ public readonly record struct FubonNeoAccountKey(string BranchNo, string Account
         return val.ToLowerInvariant();
     }
 
-    public bool Matches(Account account) =>
-        string.Equals(BranchNo, account.branchNo, StringComparison.Ordinal)
-        && string.Equals(AccountNumber, account.account, StringComparison.Ordinal)
-        && string.Equals(AccountType, account.accountType, StringComparison.OrdinalIgnoreCase);
+    public bool Matches(Account account) => this == FromSdkAccount(account);
 }

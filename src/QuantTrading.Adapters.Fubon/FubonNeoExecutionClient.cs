@@ -281,6 +281,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         }
 
         var sdkAccount = _sdk.ResolveAccount(order.AccountId.Value);
+        _book.RememberPendingOrder(order.OrderId, order.ClientOrderId);
         var response = _sdk.FutOpt.PlaceOrder(sdkAccount, futOrder, unblock: false);
         if (response.data is not null)
         {
@@ -321,6 +322,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         }
 
         var sdkAccount = _sdk.ResolveAccount(order.AccountId.Value);
+        _book.RememberPendingOrder(order.OrderId, order.ClientOrderId);
         var response = _sdk.Stock.PlaceOrder(sdkAccount, stockOrder, unblock: false);
         if (response.data is not null)
         {

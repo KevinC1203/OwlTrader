@@ -152,6 +152,11 @@ public static class MultiBrokerLiveBootstrap
         }
 
         var fubonAccount = accounts.FirstOrDefault(a => a.ExecutionClientId == clientId);
+        var brokerDisplayName = fubonAccount is not null && string.IsNullOrWhiteSpace(fubonAccount.FubonBranchNo)
+            ? fubonAccount.DisplayName
+            : fubonAccount?.DisplayName.Split(" · ", 2, StringSplitOptions.None)[0] is { Length: > 0 } prefix
+                ? prefix
+                : "Fubon Neo";
         var session = new FubonNeoSession(connection);
         var book = new FubonNeoOrderResultBook();
         var publisher = new FubonIngressPublisher(postExecutionIngress);
@@ -167,7 +172,7 @@ public static class MultiBrokerLiveBootstrap
 
         Action<IReadOnlyList<FubonNeo.Sdk.Account>>? onConnected = onFubonConnected is null ? null : discovered =>
         {
-            onFubonConnected(clientId, fubonAccount?.DisplayName ?? "Fubon Neo", discovered);
+            onFubonConnected(clientId, brokerDisplayName, discovered);
         };
 
         var fubonExecution = new FubonNeoExecutionClient(

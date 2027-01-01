@@ -58,6 +58,24 @@ public sealed class FubonNeoIngressRouter
         return null;
     }
 
+    private AccountId? ResolveAccountId(
+        ClientOrderId clientOrderId,
+        string? branchNo,
+        string? account,
+        string accountType)
+    {
+        if (_catalog is not null
+            && _clientId is not null
+            && !string.IsNullOrWhiteSpace(branchNo)
+            && !string.IsNullOrWhiteSpace(account))
+        {
+            return ResolveAccountIdForPayload(branchNo, account, accountType);
+        }
+
+        return _book.ResolveAccountId(clientOrderId)
+            ?? ResolveAccountIdForPayload(branchNo, account, accountType);
+    }
+
     public void HandleFutOptOrderResult(FutOptOrderResult result, bool isChanged)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -67,7 +85,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "futopt");
+        var accountId = ResolveAccountId(clientOrderId, result.branchNo, result.account, "futopt");
         if (accountId is null)
         {
             return;
@@ -93,7 +111,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "stock");
+        var accountId = ResolveAccountId(clientOrderId, result.branchNo, result.account, "stock");
         if (accountId is null)
         {
             return;
@@ -119,7 +137,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "futopt");
+        var accountId = ResolveAccountId(clientOrderId, data.branchNo, data.account, "futopt");
         if (accountId is null)
         {
             return;
@@ -139,7 +157,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "stock");
+        var accountId = ResolveAccountId(clientOrderId, data.branchNo, data.account, "stock");
         if (accountId is null)
         {
             return;

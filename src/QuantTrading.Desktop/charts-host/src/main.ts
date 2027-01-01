@@ -22,6 +22,7 @@ import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 import { openBrokerProfilesDialog } from './brokerProfilesDialog';
+import { formatAccountSelectorLabel, type RuntimeAccountItem } from './accountSelectorLabel';
 import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
@@ -265,7 +266,7 @@ async function renderLogin(): Promise<void> {
       void renderLogin();
     });
     document.getElementById('login-open-broker-profiles')?.addEventListener('click', () => {
-      void openBrokerProfilesDialog();
+      void openBrokerProfilesDialog().then(() => refreshAccounts());
     });
     document.getElementById('fubon-mode')?.addEventListener('change', () => syncFubonLoginFieldVisibility());
     syncFubonLoginFieldVisibility();
@@ -1077,9 +1078,12 @@ async function refreshAccounts(): Promise<void> {
   const select = document.getElementById('chart-account') as HTMLSelectElement | null;
   if (!select) return;
   const status = await getJson<{ selectedAccountId?: string | null }>('/api/runtime/status');
-  const payload = await getJson<{ accounts: Array<{ accountId: string; displayName: string }> }>('/api/runtime/accounts');
+  const payload = await getJson<{ accounts: RuntimeAccountItem[] }>('/api/runtime/accounts');
   select.innerHTML = payload.accounts
-    .map((a) => `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})">${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})</option>`)
+    .map((a) => {
+      const label = formatAccountSelectorLabel(a);
+      return `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(label)}">${escapeAttr(label)}</option>`;
+    })
     .join('');
   const selected = status.selectedAccountId ?? payload.accounts[0]?.accountId ?? '';
   if (selected) {
@@ -1346,7 +1350,9 @@ async function bootstrap(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.owl-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => showPage((btn.dataset.page ?? 'chart') as PageId));
   });
-  document.getElementById('btn-broker-profiles')?.addEventListener('click', () => void openBrokerProfilesDialog());
+  document.getElementById('btn-broker-profiles')?.addEventListener('click', () => {
+    void openBrokerProfilesDialog().then(() => refreshAccounts());
+  });
   document.getElementById('btn-symbol-mapping')?.addEventListener('click', () => void openSymbolMappingDialog());
   document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
   document.getElementById('chart-account')?.addEventListener('change', () => {

@@ -224,10 +224,10 @@ public sealed class FubonNeoSession : IDisposable
             return null;
         }
 
-        var key = new FubonNeoAccountKey(
-            _options.BranchNo.Trim(),
-            _options.AccountNumber.Trim(),
-            _options.AccountType.Trim());
+        var key = FubonNeoAccountKey.FromPayload(
+            _options.BranchNo,
+            _options.AccountNumber,
+            _options.AccountType);
         if (_accountsByKey.TryGetValue(key, out var found))
         {
             return found;

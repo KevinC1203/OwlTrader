@@ -41,6 +41,14 @@ public class FubonBrokerOrderBook
             Stock = result,
         });
 
+    public void RememberPendingOrder(OrderId orderId, ClientOrderId clientOrderId)
+    {
+        lock (_gate)
+        {
+            _byClientOrderId[clientOrderId] = orderId;
+        }
+    }
+
     public void Remember(OrderId orderId, ClientOrderId clientOrderId, AccountId accountId, FubonBrokerOrderHandle handle)
     {
         lock (_gate)
