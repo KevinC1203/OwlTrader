@@ -48,6 +48,16 @@ public sealed class ChartStrategyServiceTests
         }
     }
 
+    [Fact]
+    public void REQ014_AC10_ChartStrategyCatalogBridge_ExcludesMultiSymbolScannerStrategies()
+    {
+        var strategyCatalog = new QuantTrading.Strategy.StrategyCatalog();
+        var registered = ChartStrategyCatalogBridge.FromCatalog(strategyCatalog);
+
+        Assert.Contains(registered, s => s.Id == "sma-cross");
+        Assert.DoesNotContain(registered, s => s.Id == "calendar-spread-scanner");
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
