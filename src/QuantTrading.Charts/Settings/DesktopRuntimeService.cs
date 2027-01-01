@@ -241,7 +241,9 @@ public sealed class DesktopRuntimeService
 
             await _trading.ConnectBrokerClientAsync(new BrokerClientId(entry.ClientId), cancellationToken)
                 .ConfigureAwait(false);
-            if (SelectedAccountId is null)
+            var activeAccounts = _trading.GetTradingAccounts();
+            if (SelectedAccountId is null
+                || !activeAccounts.Any(a => string.Equals(a.AccountId.Value, SelectedAccountId, StringComparison.Ordinal)))
             {
                 SelectFirstAccount();
             }

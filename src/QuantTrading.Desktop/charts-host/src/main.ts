@@ -22,7 +22,10 @@ import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 import { openBrokerProfilesDialog } from './brokerProfilesDialog';
-import { formatAccountSelectorLabel, type RuntimeAccountItem } from './accountSelectorLabel';
+import {
+  populateAccountSelect,
+  type RuntimeAccountItem,
+} from './accountSelectorLabel';
 import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
@@ -356,6 +359,7 @@ async function saveLogin(
       msg.textContent = '登入設定已儲存';
     }
     setStatus('登入設定已儲存');
+    await refreshAccounts();
   } catch (err) {
     if (msg) {
       msg.className = 'owl-error';
@@ -383,6 +387,7 @@ async function testConnection(): Promise<void> {
       const summaries = res.accounts?.map(a => a.displaySummary).join(', ') ?? '';
       msg.textContent = summaries ? `測試連線成功 (Accounts: ${summaries})` : '測試連線成功';
     }
+    await refreshAccounts();
   } catch (err) {
     if (msg) {
       msg.className = 'owl-error';
@@ -424,6 +429,7 @@ async function stopRuntime(): Promise<void> {
   try {
     await sendJson('/api/runtime/stop', 'POST', {});
     setStatus('Runtime 已停止');
+    await refreshAccounts();
   } catch (err) {
     setStatus(String(err));
   }
@@ -1079,19 +1085,14 @@ async function refreshAccounts(): Promise<void> {
   if (!select) return;
   const status = await getJson<{ selectedAccountId?: string | null }>('/api/runtime/status');
   const payload = await getJson<{ accounts: RuntimeAccountItem[] }>('/api/runtime/accounts');
-  select.innerHTML = payload.accounts
-    .map((a) => {
-      const label = formatAccountSelectorLabel(a);
-      return `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(label)}">${escapeAttr(label)}</option>`;
-    })
-    .join('');
-  const selected = status.selectedAccountId ?? payload.accounts[0]?.accountId ?? '';
+  const previous = (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ ?? '';
+  const selected = populateAccountSelect(select, payload.accounts, status.selectedAccountId);
+  (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
   if (selected) {
-    select.value = selected;
-    const selectedText = select.options[select.selectedIndex]?.text ?? '';
-    select.title = selectedText;
-    (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
     await sendJson('/api/runtime/selected-account', 'PUT', { accountId: selected });
+  }
+  if (selected !== previous) {
+    void chartTradingUi?.refreshSnapshot();
   }
 }
 

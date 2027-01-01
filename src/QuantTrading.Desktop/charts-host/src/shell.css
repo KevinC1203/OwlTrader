@@ -50,23 +50,84 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
   color: var(--oac-mut, #9aa3b2);
   white-space: nowrap;
+}
+
+.owl-nav__account-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(480px, 42vw);
 }
 
 .owl-nav__account select {
   height: var(--oac-ctl-h, 28px);
   min-width: 140px;
   max-width: min(480px, 42vw);
-  padding: 0 8px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--oac-bd, #343b48);
   border-radius: var(--oac-radius, 5px);
   background: var(--oac-elev, #222833);
   color: var(--oac-tx, #d9dfe8);
   font: inherit;
   text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+}
+
+#shell.oac-widget .owl-nav__account select {
+  padding: 0 28px 0 10px;
+  color-scheme: dark;
+}
+
+#shell.oac-widget .owl-nav__account select:hover:not(:disabled) {
+  border-color: var(--oac-bd-hover, #4b5568);
+}
+
+#shell.oac-widget .owl-nav__account select:focus-visible {
+  outline: 2px solid var(--oac-ring, #4c8bf5);
+  outline-offset: 1px;
+}
+
+#shell.oac-widget .owl-nav__account select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.owl-nav__account select option {
+  background: var(--oac-panel, #171b23);
+  color: var(--oac-tx, #d9dfe8);
+}
+
+.owl-nav__account-select > .owl-nav__account-chev,
+#shell.oac-widget .owl-nav__account-select > .owl-nav__account-chev {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--oac-tx, #d9dfe8);
+  opacity: 0.78;
+}
+
+.owl-nav__account-select:hover > .owl-nav__account-chev {
+  opacity: 1;
+}
+
+.owl-nav__account-select:has(select:disabled) > .owl-nav__account-chev {
+  opacity: 0.35;
 }
 
 .owl-nav__arm {

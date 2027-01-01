@@ -20,6 +20,9 @@ describe('shell layout', () => {
 
     expect(css).toMatch(/\.owl-nav__trailing\s*\{[^}]*margin-left:\s*auto/s);
     expect(css).toMatch(/\.owl-nav__account select\s*\{[^}]*max-width:\s*min\(480px,\s*42vw\)/s);
+    expect(html).toMatch(/class="oac-select owl-nav__account-select"[^>]*>[\s\S]*<select id="chart-account"[\s\S]*class="oac-chev owl-nav__account-chev"[\s\S]*<svg/s);
+    expect(css).toMatch(/#shell\.oac-widget \.owl-nav__account select\s*\{[^}]*padding:\s*0 28px 0 10px/s);
+    expect(css).toMatch(/\.owl-nav__account-select > \.owl-nav__account-chev/);
     expect(css).toMatch(/\.owl-nav__chart-toggles/);
     expect(css).not.toMatch(/\.owl-chart-toolbar\s*\{/);
     expect(css).toMatch(/#terminal \.oac-sym__ex\s*\{[^}]*display:\s*none !important/s);
