@@ -59,7 +59,8 @@ public sealed class FubonNeoIngressRouter
     }
 
     private AccountId? ResolveAccountId(
-        ClientOrderId clientOrderId,
+        OrderId orderId,
+        ClientOrderId? clientOrderId,
         string? branchNo,
         string? account,
         string accountType)
@@ -72,20 +73,21 @@ public sealed class FubonNeoIngressRouter
             return ResolveAccountIdForPayload(branchNo, account, accountType);
         }
 
-        return _book.ResolveAccountId(clientOrderId)
+        return _book.ResolveAccountId(orderId)
+            ?? (clientOrderId.HasValue ? _book.ResolveAccountId(clientOrderId.Value) : null)
             ?? ResolveAccountIdForPayload(branchNo, account, accountType);
     }
 
     public void HandleFutOptOrderResult(FutOptOrderResult result, bool isChanged)
     {
         ArgumentNullException.ThrowIfNull(result);
-        var clientOrderId = new ClientOrderId(result.userDef ?? string.Empty);
-        if (_book.ResolveOrderId(clientOrderId) is not { } orderId)
+        if (_book.ResolveOrderId(result.userDef, result.orderNo) is not { } orderId)
         {
             return;
         }
 
-        var accountId = ResolveAccountId(clientOrderId, result.branchNo, result.account, "futopt");
+        var clientOrderId = ResolveClientOrderId(orderId, result.userDef, result.orderNo);
+        var accountId = ResolveAccountId(orderId, clientOrderId, result.branchNo, result.account, "futopt");
         if (accountId is null)
         {
             return;
@@ -105,13 +107,13 @@ public sealed class FubonNeoIngressRouter
     public void HandleStockOrderResult(OrderResult result, bool isChanged)
     {
         ArgumentNullException.ThrowIfNull(result);
-        var clientOrderId = new ClientOrderId(result.userDef ?? string.Empty);
-        if (_book.ResolveOrderId(clientOrderId) is not { } orderId)
+        if (_book.ResolveOrderId(result.userDef, result.orderNo) is not { } orderId)
         {
             return;
         }
 
-        var accountId = ResolveAccountId(clientOrderId, result.branchNo, result.account, "stock");
+        var clientOrderId = ResolveClientOrderId(orderId, result.userDef, result.orderNo);
+        var accountId = ResolveAccountId(orderId, clientOrderId, result.branchNo, result.account, "stock");
         if (accountId is null)
         {
             return;
@@ -131,33 +133,54 @@ public sealed class FubonNeoIngressRouter
     public void HandleFutOptFill(FutOptFilledData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var clientOrderId = new ClientOrderId(data.userDef ?? string.Empty);
-        if (_book.ResolveOrderId(clientOrderId) is not { } orderId)
+        if (_book.ResolveOrderId(data.userDef, data.orderNo) is not { } orderId)
         {
             return;
         }
 
-        var accountId = ResolveAccountId(clientOrderId, data.branchNo, data.account, "futopt");
+        var clientOrderId = TryResolveClientOrderId(orderId, data.userDef);
+        var accountId = ResolveAccountId(orderId, clientOrderId, data.branchNo, data.account, "futopt");
         if (accountId is null)
         {
             return;
         }
 
-        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId.Value, _clock, _specifications) with { OrderId = orderId };
+        var trackedInstrument = _book.ResolveInstrumentId(orderId);
+        var fill = FubonNeoFillCodec.ToDomainFill(
+            data,
+            accountId.Value,
+            _clock,
+            _specifications,
+            trackedOrderId: orderId,
+            trackedInstrumentId: trackedInstrument);
         var key = FubonNeoFillCodec.BuildDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
+    }
+
+    private ClientOrderId ResolveClientOrderId(OrderId orderId, string? userDef, string? orderNo) =>
+        TryResolveClientOrderId(orderId, userDef)
+        ?? new ClientOrderId(!string.IsNullOrWhiteSpace(orderNo) ? orderNo.Trim() : orderId.Value);
+
+    private ClientOrderId? TryResolveClientOrderId(OrderId orderId, string? userDef)
+    {
+        if (!string.IsNullOrWhiteSpace(userDef))
+        {
+            return new ClientOrderId(userDef.Trim());
+        }
+
+        return _book.ResolveClientOrderId(orderId);
     }
 
     public void HandleStockFill(FilledData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var clientOrderId = new ClientOrderId(data.userDef ?? string.Empty);
-        if (_book.ResolveOrderId(clientOrderId) is not { } orderId)
+        if (_book.ResolveOrderId(data.userDef, data.orderNo) is not { } orderId)
         {
             return;
         }
 
-        var accountId = ResolveAccountId(clientOrderId, data.branchNo, data.account, "stock");
+        var clientOrderId = TryResolveClientOrderId(orderId, data.userDef);
+        var accountId = ResolveAccountId(orderId, clientOrderId, data.branchNo, data.account, "stock");
         if (accountId is null)
         {
             return;

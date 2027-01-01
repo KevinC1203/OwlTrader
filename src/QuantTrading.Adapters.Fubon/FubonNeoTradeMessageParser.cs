@@ -48,6 +48,7 @@ public static class FubonNeoTradeMessageParser
             : (long?)null;
         var eventNs = ParseMicrosTimestamp(data, receive);
 
+        var isSpreadSymbol = brokerSymbol.Contains('/', StringComparison.Ordinal);
         var events = new List<TradeMarketDataEvent>();
         foreach (var trade in trades.EnumerateArray())
         {
@@ -59,7 +60,7 @@ public static class FubonNeoTradeMessageParser
 
             var price = priceEl.GetDecimal();
             var size = sizeEl.GetDecimal();
-            if (price <= 0 || size <= 0)
+            if ((!isSpreadSymbol && price <= 0) || size <= 0)
             {
                 continue;
             }

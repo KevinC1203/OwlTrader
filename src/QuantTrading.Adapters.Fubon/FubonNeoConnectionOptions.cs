@@ -28,6 +28,12 @@ public sealed class FubonNeoConnectionOptions
 
     public string? AccountType { get; init; }
 
+    /// <summary>
+    /// Governance gate for live TAIFEX calendar spread orders (ADR-009 / REQ-014).
+    /// Must remain <c>false</c> by default until ADR-009 is Accepted and REQ-014 is Approved.
+    /// </summary>
+    public bool EnableLiveCalendarSpreadOrders { get; init; }
+
     public void ValidateOrThrow() => ValidateCredentialsOrThrow();
 
     public void ValidateCredentialsOrThrow()

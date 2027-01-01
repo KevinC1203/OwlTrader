@@ -13,7 +13,9 @@ public static class FubonNeoFillCodec
         FutOptFilledData data,
         AccountId accountId,
         Func<UtcNanoseconds> clock,
-        IInstrumentSpecificationSource? specifications = null)
+        IInstrumentSpecificationSource? specifications = null,
+        OrderId? trackedOrderId = null,
+        InstrumentId? trackedInstrumentId = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (string.IsNullOrWhiteSpace(data.symbol) || string.IsNullOrWhiteSpace(data.expiryDate))
@@ -21,7 +23,8 @@ public static class FubonNeoFillCodec
             throw new InvalidOperationException("Fubon fill is missing symbol or expiryDate.");
         }
 
-        var instrument = FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol, data.expiryDate, specifications);
+        var instrument = trackedInstrumentId ?? ResolveFutOptInstrument(data, specifications);
+        var orderId = trackedOrderId ?? ResolveFutOptOrderId(data);
         var qty = new Quantity(data.filledLot);
         var price = new Price((decimal)data.filledPrice);
         var eventTime = TryParseFillTimestamp(data.date, data.filledTime, clock);
@@ -30,7 +33,7 @@ public static class FubonNeoFillCodec
         return new Fill
         {
             FillId = new FillId(BuildDeduplicationKey(data)),
-            OrderId = new OrderId(data.userDef ?? string.Empty),
+            OrderId = orderId,
             InstrumentId = instrument,
             Side = data.buySell == BsAction.Buy ? OrderSide.Buy : OrderSide.Sell,
             Quantity = qty,
@@ -41,6 +44,44 @@ public static class FubonNeoFillCodec
             ReceiveTimestamp = clock(),
             VenueExecutionId = data.filledNo,
         };
+    }
+
+    private static InstrumentId ResolveFutOptInstrument(
+        FutOptFilledData data,
+        IInstrumentSpecificationSource? specifications)
+    {
+        if (!string.IsNullOrWhiteSpace(data.symbolLeg2))
+        {
+            if (!string.IsNullOrWhiteSpace(data.expiryDateLeg2))
+            {
+                return FubonNeoInstrumentCodec.FromBrokerSpreadSymbol(
+                    data.symbol!,
+                    data.expiryDate!,
+                    data.symbolLeg2,
+                    data.expiryDateLeg2,
+                    specifications);
+            }
+
+            var leg1 = FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol!, data.expiryDate!, specifications);
+            return new InstrumentId($"{leg1.Value}/{data.symbolLeg2.Trim()}");
+        }
+
+        return FubonNeoInstrumentCodec.FromBrokerSymbol(data.symbol!, data.expiryDate!, specifications);
+    }
+
+    private static OrderId ResolveFutOptOrderId(FutOptFilledData data)
+    {
+        if (!string.IsNullOrWhiteSpace(data.userDef))
+        {
+            return new OrderId(data.userDef.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(data.orderNo))
+        {
+            return new OrderId($"broker:{data.orderNo.Trim()}");
+        }
+
+        throw new InvalidOperationException("Fubon fill is missing both userDef and orderNo.");
     }
 
     public static Fill ToDomainFill(

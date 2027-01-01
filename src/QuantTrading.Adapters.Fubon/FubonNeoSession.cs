@@ -34,6 +34,9 @@ public sealed class FubonNeoSession : IDisposable
 
     public FubonSDK Sdk => _sdk ?? throw new InvalidOperationException("Fubon session is not connected.");
 
+    /// <summary>Governance gate for live calendar spread orders (ADR-009 / REQ-014; default false).</summary>
+    public bool EnableLiveCalendarSpreadOrders => _options.EnableLiveCalendarSpreadOrders;
+
     /// <summary>Legacy single-account accessor; use <see cref="ResolveSdkAccount"/> for routed trading.</summary>
     public Account Account => ResolveSdkAccountFallback();
 
