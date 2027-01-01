@@ -79,16 +79,6 @@ public sealed class FubonNeoSession : IDisposable
                 return match;
             }
 
-            if (_discoveredAccounts.Count == 1)
-            {
-                return _discoveredAccounts[0];
-            }
-
-            if (TryResolveLegacyOptionsLocked() is { } legacy)
-            {
-                return legacy;
-            }
-
             throw new InvalidOperationException(
                 $"Fubon account '{binding.AccountId.Value}' is not bound to a discovered Neo account (branch/account/type).");
         }
@@ -243,13 +233,12 @@ public sealed class FubonNeoSession : IDisposable
             return found;
         }
 
-        var name = _options.AccountName?.Trim() ?? string.Empty;
-        return new Account(name, key.BranchNo, key.AccountNumber, key.AccountType);
+        return null;
     }
 
     private void EnsureConnectedLocked()
     {
-        if (_sdk is null)
+        if (_sdk is null && _discoveredAccounts.Count == 0)
         {
             throw new InvalidOperationException("Fubon session is not connected.");
         }

@@ -14,6 +14,8 @@ public sealed class FubonNeoIngressRouter
     private readonly Func<UtcNanoseconds> _clock;
     private readonly Action<IExecutionIngressEvent> _post;
     private readonly IInstrumentSpecificationSource? _specifications;
+    private readonly IAccountBindingCatalog? _catalog;
+    private readonly BrokerClientId? _clientId;
 
     public FubonNeoIngressRouter(
         FubonIngressPublisher publisher,
@@ -22,7 +24,9 @@ public sealed class FubonNeoIngressRouter
         AccountId fallbackAccountId,
         Func<UtcNanoseconds> clock,
         Action<IExecutionIngressEvent> post,
-        IInstrumentSpecificationSource? specifications = null)
+        IInstrumentSpecificationSource? specifications = null,
+        IAccountBindingCatalog? catalog = null,
+        BrokerClientId? clientId = null)
     {
         _publisher = publisher;
         _book = book;
@@ -31,6 +35,30 @@ public sealed class FubonNeoIngressRouter
         _clock = clock;
         _post = post;
         _specifications = specifications;
+        _catalog = catalog;
+        _clientId = clientId;
+    }
+
+    private AccountId? ResolveAccountIdForPayload(string? branchNo, string? account, string accountType)
+    {
+        if (_catalog is null || _clientId is null || string.IsNullOrWhiteSpace(branchNo) || string.IsNullOrWhiteSpace(account))
+        {
+            return null;
+        }
+
+        foreach (var b in _catalog.List())
+        {
+            if (b.ExecutionClientId == _clientId.Value &&
+                string.Equals(b.FubonBranchNo, branchNo, StringComparison.Ordinal) &&
+                string.Equals(b.FubonAccountNumber, account, StringComparison.Ordinal) &&
+                (string.Equals(b.FubonAccountType, accountType, StringComparison.OrdinalIgnoreCase) ||
+                 (string.Equals(b.FubonAccountType, "F", StringComparison.OrdinalIgnoreCase) && string.Equals(accountType, "futopt", StringComparison.OrdinalIgnoreCase))))
+            {
+                return b.AccountId;
+            }
+        }
+
+        return null;
     }
 
     public void HandleFutOptOrderResult(FutOptOrderResult result, bool isChanged)
@@ -42,7 +70,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "futopt") ?? _fallbackAccountId;
         _book.RememberFutOpt(orderId, clientOrderId, accountId, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
@@ -63,7 +91,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "stock") ?? _fallbackAccountId;
         _book.RememberStock(orderId, clientOrderId, accountId, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
@@ -84,7 +112,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "futopt") ?? _fallbackAccountId;
         var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock, _specifications) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
@@ -99,7 +127,7 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "stock") ?? _fallbackAccountId;
         var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildStockDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));

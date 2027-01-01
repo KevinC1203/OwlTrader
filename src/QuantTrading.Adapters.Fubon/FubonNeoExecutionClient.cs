@@ -20,6 +20,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private readonly IInstrumentSpecificationSource? _specifications;
     private readonly Func<DateTime> _taipeiClock;
     private readonly Action<IExecutionIngressEvent> _postIngress;
+    private readonly Action<IReadOnlyList<Account>>? _onConnected;
     private static readonly TimeZoneInfo Taipei =
         TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
     private readonly FubonSdkTransientErrorRecovery _recovery;
@@ -34,7 +35,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         Action<IExecutionIngressEvent> postIngress,
         IInstrumentSpecificationSource? specifications = null,
         Func<TradingSessionKind>? sessionKind = null,
-        Action<string>? onRecoveryCircuitTripped = null)
+        Action<string>? onRecoveryCircuitTripped = null,
+        Action<IReadOnlyList<Account>>? onConnected = null)
         : this(
             session,
             new FubonNeoSdkSession(session, catalog),
@@ -46,7 +48,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             postIngress,
             specifications,
             sessionKind,
-            onRecoveryCircuitTripped)
+            onRecoveryCircuitTripped,
+            onConnected)
     {
     }
 
@@ -61,7 +64,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         Action<IExecutionIngressEvent> postIngress,
         IInstrumentSpecificationSource? specifications,
         Func<TradingSessionKind>? sessionKind,
-        Action<string>? onRecoveryCircuitTripped)
+        Action<string>? onRecoveryCircuitTripped,
+        Action<IReadOnlyList<Account>>? onConnected)
     {
         _session = session;
         _sdk = sdk;
@@ -71,6 +75,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         _publisher = publisher;
         _router = router;
         _postIngress = postIngress;
+        _onConnected = onConnected;
         _specifications = specifications;
         _ = sessionKind;
         _taipeiClock = () => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Taipei);
@@ -98,6 +103,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     {
         cancellationToken.ThrowIfCancellationRequested();
         _session.Connect();
+        _onConnected?.Invoke(_session.DiscoveredAccounts);
         _session.WireTradingCallbacks(
             result => _router.HandleFutOptOrderResult(result, isChanged: false),
             result => _router.HandleFutOptOrderResult(result, isChanged: true),

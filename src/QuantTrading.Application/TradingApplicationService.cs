@@ -124,7 +124,18 @@ public sealed class TradingApplicationService : ITradingApplicationService
             holder.PostMarket,
             fubonConnections,
             marginCheckEnabled: paths.MarginCheckEnabled,
-            runtimeLogs: RuntimeLogs);
+            runtimeLogs: RuntimeLogs,
+            onFubonConnected: (clientId, displayName, discovered) =>
+            {
+                FubonNeoAccountsSynchronizer.SyncDiscoveredAccounts(
+                    paths.BrokersJsonPath,
+                    paths.AccountsJsonPath,
+                    clientId,
+                    displayName,
+                    discovered);
+                var reloaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
+                _accountCatalog?.UpsertBindings(reloaded.Accounts);
+            });
 
         holder.Kernel = components.Runtime.Kernel;
         _live = components.Runtime;

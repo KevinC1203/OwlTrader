@@ -443,27 +443,27 @@ public sealed class BrokerProfileService
             broker["connectionRef"] = connectionRef;
             broker["fubonAccount"] = new JsonObject
             {
-                ["loginMode"] = "password",
-                ["branchNo"] = "",
-                ["accountNumber"] = "",
-                ["accountName"] = entry.DisplayName,
-                ["accountType"] = "F",
+                ["loginMode"] = "password"
             };
         }
 
         brokers.Add(broker);
-        var accountId = entry.AdapterKind == BrokerAdapterKinds.PaperTrader
-            ? $"{entry.ClientId}-acct"
-            : $"{entry.ClientId}-main";
-        accounts.Add(new JsonObject
+        if (entry.AdapterKind != BrokerAdapterKinds.FubonNeo)
         {
-            ["accountId"] = accountId,
-            ["displayName"] = entry.DisplayName,
-            ["executionClientId"] = entry.ClientId,
-            ["dataClientId"] = entry.ClientId,
-            ["liveTradingEnabled"] = true,
-            ["allowedAssetClasses"] = new JsonArray("Future"),
-        });
+            var accountId = entry.AdapterKind == BrokerAdapterKinds.PaperTrader
+                ? $"{entry.ClientId}-acct"
+                : $"{entry.ClientId}-main";
+            accounts.Add(new JsonObject
+            {
+                ["accountId"] = accountId,
+                ["displayName"] = entry.DisplayName,
+                ["executionClientId"] = entry.ClientId,
+                ["dataClientId"] = entry.ClientId,
+                ["liveTradingEnabled"] = true,
+                ["allowedAssetClasses"] = new JsonArray("Future"),
+            });
+        }
+        
         PersistBrokersAndAccountsLocked(brokers, accounts);
     }
 
@@ -483,10 +483,6 @@ public sealed class BrokerProfileService
             accounts,
             a => string.Equals(a?["executionClientId"]?.GetValue<string>(), clientId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(a?["dataClientId"]?.GetValue<string>(), clientId, StringComparison.OrdinalIgnoreCase));
-        if (accounts.Count == 0)
-        {
-            throw new InvalidOperationException("Cannot remove the last account from accounts.json.");
-        }
 
         PersistBrokersAndAccountsLocked(brokers, accounts);
     }
@@ -684,10 +680,6 @@ public sealed class BrokerProfileService
             throw new InvalidOperationException("brokers.json must declare at least one configured broker.");
         }
 
-        if (accountsClone.Count == 0)
-        {
-            throw new InvalidOperationException("accounts.json must declare at least one configured account.");
-        }
         File.WriteAllText(
             _layout.BrokersPath,
             new JsonObject { ["brokers"] = brokersClone }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));

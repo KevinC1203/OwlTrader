@@ -86,11 +86,6 @@ public static class BrokerConfigDocuments
             });
         }
 
-        if (list.Count == 0)
-        {
-            throw new InvalidOperationException("accounts.json must declare at least one account.");
-        }
-
         return list;
     }
 

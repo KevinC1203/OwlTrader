@@ -9,4 +9,6 @@ public interface IAccountBindingCatalog
     bool TryResolve(AccountId accountId, out TradingAccountBinding binding);
 
     BrokerCapabilityDeclaration? TryGetCapabilities(BrokerClientId clientId);
+
+    void UpsertBindings(IEnumerable<TradingAccountBinding> bindings);
 }
