@@ -10,7 +10,6 @@ public sealed class FubonNeoIngressRouter
     private readonly FubonIngressPublisher _publisher;
     private readonly FubonNeoOrderResultBook _book;
     private readonly Func<OrderId, OrderStatus?> _tryGetCoreStatus;
-    private readonly AccountId _fallbackAccountId;
     private readonly Func<UtcNanoseconds> _clock;
     private readonly Action<IExecutionIngressEvent> _post;
     private readonly IInstrumentSpecificationSource? _specifications;
@@ -21,7 +20,6 @@ public sealed class FubonNeoIngressRouter
         FubonIngressPublisher publisher,
         FubonNeoOrderResultBook book,
         Func<OrderId, OrderStatus?> tryGetCoreStatus,
-        AccountId fallbackAccountId,
         Func<UtcNanoseconds> clock,
         Action<IExecutionIngressEvent> post,
         IInstrumentSpecificationSource? specifications = null,
@@ -31,7 +29,6 @@ public sealed class FubonNeoIngressRouter
         _publisher = publisher;
         _book = book;
         _tryGetCoreStatus = tryGetCoreStatus;
-        _fallbackAccountId = fallbackAccountId;
         _clock = clock;
         _post = post;
         _specifications = specifications;
@@ -46,15 +43,15 @@ public sealed class FubonNeoIngressRouter
             return null;
         }
 
+        var payloadKey = FubonNeoAccountKey.FromPayload(branchNo, account, accountType);
         foreach (var b in _catalog.List())
         {
-            if (b.ExecutionClientId == _clientId.Value &&
-                string.Equals(b.FubonBranchNo, branchNo, StringComparison.Ordinal) &&
-                string.Equals(b.FubonAccountNumber, account, StringComparison.Ordinal) &&
-                (string.Equals(b.FubonAccountType, accountType, StringComparison.OrdinalIgnoreCase) ||
-                 (string.Equals(b.FubonAccountType, "F", StringComparison.OrdinalIgnoreCase) && string.Equals(accountType, "futopt", StringComparison.OrdinalIgnoreCase))))
+            if (b.ExecutionClientId == _clientId.Value && FubonNeoAccountKey.TryFromBinding(b) is { } key)
             {
-                return b.AccountId;
+                if (key == payloadKey)
+                {
+                    return b.AccountId;
+                }
             }
         }
 
@@ -70,8 +67,13 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "futopt") ?? _fallbackAccountId;
-        _book.RememberFutOpt(orderId, clientOrderId, accountId, result);
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "futopt");
+        if (accountId is null)
+        {
+            return;
+        }
+
+        _book.RememberFutOpt(orderId, clientOrderId, accountId.Value, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
         _publisher.PublishStatus(
@@ -91,8 +93,13 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "stock") ?? _fallbackAccountId;
-        _book.RememberStock(orderId, clientOrderId, accountId, result);
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(result.branchNo, result.account, "stock");
+        if (accountId is null)
+        {
+            return;
+        }
+
+        _book.RememberStock(orderId, clientOrderId, accountId.Value, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
         _publisher.PublishStatus(
@@ -112,8 +119,13 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "futopt") ?? _fallbackAccountId;
-        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock, _specifications) with { OrderId = orderId };
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "futopt");
+        if (accountId is null)
+        {
+            return;
+        }
+
+        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId.Value, _clock, _specifications) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
     }
@@ -127,8 +139,13 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "stock") ?? _fallbackAccountId;
-        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock) with { OrderId = orderId };
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? ResolveAccountIdForPayload(data.branchNo, data.account, "stock");
+        if (accountId is null)
+        {
+            return;
+        }
+
+        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId.Value, _clock) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildStockDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
     }

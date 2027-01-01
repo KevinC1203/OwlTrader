@@ -10,5 +10,7 @@ public interface IAccountBindingCatalog
 
     BrokerCapabilityDeclaration? TryGetCapabilities(BrokerClientId clientId);
 
+    void ReplaceBindingsForClient(BrokerClientId clientId, IEnumerable<TradingAccountBinding> bindings);
+
     void UpsertBindings(IEnumerable<TradingAccountBinding> bindings);
 }

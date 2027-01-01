@@ -40,23 +40,13 @@ public static class FubonNeoLiveBootstrap
             publisher,
             book,
             tryGetOrderStatus ?? (_ => null),
-            accountId,
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
             postExecutionIngress,
             specifications);
 
         var clientId = new BrokerClientId("fubon");
         var catalog = new QuantTrading.BrokerRouting.AccountBindingCatalog(
-            [
-                new TradingAccountBinding
-                {
-                    AccountId = accountId,
-                    DisplayName = "Fubon",
-                    ExecutionClientId = clientId,
-                    DataClientId = clientId,
-                    LiveTradingEnabled = true,
-                }
-            ],
+            [],
             [
                 new BrokerCapabilityDeclaration
                 {
@@ -80,7 +70,26 @@ public static class FubonNeoLiveBootstrap
             clientId,
             postExecutionIngress,
             specifications,
-            sessionKind);
+            sessionKind,
+            onConnected: discovered =>
+            {
+                var bindings = discovered.Select(d =>
+                {
+                    var key = FubonNeoAccountKey.FromSdkAccount(d);
+                    return new TradingAccountBinding
+                    {
+                        AccountId = new AccountId($"{clientId.Value}-{key.BranchNo}-{key.AccountNumber}-{key.AccountType}"),
+                        DisplayName = "Fubon",
+                        ExecutionClientId = clientId,
+                        DataClientId = clientId,
+                        LiveTradingEnabled = true,
+                        FubonBranchNo = key.BranchNo,
+                        FubonAccountNumber = key.AccountNumber,
+                        FubonAccountType = key.AccountType
+                    };
+                }).ToList();
+                catalog.ReplaceBindingsForClient(clientId, bindings);
+            });
 
         var queries = new FubonNeoBrokerQueries(session, catalog, specifications);
         var marginCache = new CachedMarginRiskSnapshotProvider(TimeSpan.FromSeconds(30));

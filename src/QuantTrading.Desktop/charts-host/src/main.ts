@@ -1079,11 +1079,13 @@ async function refreshAccounts(): Promise<void> {
   const status = await getJson<{ selectedAccountId?: string | null }>('/api/runtime/status');
   const payload = await getJson<{ accounts: Array<{ accountId: string; displayName: string }> }>('/api/runtime/accounts');
   select.innerHTML = payload.accounts
-    .map((a) => `<option value="${escapeAttr(a.accountId)}">${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})</option>`)
+    .map((a) => `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})">${escapeAttr(a.displayName)} (${escapeAttr(a.accountId)})</option>`)
     .join('');
   const selected = status.selectedAccountId ?? payload.accounts[0]?.accountId ?? '';
   if (selected) {
     select.value = selected;
+    const selectedText = select.options[select.selectedIndex]?.text ?? '';
+    select.title = selectedText;
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
     await sendJson('/api/runtime/selected-account', 'PUT', { accountId: selected });
   }
@@ -1348,7 +1350,9 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-symbol-mapping')?.addEventListener('click', () => void openSymbolMappingDialog());
   document.getElementById('btn-kill-switch')?.addEventListener('click', () => void triggerKillSwitchAction());
   document.getElementById('chart-account')?.addEventListener('change', () => {
-    const value = (document.getElementById('chart-account') as HTMLSelectElement).value;
+    const el = document.getElementById('chart-account') as HTMLSelectElement;
+    const value = el.value;
+    el.title = el.options[el.selectedIndex]?.text ?? '';
     (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = value;
     void sendJson('/api/runtime/selected-account', 'PUT', { accountId: value });
     void chartTradingUi?.refreshSnapshot();

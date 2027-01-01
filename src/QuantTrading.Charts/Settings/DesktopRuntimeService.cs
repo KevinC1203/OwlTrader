@@ -222,7 +222,8 @@ public sealed class DesktopRuntimeService
                     _settings.Layout.RiskLimitsPath,
                     _settings.Layout.RuntimePath,
                     _settings.Layout.CatalogPath,
-                    _settings.Layout.ReconciliationPath);
+                    _settings.Layout.ReconciliationPath,
+                    requireVerifiedForLive: false);
                 if (errors.Count > 0)
                 {
                     throw new InvalidOperationException("Live startup blocked: " + string.Join(" ", errors));
@@ -282,16 +283,22 @@ public sealed class DesktopRuntimeService
             _settings.Layout.BrokersPath,
             connectionRef,
             _secrets.Get);
-        await _trading.TestFubonConnectionAsync(
+
+        var profileId = _brokerProfiles?.ListStatuses().FirstOrDefault(p => string.Equals(p.AdapterKind, BrokerAdapterKinds.FubonNeo, StringComparison.OrdinalIgnoreCase))?.ProfileId;
+        var entry = profileId is null ? null : _brokerProfiles?.GetProfile(profileId);
+        var clientId = entry?.ClientId ?? "fubon";
+        var displayName = entry?.DisplayName ?? "Fubon";
+
+        var summaries = await _trading.TestFubonConnectionAsync(
             _settings.Layout.BrokersPath,
             _settings.Layout.AccountsPath,
-            new BrokerClientId("fubon"),
-            "Fubon",
+            new BrokerClientId(clientId),
+            displayName,
             options,
             cancellationToken).ConfigureAwait(false);
         SetStatus($"Connection '{connectionRef}' succeeded");
-        _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}).");
-        return new { ok = true };
+        _logs?.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}). Discovered {summaries.Count} accounts.");
+        return new { ok = true, accounts = summaries };
     }
 
     public async Task<object> TestConnectionAsync(string profileId, string connectionRef, CancellationToken cancellationToken)

@@ -59,13 +59,14 @@ body,
 .owl-nav__account select {
   height: var(--oac-ctl-h, 28px);
   min-width: 100px;
-  max-width: min(200px, 28vw);
+  max-width: min(320px, 35vw);
   padding: 0 8px;
   border: 1px solid var(--oac-bd, #343b48);
   border-radius: var(--oac-radius, 5px);
   background: var(--oac-elev, #222833);
   color: var(--oac-tx, #d9dfe8);
   font: inherit;
+  text-overflow: ellipsis;
 }
 
 .owl-nav__arm {

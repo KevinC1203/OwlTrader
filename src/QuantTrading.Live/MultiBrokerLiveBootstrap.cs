@@ -159,7 +159,6 @@ public static class MultiBrokerLiveBootstrap
             publisher,
             book,
             tryGetCoreStatus,
-            fubonAccount?.AccountId ?? new AccountId($"{clientId.Value}-main"),
             () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L),
             postExecutionIngress,
             specifications: specifications,

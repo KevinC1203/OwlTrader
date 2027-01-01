@@ -134,7 +134,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
                     displayName,
                     discovered);
                 var reloaded = BrokerConfigDocuments.LoadRequired(paths.BrokersJsonPath, paths.AccountsJsonPath);
-                _accountCatalog?.UpsertBindings(reloaded.Accounts);
+                _accountCatalog?.ReplaceBindingsForClient(clientId, reloaded.Accounts.Where(a => a.ExecutionClientId == clientId || a.DataClientId == clientId).ToList());
             });
 
         holder.Kernel = components.Runtime.Kernel;

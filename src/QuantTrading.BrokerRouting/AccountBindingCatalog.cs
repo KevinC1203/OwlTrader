@@ -40,6 +40,28 @@ public sealed class AccountBindingCatalog : IAccountBindingCatalog
     public BrokerCapabilityDeclaration? TryGetCapabilities(BrokerClientId clientId) =>
         _capabilities.TryGetValue(clientId, out var cap) ? cap : null;
 
+    public void ReplaceBindingsForClient(BrokerClientId clientId, IEnumerable<TradingAccountBinding> bindings)
+    {
+        ArgumentNullException.ThrowIfNull(bindings);
+        lock (_gate)
+        {
+            var next = new Dictionary<AccountId, TradingAccountBinding>(_byAccount);
+            // Remove all existing bindings for this client
+            var toRemove = next.Values.Where(b => b.ExecutionClientId == clientId || b.DataClientId == clientId).Select(b => b.AccountId).ToList();
+            foreach (var r in toRemove)
+            {
+                next.Remove(r);
+            }
+
+            foreach (var b in bindings)
+            {
+                next[b.AccountId] = b;
+            }
+
+            _byAccount = next;
+        }
+    }
+
     public void UpsertBindings(IEnumerable<TradingAccountBinding> bindings)
     {
         ArgumentNullException.ThrowIfNull(bindings);

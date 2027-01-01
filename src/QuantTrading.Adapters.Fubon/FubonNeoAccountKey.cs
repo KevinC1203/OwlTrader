@@ -10,7 +10,7 @@ public readonly record struct FubonNeoAccountKey(string BranchNo, string Account
         new(
             account.branchNo?.Trim() ?? string.Empty,
             account.account?.Trim() ?? string.Empty,
-            account.accountType?.Trim() ?? string.Empty);
+            NormalizeType(account.accountType));
 
     public static FubonNeoAccountKey? TryFromBinding(TradingAccountBinding binding)
     {
@@ -21,16 +21,36 @@ public readonly record struct FubonNeoAccountKey(string BranchNo, string Account
             return null;
         }
 
-        var type = binding.FubonAccountType.Trim();
-        if (string.Equals(type, "futopt", StringComparison.OrdinalIgnoreCase))
-        {
-            type = "F";
-        }
-
         return new FubonNeoAccountKey(
             binding.FubonBranchNo.Trim(),
             binding.FubonAccountNumber.Trim(),
-            type);
+            NormalizeType(binding.FubonAccountType));
+    }
+
+    public static FubonNeoAccountKey FromPayload(string branchNo, string account, string accountType) =>
+        new(
+            branchNo.Trim(),
+            account.Trim(),
+            NormalizeType(accountType));
+
+    private static string NormalizeType(string? t)
+    {
+        var val = t?.Trim() ?? string.Empty;
+        if (string.Equals(val, "f", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(val, "future", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(val, "option", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(val, "futopt", StringComparison.OrdinalIgnoreCase))
+        {
+            return "futopt";
+        }
+
+        if (string.Equals(val, "s", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(val, "stock", StringComparison.OrdinalIgnoreCase))
+        {
+            return "stock";
+        }
+
+        return val.ToLowerInvariant();
     }
 
     public bool Matches(Account account) =>
