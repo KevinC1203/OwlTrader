@@ -239,9 +239,12 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return StartMultiBrokerAsync(paths, connections, connectAllBrokers, cancellationToken);
     }
 
-    public Task TestLocalFubonConnectionAsync(
+    public Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>> TestLocalFubonConnectionAsync(
         string brokersJsonPath,
+        string accountsJsonPath,
         string connectionRef,
+        BrokerClientId clientId,
+        string displayName,
         Func<string, string, string?> readSecret,
         CancellationToken cancellationToken)
     {
@@ -249,10 +252,16 @@ public sealed class TradingApplicationService : ITradingApplicationService
             brokersJsonPath,
             connectionRef,
             readSecret);
-        return TestFubonConnectionAsync(options, cancellationToken);
+        return TestFubonConnectionAsync(brokersJsonPath, accountsJsonPath, clientId, displayName, options, cancellationToken);
     }
 
-    public Task TestFubonConnectionAsync(FubonNeoConnectionOptions options, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<FubonNeoDiscoveredAccountSummary>> TestFubonConnectionAsync(
+        string brokersJsonPath,
+        string accountsJsonPath,
+        BrokerClientId clientId,
+        string displayName,
+        FubonNeoConnectionOptions options,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.ValidateOrThrow();
@@ -262,7 +271,14 @@ public sealed class TradingApplicationService : ITradingApplicationService
                 cancellationToken.ThrowIfCancellationRequested();
                 using var session = new FubonNeoSession(options);
                 session.Connect();
+                var discovered = session.DiscoveredAccounts;
                 session.Disconnect();
+                return FubonNeoAccountsSynchronizer.SyncDiscoveredAccounts(
+                    brokersJsonPath,
+                    accountsJsonPath,
+                    clientId,
+                    displayName,
+                    discovered);
             },
             cancellationToken);
     }

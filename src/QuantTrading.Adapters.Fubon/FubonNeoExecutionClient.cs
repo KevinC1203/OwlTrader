@@ -10,6 +10,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 {
     private readonly FubonNeoSession _session;
     private readonly IFubonSdkSession _sdk;
+    private readonly IAccountBindingCatalog _catalog;
+    private readonly BrokerClientId _clientId;
     private readonly FubonBrokerOrderBook _book;
     private readonly FubonIngressPublisher _publisher;
     private readonly FubonNeoIngressRouter _router;
@@ -27,13 +29,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         FubonNeoOrderResultBook book,
         FubonIngressPublisher publisher,
         FubonNeoIngressRouter router,
+        IAccountBindingCatalog catalog,
+        BrokerClientId clientId,
         Action<IExecutionIngressEvent> postIngress,
         IInstrumentSpecificationSource? specifications = null,
         Func<TradingSessionKind>? sessionKind = null,
         Action<string>? onRecoveryCircuitTripped = null)
         : this(
             session,
-            new FubonNeoSdkSession(session),
+            new FubonNeoSdkSession(session, catalog),
+            catalog,
+            clientId,
             book,
             publisher,
             router,
@@ -47,6 +53,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     internal FubonNeoExecutionClient(
         FubonNeoSession session,
         IFubonSdkSession sdk,
+        IAccountBindingCatalog catalog,
+        BrokerClientId clientId,
         FubonNeoOrderResultBook book,
         FubonIngressPublisher publisher,
         FubonNeoIngressRouter router,
@@ -57,6 +65,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     {
         _session = session;
         _sdk = sdk;
+        _catalog = catalog;
+        _clientId = clientId;
         _book = book;
         _publisher = publisher;
         _router = router;
@@ -139,11 +149,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         if (handle.Channel == FubonBrokerOrderChannel.Stock)
         {
             var stockResult = handle.Stock!;
-            var response = _sdk.Stock.CancelOrder(_sdk.Account, stockResult, unblock: false);
+            var accountId = _book.ResolveAccountId(orderId)
+                ?? throw new InvalidOperationException($"Cancel failed: account routing unknown for order '{orderId.Value}'.");
+            var response = _sdk.Stock.CancelOrder(_sdk.ResolveAccount(accountId), stockResult, unblock: false);
             if (response.data is not null)
             {
                 var clientId = new ClientOrderId(response.data.userDef ?? string.Empty);
-                _book.RememberStock(orderId, clientId, response.data);
+                _book.RememberStock(orderId, clientId, accountId, response.data);
             }
 
             if (!response.isSuccess)
@@ -166,11 +178,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         }
 
         var futResult = handle.FutOpt!;
-        var futResponse = _sdk.FutOpt.CancelOrder(_sdk.Account, futResult, unblock: false);
+        var cancelAccountId = _book.ResolveAccountId(orderId)
+            ?? throw new InvalidOperationException($"Cancel failed: account routing unknown for order '{orderId.Value}'.");
+        var futResponse = _sdk.FutOpt.CancelOrder(_sdk.ResolveAccount(cancelAccountId), futResult, unblock: false);
         if (futResponse.data is not null)
         {
             var clientId = new ClientOrderId(futResponse.data.userDef ?? string.Empty);
-            _book.RememberFutOpt(orderId, clientId, futResponse.data);
+            _book.RememberFutOpt(orderId, clientId, cancelAccountId, futResponse.data);
         }
 
         if (!futResponse.isSuccess)
@@ -219,18 +233,21 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     public async Task QueryOpenOrdersAsync(CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _sdk.FutOpt.GetOrderResults(_sdk.Account, null);
-        if (!response.isSuccess || response.data is null)
+        foreach (var binding in BindingsForClient())
         {
-            return;
-        }
+            var response = _sdk.FutOpt.GetOrderResults(_sdk.ResolveAccount(binding.AccountId), null);
+            if (!response.isSuccess || response.data is null)
+            {
+                continue;
+            }
 
-        foreach (var row in response.data)
-        {
-            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
-            var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
-            _book.RememberFutOpt(orderId, clientId, row);
-            _router.HandleFutOptOrderResult(row, isChanged: true);
+            foreach (var row in response.data)
+            {
+                var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+                var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
+                _book.RememberFutOpt(orderId, clientId, binding.AccountId, row);
+                _router.HandleFutOptOrderResult(row, isChanged: true);
+            }
         }
     }
 
@@ -251,10 +268,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             return;
         }
 
-        var response = _sdk.FutOpt.PlaceOrder(_sdk.Account, futOrder, unblock: false);
+        if (!order.AccountId.HasValue)
+        {
+            _publisher.PublishOutboundFailure(order.OrderId, order.Status, "Order is missing AccountId", brokerStatus: null);
+            return;
+        }
+
+        var sdkAccount = _sdk.ResolveAccount(order.AccountId.Value);
+        var response = _sdk.FutOpt.PlaceOrder(sdkAccount, futOrder, unblock: false);
         if (response.data is not null)
         {
-            _book.RememberFutOpt(order.OrderId, order.ClientOrderId, response.data);
+            _book.RememberFutOpt(order.OrderId, order.ClientOrderId, order.AccountId.Value, response.data);
         }
 
         if (!response.isSuccess || response.data is null)
@@ -284,10 +308,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             return;
         }
 
-        var response = _sdk.Stock.PlaceOrder(_sdk.Account, stockOrder, unblock: false);
+        if (!order.AccountId.HasValue)
+        {
+            _publisher.PublishOutboundFailure(order.OrderId, order.Status, "Order is missing AccountId", brokerStatus: null);
+            return;
+        }
+
+        var sdkAccount = _sdk.ResolveAccount(order.AccountId.Value);
+        var response = _sdk.Stock.PlaceOrder(sdkAccount, stockOrder, unblock: false);
         if (response.data is not null)
         {
-            _book.RememberStock(order.OrderId, order.ClientOrderId, response.data);
+            _book.RememberStock(order.OrderId, order.ClientOrderId, order.AccountId.Value, response.data);
         }
 
         if (!response.isSuccess || response.data is null)
@@ -307,6 +338,9 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private void ModifyFutOpt(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
     {
         var brokerResult = handle.FutOpt!;
+        var routeAccountId = _book.ResolveAccountId(orderId)
+            ?? throw new InvalidOperationException($"Modify failed: account routing unknown for order '{orderId.Value}'.");
+        var sdkAccount = _sdk.ResolveAccount(routeAccountId);
         var wantsPrice = modification.NewLimitPrice is not null;
         var wantsQty = modification.NewQuantity is not null;
         if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
@@ -316,12 +350,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     var priceString = modification.NewLimitPrice!.Value.Value.ToString(
                         System.Globalization.CultureInfo.InvariantCulture);
                     var modifyObj = _sdk.FutOpt.MakeModifyPriceObj(brokerResult, priceString, null);
-                    var response = _sdk.FutOpt.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    var response = _sdk.FutOpt.ModifyPrice(sdkAccount, modifyObj, unblock: false);
                     if (response.data is not null)
                     {
                         _book.RememberFutOpt(
                             orderId,
                             new ClientOrderId(response.data.userDef ?? string.Empty),
+                            routeAccountId,
                             response.data);
                     }
 
@@ -332,12 +367,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 {
                     var newAfterLot = (long)modification.NewQuantity!.Value.Value;
                     var modifyLot = _sdk.FutOpt.MakeModifyLotObj(brokerResult, newAfterLot);
-                    var response = _sdk.FutOpt.ModifyLot(_sdk.Account, modifyLot, unblock: false);
+                    var response = _sdk.FutOpt.ModifyLot(sdkAccount, modifyLot, unblock: false);
                     if (response.data is not null)
                     {
                         _book.RememberFutOpt(
                             orderId,
                             new ClientOrderId(response.data.userDef ?? string.Empty),
+                            routeAccountId,
                             response.data);
                     }
 
@@ -365,6 +401,9 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     private void ModifyStock(OrderId orderId, FubonBrokerOrderHandle handle, OrderModification modification)
     {
         var brokerResult = handle.Stock!;
+        var routeAccountId = _book.ResolveAccountId(orderId)
+            ?? throw new InvalidOperationException($"Modify failed: account routing unknown for order '{orderId.Value}'.");
+        var sdkAccount = _sdk.ResolveAccount(routeAccountId);
         var wantsPrice = modification.NewLimitPrice is not null;
         var wantsQty = modification.NewQuantity is not null;
         if (!FubonNeoModifySequence.TryRunPriceThenQuantity(
@@ -374,12 +413,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     var priceString = modification.NewLimitPrice!.Value.Value.ToString(
                         System.Globalization.CultureInfo.InvariantCulture);
                     var modifyObj = _sdk.Stock.MakeModifyPriceObj(brokerResult, priceString, null);
-                    var response = _sdk.Stock.ModifyPrice(_sdk.Account, modifyObj, unblock: false);
+                    var response = _sdk.Stock.ModifyPrice(sdkAccount, modifyObj, unblock: false);
                     if (response.data is not null)
                     {
                         _book.RememberStock(
                             orderId,
                             new ClientOrderId(response.data.userDef ?? string.Empty),
+                            routeAccountId,
                             response.data);
                     }
 
@@ -389,12 +429,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 () =>
                 {
                     var modifyQty = _sdk.Stock.MakeModifyQuantityObj(brokerResult, (long)modification.NewQuantity!.Value.Value);
-                    var response = _sdk.Stock.ModifyQuantity(_sdk.Account, modifyQty, unblock: false);
+                    var response = _sdk.Stock.ModifyQuantity(sdkAccount, modifyQty, unblock: false);
                     if (response.data is not null)
                     {
                         _book.RememberStock(
                             orderId,
                             new ClientOrderId(response.data.userDef ?? string.Empty),
+                            routeAccountId,
                             response.data);
                     }
 
@@ -418,25 +459,28 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var response = _sdk.FutOpt.GetOrderResults(_sdk.Account, null);
-        if (!response.isSuccess || response.data is null)
+        foreach (var binding in BindingsForClient())
         {
-            return null;
-        }
-
-        foreach (var row in response.data)
-        {
-            var clientId = new ClientOrderId(row.userDef ?? string.Empty);
-            var match = string.Equals(row.orderNo, orderId.Value, StringComparison.Ordinal)
-                || string.Equals(clientId.Value, orderId.Value, StringComparison.Ordinal)
-                || _book.ResolveOrderId(clientId)?.Value == orderId.Value;
-            if (!match)
+            var response = _sdk.FutOpt.GetOrderResults(_sdk.ResolveAccount(binding.AccountId), null);
+            if (!response.isSuccess || response.data is null)
             {
                 continue;
             }
 
-            _book.RememberFutOpt(orderId, clientId, row);
-            return new FubonBrokerOrderHandle { Channel = FubonBrokerOrderChannel.FutOpt, FutOpt = row };
+            foreach (var row in response.data)
+            {
+                var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+                var match = string.Equals(row.orderNo, orderId.Value, StringComparison.Ordinal)
+                    || string.Equals(clientId.Value, orderId.Value, StringComparison.Ordinal)
+                    || _book.ResolveOrderId(clientId)?.Value == orderId.Value;
+                if (!match)
+                {
+                    continue;
+                }
+
+                _book.RememberFutOpt(orderId, clientId, binding.AccountId, row);
+                return new FubonBrokerOrderHandle { Channel = FubonBrokerOrderChannel.FutOpt, FutOpt = row };
+            }
         }
 
         return null;
@@ -445,14 +489,38 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
     public async Task QueryPositionsAsync(CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        _ = _session.Sdk.FutOptAccounting.QueryHybridPosition(_session.Account);
+        foreach (var binding in BindingsForClient())
+        {
+            var sdkAccount = _sdk.ResolveAccount(binding.AccountId);
+            if (IsStockAccount(sdkAccount))
+            {
+                _ = _session.Sdk.Accounting.Inventories(sdkAccount);
+            }
+            else
+            {
+                _ = _session.Sdk.FutOptAccounting.QueryHybridPosition(sdkAccount);
+            }
+        }
     }
 
     public async Task QueryAccountAsync(CancellationToken cancellationToken)
     {
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        _ = _session.Sdk.FutOptAccounting.QueryMarginEquity(_session.Account);
+        foreach (var binding in BindingsForClient())
+        {
+            var sdkAccount = _sdk.ResolveAccount(binding.AccountId);
+            if (!IsStockAccount(sdkAccount))
+            {
+                _ = _session.Sdk.FutOptAccounting.QueryMarginEquity(sdkAccount);
+            }
+        }
     }
+
+    private IEnumerable<TradingAccountBinding> BindingsForClient() =>
+        _catalog.List().Where(binding => binding.ExecutionClientId == _clientId);
+
+    private static bool IsStockAccount(Account account) =>
+        account.accountType.Equals("stock", StringComparison.OrdinalIgnoreCase);
 
     private void OnSdkEvent(string code, string message)
     {

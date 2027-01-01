@@ -78,6 +78,7 @@ public static class MultiBrokerLiveBootstrap
                 registry,
                 broker,
                 loaded.Accounts,
+                catalog,
                 postExecutionIngress,
                 postMarketDataIngress,
                 fubonConnections,
@@ -123,6 +124,7 @@ public static class MultiBrokerLiveBootstrap
         BrokerRuntimeRegistry registry,
         BrokerCapabilityDeclaration broker,
         IReadOnlyList<TradingAccountBinding> accounts,
+        IAccountBindingCatalog catalog,
         Action<IExecutionIngressEvent> postExecutionIngress,
         Action<MarketDataEvent> postMarketDataIngress,
         IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? fubonConnections,
@@ -163,11 +165,13 @@ public static class MultiBrokerLiveBootstrap
             book,
             publisher,
             router,
+            catalog,
+            clientId,
             postExecutionIngress,
             specifications,
             sessionKind);
 
-        var fubonQueries = new FubonNeoBrokerQueries(session, specifications, runtimeLogs);
+        var fubonQueries = new FubonNeoBrokerQueries(session, catalog, specifications, runtimeLogs);
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
         registry.Register(clientId, fubonExecution, marketData, fubonQueries, fubonQueries, fubonQueries);
     }

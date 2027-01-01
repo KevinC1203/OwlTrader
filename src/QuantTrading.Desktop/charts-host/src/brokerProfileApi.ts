@@ -68,6 +68,19 @@ export type PaperEditorSaveBody = {
   paperInitialBalance?: string;
 };
 
+export type FubonDiscoveredAccount = {
+  accountName: string;
+  branchNo: string;
+  accountNumber: string;
+  accountType: string;
+  displaySummary: string;
+};
+
+export type TestConnectionResponse = {
+  ok: boolean;
+  accounts?: FubonDiscoveredAccount[];
+};
+
 export async function fetchBrokerAdapters(): Promise<BrokerAdapterType[]> {
   const payload = await getJson<{ adapters: BrokerAdapterType[] }>('/api/broker-profiles/adapters');
   return payload.adapters ?? [];
@@ -132,6 +145,6 @@ export async function savePaperEditor(profileId: string, body: PaperEditorSaveBo
   );
 }
 
-export async function testBrokerProfileConnection(profileId: string): Promise<{ ok: boolean }> {
-  return sendJson<{ ok: boolean }>(`/api/broker-profiles/${encodeURIComponent(profileId)}/test-connection`, 'POST');
+export async function testBrokerProfileConnection(profileId: string): Promise<TestConnectionResponse> {
+  return sendJson<TestConnectionResponse>(`/api/broker-profiles/${encodeURIComponent(profileId)}/test-connection`, 'POST');
 }

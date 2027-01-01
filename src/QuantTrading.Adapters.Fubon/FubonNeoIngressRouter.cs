@@ -10,7 +10,7 @@ public sealed class FubonNeoIngressRouter
     private readonly FubonIngressPublisher _publisher;
     private readonly FubonNeoOrderResultBook _book;
     private readonly Func<OrderId, OrderStatus?> _tryGetCoreStatus;
-    private readonly AccountId _accountId;
+    private readonly AccountId _fallbackAccountId;
     private readonly Func<UtcNanoseconds> _clock;
     private readonly Action<IExecutionIngressEvent> _post;
     private readonly IInstrumentSpecificationSource? _specifications;
@@ -19,7 +19,7 @@ public sealed class FubonNeoIngressRouter
         FubonIngressPublisher publisher,
         FubonNeoOrderResultBook book,
         Func<OrderId, OrderStatus?> tryGetCoreStatus,
-        AccountId accountId,
+        AccountId fallbackAccountId,
         Func<UtcNanoseconds> clock,
         Action<IExecutionIngressEvent> post,
         IInstrumentSpecificationSource? specifications = null)
@@ -27,7 +27,7 @@ public sealed class FubonNeoIngressRouter
         _publisher = publisher;
         _book = book;
         _tryGetCoreStatus = tryGetCoreStatus;
-        _accountId = accountId;
+        _fallbackAccountId = fallbackAccountId;
         _clock = clock;
         _post = post;
         _specifications = specifications;
@@ -42,7 +42,8 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        _book.RememberFutOpt(orderId, clientOrderId, result);
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        _book.RememberFutOpt(orderId, clientOrderId, accountId, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
         _publisher.PublishStatus(
@@ -62,7 +63,8 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        _book.RememberStock(orderId, clientOrderId, result);
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        _book.RememberStock(orderId, clientOrderId, accountId, result);
         var coreStatus = _tryGetCoreStatus(orderId) ?? OrderStatus.PendingSubmit;
         _ = isChanged;
         _publisher.PublishStatus(
@@ -82,7 +84,8 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var fill = FubonNeoFillCodec.ToDomainFill(data, _accountId, _clock, _specifications) with { OrderId = orderId };
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock, _specifications) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
     }
@@ -96,7 +99,8 @@ public sealed class FubonNeoIngressRouter
             return;
         }
 
-        var fill = FubonNeoFillCodec.ToDomainFill(data, _accountId, _clock) with { OrderId = orderId };
+        var accountId = _book.ResolveAccountId(clientOrderId) ?? _fallbackAccountId;
+        var fill = FubonNeoFillCodec.ToDomainFill(data, accountId, _clock) with { OrderId = orderId };
         var key = FubonNeoFillCodec.BuildStockDeduplicationKey(data);
         _post(new BrokerFillReceivedIngress(fill, key));
     }

@@ -25,8 +25,7 @@ describe('brokerProfileFubonForm', () => {
     expect(saveBody.secrets?.password).toBe('pass-123');
     expect(saveBody.secrets?.certPath).toBe('/path/cert.p12');
     expect(saveBody.secrets?.certPassword).toBe('cert-456');
-    expect(saveBody.broker?.fubonAccount?.branchNo).toBe('001');
-    expect(saveBody.broker?.fubonAccount?.accountNumber).toBe('999');
+    expect(saveBody.broker?.fubonAccount?.loginMode).toBe('password');
 
     const testBody = buildFubonSaveBody(draft, true);
     expect(testBody.secrets?.userId).toBe('USER-XYZ');

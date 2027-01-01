@@ -219,10 +219,6 @@ async function renderLogin(): Promise<void> {
                 <option value="apiKey" ${fubonLoginMode === 'apiKey' ? 'selected' : ''}>API Key 登入</option>
               </select>
             </label>
-            ${field('BranchNo', 'fubon-branchNo', fubon.branchNo)}
-            ${field('AccountNumber', 'fubon-accountNumber', fubon.accountNumber)}
-            ${field('AccountName', 'fubon-accountName', fubon.accountName)}
-            ${field('AccountType', 'fubon-accountType', fubon.accountType)}
             ${field('帳號', 'fubon-userId', '')}
             <div id="fubon-row-password" class="${fubonLoginMode === 'apiKey' ? 'owl-hidden' : ''}">${field('密碼', 'fubon-password', '', 'password')}</div>
             <div id="fubon-row-apiKey" class="${fubonLoginMode === 'password' ? 'owl-hidden' : ''}">${field('API Key', 'fubon-apiKey', '', 'password')}</div>
@@ -320,10 +316,6 @@ async function saveLogin(
     const loginMode = normalizeFubonUiLoginMode(inputValue('fubon-mode'));
     broker.fubonAccount = {
       loginMode,
-      branchNo: inputValue('fubon-branchNo') || null,
-      accountNumber: inputValue('fubon-accountNumber') || null,
-      accountName: inputValue('fubon-accountName') || null,
-      accountType: inputValue('fubon-accountType') || null,
     };
     if (!brokers.brokers[selectedBrokerIndex]) {
       brokers.brokers[selectedBrokerIndex] = broker;
@@ -384,10 +376,11 @@ function numberOrNull(value: string): number | null {
 async function testConnection(): Promise<void> {
   const msg = document.getElementById('login-msg');
   try {
-    await sendJson('/api/runtime/live/test-connection', 'POST', { connectionRef: inputValue('broker-connectionRef') });
+    const res = await sendJson<{ ok: boolean, accounts?: { displaySummary: string }[] }>('/api/runtime/live/test-connection', 'POST', { connectionRef: inputValue('broker-connectionRef') });
     if (msg) {
       msg.className = 'owl-ok';
-      msg.textContent = '測試連線成功';
+      const summaries = res.accounts?.map(a => a.displaySummary).join(', ') ?? '';
+      msg.textContent = summaries ? `測試連線成功 (Accounts: ${summaries})` : '測試連線成功';
     }
   } catch (err) {
     if (msg) {

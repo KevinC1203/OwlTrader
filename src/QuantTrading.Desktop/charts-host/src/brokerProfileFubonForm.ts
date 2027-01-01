@@ -5,10 +5,6 @@ export type FubonLoginMode = 'password' | 'apiKey';
 export type FubonFormDraft = {
   displayName: string;
   loginMode: FubonLoginMode;
-  branchNo: string;
-  accountNumber: string;
-  accountName: string;
-  accountType: string;
   userId: string;
   password: string;
   apiKey: string;
@@ -25,10 +21,6 @@ export function createFubonDraft(payload: FubonEditorPayload): FubonFormDraft {
   return {
     displayName: payload.displayName,
     loginMode: normalizeFubonLoginMode(fa.loginMode),
-    branchNo: String(fa.branchNo ?? ''),
-    accountNumber: String(fa.accountNumber ?? ''),
-    accountName: String(fa.accountName ?? ''),
-    accountType: String(fa.accountType ?? ''),
     userId: '',
     password: '',
     apiKey: '',
@@ -56,10 +48,6 @@ export function buildFubonSaveBody(draft: FubonFormDraft, forTest: boolean): Fub
     broker: {
       fubonAccount: {
         loginMode: draft.loginMode,
-        branchNo: draft.branchNo || null,
-        accountNumber: draft.accountNumber || null,
-        accountName: draft.accountName || null,
-        accountType: draft.accountType || null,
       },
     },
     secrets: Object.keys(secretsBody).length > 0 ? secretsBody : forTest ? {} : undefined,

@@ -80,6 +80,9 @@ public static class BrokerConfigDocuments
                 LiveTradingEnabled = RequireBool(element, "liveTradingEnabled"),
                 RiskLimitsRef = TryGetOptionalString(element, "riskLimitsRef"),
                 AllowedAssetClasses = ParseAllowedAssetClasses(element),
+                FubonBranchNo = TryGetOptionalString(element, "fubonBranchNo"),
+                FubonAccountNumber = TryGetOptionalString(element, "fubonAccountNumber"),
+                FubonAccountType = TryGetOptionalString(element, "fubonAccountType"),
             });
         }
 

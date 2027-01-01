@@ -13,11 +13,7 @@ public sealed class FubonNeoConnectionOptionsTests
             UserId = "A123456789",
             Password = "pw",
             CertPath = "/tmp/test.p12",
-            CertPassword = "cert",
-            BranchNo = "001",
-            AccountNumber = "1234567",
-            AccountName = "Test",
-            AccountType = "F",
+            CertPassword = "cert"
         };
 
         options.ValidateOrThrow();
@@ -32,11 +28,7 @@ public sealed class FubonNeoConnectionOptionsTests
             UserId = "A123456789",
             ApiKey = "api-key",
             CertPath = "/tmp/test.p12",
-            CertPassword = "cert",
-            BranchNo = "001",
-            AccountNumber = "1234567",
-            AccountName = "Test",
-            AccountType = "F",
+            CertPassword = "cert"
         };
 
         options.ValidateOrThrow();
@@ -50,11 +42,7 @@ public sealed class FubonNeoConnectionOptionsTests
             LoginMode = FubonNeoLoginMode.Password,
             UserId = "A123456789",
             CertPath = "/tmp/test.p12",
-            CertPassword = "cert",
-            BranchNo = "001",
-            AccountNumber = "1234567",
-            AccountName = "Test",
-            AccountType = "F",
+            CertPassword = "cert"
         };
 
         var ex = Assert.Throws<InvalidOperationException>(() => options.ValidateOrThrow());
@@ -69,11 +57,7 @@ public sealed class FubonNeoConnectionOptionsTests
             LoginMode = FubonNeoLoginMode.ApiKey,
             UserId = "A123456789",
             CertPath = "/tmp/test.p12",
-            CertPassword = "cert",
-            BranchNo = "001",
-            AccountNumber = "1234567",
-            AccountName = "Test",
-            AccountType = "F",
+            CertPassword = "cert"
         };
 
         var ex = Assert.Throws<InvalidOperationException>(() => options.ValidateOrThrow());

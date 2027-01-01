@@ -71,10 +71,6 @@ function mountFubonEditorSubModal(
       };
       draft.displayName = field('displayName');
       draft.loginMode = normalizeFubonLoginMode(field('loginMode'));
-      draft.branchNo = field('branchNo');
-      draft.accountNumber = field('accountNumber');
-      draft.accountName = field('accountName');
-      draft.accountType = field('accountType');
       draft.userId = field('userId');
       draft.password = field('password');
       draft.apiKey = field('apiKey');
@@ -101,10 +97,6 @@ function mountFubonEditorSubModal(
               </select>
             </label>
             <div class="owl-grid">
-              <label class="owl-field"><span>分公司</span><input class="owl-modal__input" data-f="branchNo" value="${escapeHtml(draft.branchNo)}" /></label>
-              <label class="owl-field"><span>帳號</span><input class="owl-modal__input" data-f="accountNumber" value="${escapeHtml(draft.accountNumber)}" /></label>
-              <label class="owl-field"><span>戶名</span><input class="owl-modal__input" data-f="accountName" value="${escapeHtml(draft.accountName)}" /></label>
-              <label class="owl-field"><span>帳戶別</span><input class="owl-modal__input" data-f="accountType" value="${escapeHtml(draft.accountType)}" /></label>
               <label class="owl-field"><span>登入ID</span><input class="owl-modal__input" data-f="userId" value="${escapeHtml(draft.userId)}" autocomplete="off" placeholder="${secrets.hasUserId ? '（已儲存，留白保留）' : ''}" /></label>
               <label class="owl-field ${mode === 'apiKey' ? 'owl-hidden' : ''}" data-row="password"><span>登入密碼</span><input class="owl-modal__input" type="password" data-f="password" value="${escapeHtml(draft.password)}" autocomplete="off" placeholder="${secrets.hasPassword ? '（已儲存）' : ''}" /></label>
               <label class="owl-field ${mode === 'password' ? 'owl-hidden' : ''}" data-row="apiKey"><span>API Key</span><input class="owl-modal__input" type="password" data-f="apiKey" value="${escapeHtml(draft.apiKey)}" autocomplete="off" placeholder="${secrets.hasApiKey ? '（已儲存）' : ''}" /></label>
@@ -155,8 +147,13 @@ function mountFubonEditorSubModal(
           paint();
           try {
             await saveFubonEditor(profile.profileId, body);
-            await testBrokerProfileConnection(profile.profileId);
-            message = '連線測試成功';
+            const res = await testBrokerProfileConnection(profile.profileId);
+            if (res.accounts && res.accounts.length > 0) {
+              const summary = res.accounts.map(a => a.displaySummary).join(', ');
+              message = `連線測試成功 (Accounts: ${summary})`;
+            } else {
+              message = '連線測試成功';
+            }
             messageClass = 'owl-ok';
           } catch (err) {
             message = err instanceof Error ? err.message : String(err);

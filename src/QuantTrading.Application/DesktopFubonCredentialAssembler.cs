@@ -95,12 +95,12 @@ public static class DesktopFubonCredentialAssembler
                 CertPath = readSecret(connectionRef, "CertPath"),
                 CertPassword = readSecret(connectionRef, "CertPassword"),
                 ApiKey = readSecret(connectionRef, "ApiKey"),
-                BranchNo = RequireString(account, "branchNo"),
-                AccountNumber = RequireString(account, "accountNumber"),
-                AccountName = RequireString(account, "accountName"),
-                AccountType = RequireString(account, "accountType"),
+                BranchNo = TryOptionalString(account, "branchNo"),
+                AccountNumber = TryOptionalString(account, "accountNumber"),
+                AccountName = TryOptionalString(account, "accountName"),
+                AccountType = TryOptionalString(account, "accountType"),
             };
-            options.ValidateOrThrow();
+            options.ValidateCredentialsOrThrow();
             return options;
         }
 
@@ -113,12 +113,23 @@ public static class DesktopFubonCredentialAssembler
             $"Broker '{clientId}' requires fubonAccount identifiers or connectionRef 'environment'.");
     }
 
+    private static string? TryOptionalString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var value = prop.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
     private static string RequireString(JsonElement element, string name)
     {
         if (!element.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String
             || string.IsNullOrWhiteSpace(prop.GetString()))
         {
-            throw new InvalidOperationException($"Required string '{name}' is missing or empty.");
+            throw new InvalidOperationException($"Required string property '{name}' is missing or empty.");
         }
 
         return prop.GetString()!;

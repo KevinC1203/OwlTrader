@@ -45,16 +45,44 @@ public static class FubonNeoLiveBootstrap
             postExecutionIngress,
             specifications);
 
+        var clientId = new BrokerClientId("fubon");
+        var catalog = new QuantTrading.BrokerRouting.AccountBindingCatalog(
+            [
+                new TradingAccountBinding
+                {
+                    AccountId = accountId,
+                    DisplayName = "Fubon",
+                    ExecutionClientId = clientId,
+                    DataClientId = clientId,
+                    LiveTradingEnabled = true,
+                }
+            ],
+            [
+                new BrokerCapabilityDeclaration
+                {
+                    ClientId = clientId,
+                    Adapter = "fubon-neo",
+                    Venue = "TAIFEX",
+                    SupportsMarginQuery = false,
+                    SupportsSequenceGapDetection = false,
+                    FilledHistoryMaxDays = 1,
+                    ReportedOrderRatePerSecond = 10,
+                    ReportedAccountQueryRatePerSecond = 10,
+                }
+            ]);
+
         var execution = new FubonNeoExecutionClient(
             session,
             book,
             publisher,
             router,
+            catalog,
+            clientId,
             postExecutionIngress,
             specifications,
             sessionKind);
 
-        var queries = new FubonNeoBrokerQueries(session, specifications);
+        var queries = new FubonNeoBrokerQueries(session, catalog, specifications);
         var marginCache = new CachedMarginRiskSnapshotProvider(TimeSpan.FromSeconds(30));
         var marketData = new FubonNeoMarketDataClient(session, postMarketDataIngress, specifications: specifications);
 

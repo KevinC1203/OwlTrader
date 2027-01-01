@@ -19,24 +19,19 @@ public sealed class FubonNeoConnectionOptions
     /// <summary>Optional WebSocket base URL override (wss:// host); whitespace is ignored.</summary>
     public string? RealtimeWebSocketBaseUrl { get; init; }
 
-    public required string BranchNo { get; init; }
+    /// <summary>Optional legacy routing hint; login discovers authoritative accounts from SDK <c>data</c>.</summary>
+    public string? BranchNo { get; init; }
 
-    public required string AccountNumber { get; init; }
+    public string? AccountNumber { get; init; }
 
-    public required string AccountName { get; init; }
+    public string? AccountName { get; init; }
 
-    public required string AccountType { get; init; }
+    public string? AccountType { get; init; }
 
-    public void ValidateOrThrow()
+    public void ValidateOrThrow() => ValidateCredentialsOrThrow();
+
+    public void ValidateCredentialsOrThrow()
     {
-        if (string.IsNullOrWhiteSpace(BranchNo)
-            || string.IsNullOrWhiteSpace(AccountNumber)
-            || string.IsNullOrWhiteSpace(AccountName)
-            || string.IsNullOrWhiteSpace(AccountType))
-        {
-            throw new InvalidOperationException("Fubon account identifiers are required.");
-        }
-
         if (string.IsNullOrWhiteSpace(UserId)
             || string.IsNullOrWhiteSpace(CertPath)
             || string.IsNullOrWhiteSpace(CertPassword))

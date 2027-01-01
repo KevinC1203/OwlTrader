@@ -942,8 +942,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     return Results.BadRequest("connectionRef is required.");
                 }
 
-                await runtime.TestConnectionAsync(body.ConnectionRef, ct).ConfigureAwait(false);
-                return WriteJson(new { ok = true });
+                var payload = await runtime.TestConnectionAsync(body.ConnectionRef, ct).ConfigureAwait(false);
+                return WriteJson(payload);
             }
             catch (Exception ex)
             {
@@ -1119,8 +1119,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     }
 
                     var connectionRef = ReadBrokerConnectionRef(settings.Layout.BrokersPath, entry.ClientId);
-                    await runtime.TestConnectionAsync(connectionRef, ct).ConfigureAwait(false);
-                    return WriteJson(new { ok = true });
+                    var payload = await runtime.TestConnectionAsync(profileId, connectionRef, ct).ConfigureAwait(false);
+                    return WriteJson(payload);
                 }
                 catch (Exception ex)
                 {

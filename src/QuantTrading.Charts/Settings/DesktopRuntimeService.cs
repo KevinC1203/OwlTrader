@@ -275,16 +275,40 @@ public sealed class DesktopRuntimeService
         BrokerProfiles.SetEnabled(profileId, enabled);
     }
 
-    public async Task TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)
+    public async Task<object> TestConnectionAsync(string connectionRef, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
-        await _trading.TestLocalFubonConnectionAsync(
+        var options = DesktopFubonCredentialAssembler.BuildForConnectionRef(
             _settings.Layout.BrokersPath,
             connectionRef,
-            _secrets.Get,
+            _secrets.Get);
+        await _trading.TestFubonConnectionAsync(
+            _settings.Layout.BrokersPath,
+            _settings.Layout.AccountsPath,
+            new BrokerClientId("fubon"),
+            "Fubon",
+            options,
             cancellationToken).ConfigureAwait(false);
         SetStatus($"Connection '{connectionRef}' succeeded");
         _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}).");
+        return new { ok = true };
+    }
+
+    public async Task<object> TestConnectionAsync(string profileId, string connectionRef, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionRef);
+        var entry = BrokerProfiles.GetProfile(profileId);
+        var summaries = await _trading.TestLocalFubonConnectionAsync(
+            _settings.Layout.BrokersPath,
+            _settings.Layout.AccountsPath,
+            connectionRef,
+            new BrokerClientId(entry.ClientId),
+            entry.DisplayName,
+            _secrets.Get,
+            cancellationToken).ConfigureAwait(false);
+        SetStatus($"Connection '{connectionRef}' succeeded");
+        _logs.LogApi(RuntimeLogLevel.Info, "Broker", $"Connection test succeeded ({connectionRef}). Discovered {summaries.Count} accounts.");
+        return new { ok = true, accounts = summaries };
     }
 
     public async Task<object> RunBacktestAsync(JsonElement? overrideProfile, CancellationToken cancellationToken)

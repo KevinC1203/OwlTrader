@@ -157,8 +157,6 @@ describe('brokerProfilesDialog', () => {
     setField('password', 'pass-123');
     setField('certPath', '/path/cert.p12');
     setField('certPassword', 'cert-456');
-    setField('branchNo', '001');
-    setField('accountNumber', '999');
 
     host.querySelector('.owl-mc-dialog--nested [data-save]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await vi.waitFor(() => {
@@ -171,8 +169,7 @@ describe('brokerProfilesDialog', () => {
     expect(secrets.password).toBe('pass-123');
     expect(secrets.certPath).toBe('/path/cert.p12');
     expect(secrets.certPassword).toBe('cert-456');
-    expect(fubon.branchNo).toBe('001');
-    expect(fubon.accountNumber).toBe('999');
+    expect(fubon.loginMode).toBe('password');
   });
 
   it('Fubon editor test-connection saves typed values before POST', async () => {

@@ -14,34 +14,39 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
 
     private readonly FubonNeoSession _session;
+    private readonly IAccountBindingCatalog _catalog;
     private readonly FubonNeoTokenBucket _queryBucket;
     private readonly IInstrumentSpecificationSource? _specifications;
     private readonly IRuntimeLogSink? _logs;
 
     public FubonNeoBrokerQueries(
         FubonNeoSession session,
+        IAccountBindingCatalog catalog,
         IInstrumentSpecificationSource? specifications = null,
         IRuntimeLogSink? logs = null)
     {
         _session = session;
+        _catalog = catalog;
         _specifications = specifications;
         _logs = logs;
         _queryBucket = new FubonNeoTokenBucket(FubonNeoCapabilities.ReportedAccountQueryRatePerSecond);
     }
+
+    private Account SdkAccount(AccountId accountId) => _session.ResolveSdkAccount(accountId, _catalog);
 
     public async Task<BrokerOrderSnapshot?> TryGetByClientOrderIdAsync(
         AccountId accountId,
         ClientOrderId clientOrderId,
         CancellationToken cancellationToken)
     {
-        _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (IsStockAccount())
+        var sdkAccount = SdkAccount(accountId);
+        if (IsStockAccount(sdkAccount))
         {
-            return await TryGetStockByClientOrderIdAsync(clientOrderId).ConfigureAwait(false);
+            return await TryGetStockByClientOrderIdAsync(accountId, clientOrderId).ConfigureAwait(false);
         }
 
-        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        var response = _session.Sdk.FutOpt.GetOrderResults(sdkAccount, null);
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "GetOrderResults");
         if (response.data is null)
         {
@@ -69,16 +74,16 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         AccountId accountId,
         CancellationToken cancellationToken)
     {
-        _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (IsStockAccount())
+        var sdkAccount = SdkAccount(accountId);
+        if (IsStockAccount(sdkAccount))
         {
-            var stockResponse = _session.Sdk.Accounting.Inventories(_session.Account);
+            var stockResponse = _session.Sdk.Accounting.Inventories(sdkAccount);
             FubonNeoResponseGuard.EnsureSuccess(stockResponse.isSuccess, stockResponse.message, "Stock.Inventories");
             return MapStockInventories(stockResponse.data);
         }
 
-        var response = _session.Sdk.FutOptAccounting.QueryHybridPosition(_session.Account);
+        var response = _session.Sdk.FutOptAccounting.QueryHybridPosition(sdkAccount);
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QueryHybridPosition");
         if (response.data is null || response.data.Count == 0)
         {
@@ -98,14 +103,14 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         AccountId accountId,
         CancellationToken cancellationToken)
     {
-        _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (IsStockAccount())
+        var sdkAccount = SdkAccount(accountId);
+        if (IsStockAccount(sdkAccount))
         {
-            return await QueryStockWorkingOrdersAsync().ConfigureAwait(false);
+            return await QueryStockWorkingOrdersAsync(accountId).ConfigureAwait(false);
         }
 
-        var response = _session.Sdk.FutOpt.GetOrderResults(_session.Account, null);
+        var response = _session.Sdk.FutOpt.GetOrderResults(sdkAccount, null);
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "GetOrderResults");
         if (response.data is null || response.data.Count == 0)
         {
@@ -135,14 +140,14 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         AccountId accountId,
         CancellationToken cancellationToken)
     {
-        _ = accountId;
         await _queryBucket.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var sdkAccount = SdkAccount(accountId);
         var (start, end) = RecentFillDateRangeTaipei();
         var clock = () => new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
 
-        if (IsStockAccount())
+        if (IsStockAccount(sdkAccount))
         {
-            var stockResponse = _session.Sdk.Stock.FilledHistory(_session.Account, start, end);
+            var stockResponse = _session.Sdk.Stock.FilledHistory(sdkAccount, start, end);
             FubonNeoResponseGuard.EnsureSuccess(stockResponse.isSuccess, stockResponse.message, "Stock.FilledHistory");
             if (stockResponse.data is null || stockResponse.data.Count == 0)
             {
@@ -157,7 +162,7 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         return FubonNeoFutOptFilledHistoryAggregator.Query(
             marketType =>
             {
-                var response = _session.Sdk.FutOpt.FilledHistory(_session.Account, marketType, start, end);
+                var response = _session.Sdk.FutOpt.FilledHistory(sdkAccount, marketType, start, end);
                 return new FubonNeoFutOptFilledHistoryAggregator.FilledHistoryAttempt(
                     response.isSuccess,
                     response.message,
@@ -202,9 +207,9 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
             DisplayPrice: displayPrice is double dp ? (decimal)dp : null);
     }
 
-    private async Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryStockWorkingOrdersAsync()
+    private async Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryStockWorkingOrdersAsync(AccountId accountId)
     {
-        var response = _session.Sdk.Stock.GetOrderResults(_session.Account);
+        var response = _session.Sdk.Stock.GetOrderResults(SdkAccount(accountId));
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "Stock.GetOrderResults");
         if (response.data is null || response.data.Count == 0)
         {
@@ -254,9 +259,11 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         return await Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>(rows);
     }
 
-    private async Task<BrokerOrderSnapshot?> TryGetStockByClientOrderIdAsync(ClientOrderId clientOrderId)
+    private async Task<BrokerOrderSnapshot?> TryGetStockByClientOrderIdAsync(
+        AccountId accountId,
+        ClientOrderId clientOrderId)
     {
-        var response = _session.Sdk.Stock.GetOrderResults(_session.Account);
+        var response = _session.Sdk.Stock.GetOrderResults(SdkAccount(accountId));
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "Stock.GetOrderResults");
         var row = response.data?.FirstOrDefault(r =>
             string.Equals(r.userDef, clientOrderId.Value, StringComparison.Ordinal));
@@ -331,18 +338,18 @@ public sealed class FubonNeoBrokerQueries : IBrokerOrderQuery, IBrokerPositionQu
         return (yesterday, today);
     }
 
-    private bool IsStockAccount() =>
-        _session.Account.accountType.Equals("stock", StringComparison.OrdinalIgnoreCase);
+    private static bool IsStockAccount(Account sdkAccount) =>
+        sdkAccount.accountType.Equals("stock", StringComparison.OrdinalIgnoreCase);
 
     public MarginRiskSnapshot? TryGetSnapshot(AccountId accountId)
     {
-        _ = accountId;
-        if (IsStockAccount())
+        var sdkAccount = SdkAccount(accountId);
+        if (IsStockAccount(sdkAccount))
         {
             return null;
         }
 
-        var response = _session.Sdk.FutOptAccounting.QueryMarginEquity(_session.Account);
+        var response = _session.Sdk.FutOptAccounting.QueryMarginEquity(sdkAccount);
         FubonNeoResponseGuard.EnsureSuccess(response.isSuccess, response.message, "QueryMarginEquity");
         if (response.data is null || response.data.Count == 0)
         {
