@@ -28,6 +28,7 @@ import {
 } from './accountSelectorLabel';
 import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
+import { renderScannerHub, teardownScannerHub } from './scannerHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
 import {
   chartLegendOffsetPx,
@@ -37,7 +38,7 @@ import {
   type ChartSymbolDisplayHandle,
 } from './chartSymbolDisplay';
 
-type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
+type PageId = 'chart' | 'scanner' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
 
 type Manifest = {
   rootDirectory: string;
@@ -89,6 +90,9 @@ function setStatus(text: string): void {
 }
 
 function showPage(page: PageId): void {
+  if (page !== 'scanner') {
+    teardownScannerHub();
+  }
   document.querySelectorAll<HTMLElement>('.owl-page').forEach((section) => {
     section.classList.toggle('owl-hidden', section.dataset.page !== page);
   });
@@ -96,11 +100,21 @@ function showPage(page: PageId): void {
     btn.setAttribute('aria-pressed', btn.dataset.page === page ? 'true' : 'false');
   });
   if (page === 'chart') void mountChart();
+  if (page === 'scanner') void renderScanner();
   if (page === 'login') void renderLogin();
   if (page === 'backtest') void renderBacktest();
   if (page === 'instruments') void renderInstruments();
   if (page === 'symbols') void renderSymbolSettings();
   if (page === 'system') void renderSystem();
+}
+
+async function renderScanner(): Promise<void> {
+  const root = document.getElementById('page-scanner');
+  if (!root) return;
+  await renderScannerHub(root, {
+    getAccountId: accountId,
+    setStatus,
+  });
 }
 
 async function renderSymbolSettings(): Promise<void> {
@@ -1374,7 +1388,10 @@ async function bootstrap(): Promise<void> {
     setStatus('設定 API 尚未就緒');
   }
   showPage('chart');
-  globalThis.addEventListener('beforeunload', () => chartDestroy?.());
+  globalThis.addEventListener('beforeunload', () => {
+    teardownScannerHub();
+    chartDestroy?.();
+  });
 }
 
 void bootstrap();

@@ -28,4 +28,16 @@ describe('shell layout', () => {
     expect(css).toMatch(/#terminal \.oac-sym__ex\s*\{[^}]*display:\s*none !important/s);
     expect(css).toMatch(/\.owl-chart-topbar-meta\s*\{[^}]*max-width:\s*92px/s);
   });
+
+  it('includes 策略中心 scanner workspace navigation button, page container, and virtual table horizontal scroll CSS', () => {
+    const html = readFileSync(resolve(__dirname, '../index.html'), 'utf8');
+    const css = readFileSync(resolve(__dirname, 'shell.css'), 'utf8');
+
+    expect(html).toContain('data-page="scanner"');
+    expect(html).toContain('id="page-scanner"');
+    expect(html).toContain('策略中心');
+    expect(css).toMatch(/\.owl-scanner-vtable__header[^}]*min-width:\s*max-content/s);
+    expect(css).toMatch(/\.owl-scanner-mode-badge--sim/);
+    expect(css).toMatch(/\.owl-scanner-mode-badge--live/);
+  });
 });
