@@ -1,0 +1,717 @@
+namespace QuantTrading.Charts.Tests;
+
+using QuantTrading.Abstractions;
+using QuantTrading.Abstractions.RuntimeLogging;
+using QuantTrading.Charts.Logging;
+using QuantTrading.Charts.Scanner;
+using QuantTrading.Domain;
+using QuantTrading.Strategy;
+using QuantTrading.Strategy.BuiltIn;
+
+public sealed class ScannerSimulatedMatcherTests
+{
+    [Fact]
+    public void REQ014_AC05_SimulatedMatcher_FillsIocAndRestingRod_AtNegativeSpreadPrices_WithDecimalPnL()
+    {
+        var matcher = new ScannerSimulatedMatcher(pointValueTwd: 200m, feePerLotTwd: 50m);
+        var sym = new InstrumentId("TXF202607/202608");
+        matcher.OnQuote(MakeQuote(sym, bid: -12m, ask: -11m));
+
+        // Buy IOC at -11 fills immediately against Ask=-11
+        var buyEvt = matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Buy, -11m, 1, TimeInForce.ImmediateOrCancel, "C1"), Now(1));
+        Assert.Equal(OrderStatus.Filled, buyEvt.Order.Status);
+        OrderQuantityInvariant.Validate(buyEvt.Order);
+        Assert.Equal(1, matcher.GetPosition(sym).NetQuantity);
+        Assert.Equal(-11m, matcher.GetPosition(sym).AvgEntryPrice);
+
+        // Sell ROD at -9 rests until Bid reaches -9
+        var sellEvt = matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Sell, -9m, 1, TimeInForce.Day, "C2"), Now(2));
+        Assert.Equal(OrderStatus.Accepted, sellEvt.Order.Status);
+        OrderQuantityInvariant.Validate(sellEvt.Order);
+        var fillEvts = matcher.OnQuote(MakeQuote(sym, bid: -9m, ask: -8m));
+        var filled = Assert.Single(fillEvts, e => e.Order.Status == OrderStatus.Filled);
+        OrderQuantityInvariant.Validate(filled.Order);
+
+        var pos = matcher.GetPosition(sym);
+        Assert.Equal(0, pos.NetQuantity);
+        // (+2 points × 200) - (2 × 50 fee) = +300m
+        Assert.Equal(300m, pos.RealizedPnL);
+    }
+
+    [Fact]
+    public void REQ014_AC05_SimulatedMatcher_CancelsUnfilledIoc_AndComputesZeroAndShortDecimalPnL()
+    {
+        var matcher = new ScannerSimulatedMatcher(pointValueTwd: 200m, feePerLotTwd: 50m);
+        var sym = new InstrumentId("TXF202607/202608");
+        matcher.OnQuote(MakeQuote(sym, bid: 0m, ask: 1m));
+
+        // Unfilled Buy IOC at -1m cancels immediately
+        var unfilled = matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Buy, -1m, 1, TimeInForce.ImmediateOrCancel, "IOC1"), Now(1));
+        Assert.Equal(OrderStatus.Canceled, unfilled.Order.Status);
+        Assert.Equal(OrderEventKind.Canceled, unfilled.Kind);
+        OrderQuantityInvariant.Validate(unfilled.Order);
+        Assert.Empty(matcher.GetWorkingOrders(sym));
+
+        // Sell IOC at 0m fills against Bid=0m -> Short 2 at 0m
+        var shortOpen = matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Sell, 0m, 2, TimeInForce.ImmediateOrCancel, "S1"), Now(2));
+        Assert.Equal(OrderStatus.Filled, shortOpen.Order.Status);
+        Assert.Equal(-2, matcher.GetPosition(sym).NetQuantity);
+        Assert.Equal(0m, matcher.GetPosition(sym).AvgEntryPrice);
+
+        // Cover via Buy ROD at -3m when Ask drops to -3m -> +3 pts × 2 lots × 200 - (4 × 50 fee) = +1000m
+        var cover = matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Buy, -3m, 2, TimeInForce.Day, "B1"), Now(3));
+        Assert.Equal(OrderStatus.Accepted, cover.Order.Status);
+        var fills = matcher.OnQuote(MakeQuote(sym, bid: -4m, ask: -3m));
+        Assert.Single(fills, e => e.Order.Status == OrderStatus.Filled);
+
+        var pos = matcher.GetPosition(sym);
+        Assert.Equal(0, pos.NetQuantity);
+        Assert.Equal(1000m, pos.RealizedPnL);
+        Assert.Equal(0m, pos.UnrealizedPnL);
+    }
+
+    [Fact]
+    public void REQ014_AC05_SimulatedMatcher_CancelOrderAndCancelAll_RemovesWorkingOrders()
+    {
+        var matcher = new ScannerSimulatedMatcher(pointValueTwd: 200m, feePerLotTwd: 50m);
+        var sym = new InstrumentId("TXF202607/202608");
+        matcher.OnQuote(MakeQuote(sym, bid: -12m, ask: -11m));
+
+        matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Buy, -15m, 1, TimeInForce.Day, "R1"), Now(1));
+        matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Sell, -8m, 1, TimeInForce.Day, "R2"), Now(2));
+        Assert.Equal(2, matcher.GetWorkingOrders(sym).Count);
+
+        var canceledOne = matcher.CancelOrder("R1", Now(3));
+        Assert.NotNull(canceledOne);
+        Assert.Equal(OrderStatus.Canceled, canceledOne!.Order.Status);
+        OrderQuantityInvariant.Validate(canceledOne.Order);
+        Assert.Single(matcher.GetWorkingOrders(sym));
+
+        var canceledRest = matcher.CancelAll(Now(4));
+        Assert.Single(canceledRest);
+        Assert.Empty(matcher.GetWorkingOrders(sym));
+    }
+
+    [Fact]
+    public void REQ014_AC06_Runner_IsolatesThrowingStrategyCallback_WithoutCrashingHost()
+    {
+        var logSink = new RuntimeLogStore();
+        using var runner = CreateRunnerWith(new ThrowingOnQuoteScannerStrategy(), logSink: logSink);
+        var sym = new InstrumentId("TXF202607/202608");
+        runner.Start([sym]);
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+
+        var snap = runner.CaptureSnapshot();
+        Assert.Equal("Faulted", snap.State);
+        Assert.Contains("boom", snap.LastError ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, snap.Kpi.WorkingOrders);
+
+        var logs = logSink.Query(new RuntimeLogQueryOptions { Category = RuntimeLogCategory.Strategy, MinLevel = RuntimeLogLevel.Error });
+        Assert.Contains(logs, l => l.Message.Contains("boom", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_FlattenCancelsWorkingOrdersAndBlocksFurtherSubmissions()
+    {
+        var strategy = new RestingBidAndLongPositionScannerStrategy();
+        using var runner = CreateRunnerWith(strategy);
+        var sym = new InstrumentId("TXF202607/202608");
+        runner.Start([sym]);
+
+        // First quote fills a 1-lot long IOC and places a resting ROD bid
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+        var before = runner.CaptureSnapshot();
+        Assert.Equal(1, before.Kpi.WorkingOrders);
+        Assert.Equal(1, before.Kpi.TotalOpenLots);
+
+        runner.TriggerFlatten();
+        var after = runner.CaptureSnapshot();
+        Assert.Equal(0, after.Kpi.WorkingOrders);
+        Assert.Equal(0, after.Kpi.TotalOpenLots);
+        Assert.Equal("Stopped", after.State);
+
+        // Further quotes and direct submissions after flatten must be blocked
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+        strategy.TryForceSubmitAfterFlatten(sym);
+        Assert.Equal(0, runner.CaptureSnapshot().Kpi.WorkingOrders);
+        Assert.Equal(0, runner.CaptureSnapshot().Kpi.TotalOpenLots);
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_LiveModeFlatten_CancelsWorkingOrdersAndEmitsFlatteningOrder()
+    {
+        var submitted = new List<OrderRequest>();
+        var canceled = new List<string>();
+        var sym = new InstrumentId("TXF202607/202608");
+        var entry = new ScannerStrategyEntry
+        {
+            Id = "live-entry",
+            StrategyId = "test-live",
+            ExecutionMode = "live",
+            AccountId = "ACC-1",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 50m,
+        };
+        var strategy = new RestingBidScannerStrategy();
+        using var runner = new ScannerStrategyRunner(
+            entry,
+            strategy,
+            new ManualTestClock(1_000_000_000L),
+            new RuntimeLogStore(),
+            liveOrderSubmitter: req =>
+            {
+                submitted.Add(req);
+                return req.ClientOrderId.Value;
+            },
+            liveOrderCanceler: cid => canceled.Add(cid));
+
+        runner.Start([sym]);
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Single(submitted);
+
+        // Simulate an external fill creating a +1 live position and a resting order
+        var fillOrder = new Order
+        {
+            OrderId = new OrderId("ORD-FILL"),
+            ClientOrderId = new ClientOrderId("LIVEFILL1"),
+            InstrumentId = sym,
+            Side = OrderSide.Buy,
+            OrderType = OrderType.Limit,
+            OriginalQuantity = new Quantity(1m),
+            FilledQuantity = new Quantity(1m),
+            LeavesQuantity = Quantity.Zero,
+            ClosedQuantity = Quantity.Zero,
+            LimitPrice = new Price(-11m),
+            TimeInForce = TimeInForce.ImmediateOrCancel,
+            Status = OrderStatus.Filled,
+            StrategyId = new StrategyId("test-live"),
+            AccountId = new AccountId("ACC-1"),
+            CreatedTimestamp = Now(1),
+            UpdatedTimestamp = Now(1),
+            SecondLeg = new OrderSpreadLeg(new InstrumentId("TXF202608"), OrderSide.Sell),
+        };
+        runner.OnOrderEvent(new OrderEvent
+        {
+            Envelope = new EventEnvelope
+            {
+                EventId = EventId.New(),
+                EventTimestampNs = Now(1).Value,
+                ReceiveTimestampNs = Now(1).Value,
+                Source = "test-live",
+            },
+            Kind = OrderEventKind.Filled,
+            Order = fillOrder,
+            Fill = new Fill
+            {
+                FillId = new FillId("F-1"),
+                OrderId = fillOrder.OrderId,
+                InstrumentId = sym,
+                Price = new Price(-11m),
+                Quantity = new Quantity(1m),
+                Side = OrderSide.Buy,
+                Commission = new Money(50m),
+                Currency = "TWD",
+                EventTimestamp = Now(1),
+                ReceiveTimestamp = Now(1),
+            },
+        });
+
+        runner.TriggerFlatten();
+
+        Assert.Equal("Stopped", runner.CaptureSnapshot().State);
+        Assert.Single(canceled);
+        // Should have emitted a Sell flattening spread order for 1 lot
+        Assert.Equal(2, submitted.Count);
+        Assert.Equal(OrderSide.Sell, submitted[1].Side);
+        Assert.Equal(1m, submitted[1].Quantity.Value);
+        Assert.True(submitted[1].IsSpreadOrder);
+    }
+
+    [Fact]
+    public void REQ014_AC05_ScannerStrategyStore_PersistsAndReloadsDocumentAtomically()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"owl-scanner-store-{Guid.NewGuid():N}");
+        try
+        {
+            var store = ScannerStrategyStore.ForDirectory(tempDir);
+            var empty = store.Load();
+            Assert.Empty(empty.Entries);
+
+            var doc = new ScannerStrategyDocument
+            {
+                Version = 1,
+                SelectedEntryId = "scan-1",
+                Entries =
+                [
+                    new ScannerStrategyEntry
+                    {
+                        Id = "scan-1",
+                        DisplayName = "台指跨月掃描",
+                        StrategyId = "calendar-spread-scanner",
+                        ExecutionMode = "sim",
+                        UniverseSource = "custom-list",
+                        UniverseFilter = new ScannerUniverseFilterDto
+                        {
+                            ProductPrefixes = ["TXF"],
+                            ExplicitSymbols = ["TXF202607/202608"],
+                        },
+                        PointValueTwd = 200m,
+                        FeePerLotTwd = 50m,
+                        StrategyParameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["EntryBidThreshold"] = "-10",
+                        },
+                        RiskLimits = new ScannerRiskLimitsDto
+                        {
+                            MaxWorkingOrders = 12,
+                            MaxTotalOpenLots = 6,
+                            MaxOrdersPerSecond = 3,
+                            MaxDailyLossTwd = 25_000m,
+                        },
+                    },
+                ],
+            };
+
+            store.Save(doc);
+            var reloaded = store.Load();
+            Assert.Equal("scan-1", reloaded.SelectedEntryId);
+            var entry = Assert.Single(reloaded.Entries);
+            Assert.Equal("台指跨月掃描", entry.DisplayName);
+            Assert.Equal(12, entry.RiskLimits.MaxWorkingOrders);
+            Assert.Equal(25_000m, entry.RiskLimits.MaxDailyLossTwd);
+            Assert.Equal("-10", entry.StrategyParameters["EntryBidThreshold"]);
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_EnforcesPerStrategyRiskLimits()
+    {
+        var clock = new ManualTestClock(10_000_000_000L);
+        var sym = new InstrumentId("TXF202607/202608");
+
+        // 1. MaxWorkingOrders & MaxOrdersPerSecond
+        var riskStrategy = new BurstOrderScannerStrategy();
+        var limits = new ScannerRiskLimitsDto
+        {
+            MaxWorkingOrders = 2,
+            MaxTotalOpenLots = 5,
+            MaxOrdersPerSecond = 2,
+            MaxDailyLossTwd = 10_000m,
+        };
+        using var runner = CreateRunnerWith(riskStrategy, clock: clock, riskLimits: limits);
+        runner.Start([sym]);
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+
+        // Burst strategy tries to place 4 resting orders in 1 quote -> capped at 2
+        Assert.Equal(2, runner.CaptureSnapshot().Kpi.WorkingOrders);
+
+        // 2. MaxTotalOpenLots
+        var lotStrategy = new OpenLotBurstScannerStrategy();
+        using var lotRunner = CreateRunnerWith(
+            lotStrategy,
+            clock: clock,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 2,
+                MaxOrdersPerSecond = 10,
+                MaxDailyLossTwd = 50_000m,
+            });
+        lotRunner.Start([sym]);
+        lotRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Equal(2, lotRunner.CaptureSnapshot().Kpi.TotalOpenLots);
+
+        // 3. MaxDailyLossTwd
+        var lossStrategy = new DailyLossScannerStrategy();
+        using var lossRunner = CreateRunnerWith(
+            lossStrategy,
+            clock: clock,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 10,
+                MaxOrdersPerSecond = 10,
+                MaxDailyLossTwd = 500m,
+            });
+        lossRunner.Start([sym]);
+        // Quote 1: Buy 1 at -11 -> RealizedPnL = -50
+        lossRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        // Quote 2: market drops to bid=-15, ask=-14 -> UnrealizedPnL = (-15 - (-11)) * 200 = -800 -> TotalPnL = -850 <= -500
+        lossRunner.OnQuote(MakeQuote(sym, -15m, -14m));
+        // Strategy tries to add a second lot on quote 2 -> blocked by MaxDailyLossTwd
+        Assert.Equal(1, lossRunner.CaptureSnapshot().Kpi.TotalOpenLots);
+    }
+
+    [Fact]
+    public void REQ014_AC05_Runner_TracksDirtyRowsAndCapsSymbolDetailLogsAt100()
+    {
+        var symA = new InstrumentId("TXF202607/202608");
+        var symB = new InstrumentId("MXF202607/202608");
+        var strategy = new ChattyLoggingScannerStrategy();
+        using var runner = CreateRunnerWith(strategy);
+        runner.Start([symA, symB]);
+
+        // Initial start marks all universe rows dirty
+        var initialDirty = runner.ConsumeDirtyRows();
+        Assert.Equal(2, initialDirty.Count);
+        Assert.Empty(runner.ConsumeDirtyRows());
+
+        // Quote only for symA marks only symA dirty
+        var depthQuote = MakeQuote(symA, -12m, -11m) with
+        {
+            Bids =
+            [
+                new OrderBookLevel(new Price(-12m), new Quantity(5m)),
+                new OrderBookLevel(new Price(-13m), new Quantity(9m)),
+            ],
+            Asks =
+            [
+                new OrderBookLevel(new Price(-11m), new Quantity(4m)),
+                new OrderBookLevel(new Price(-10m), new Quantity(7m)),
+            ],
+        };
+        runner.OnQuote(depthQuote);
+
+        var dirty = runner.ConsumeDirtyRows();
+        var row = Assert.Single(dirty);
+        Assert.Equal(symA.Value, row.Symbol);
+        Assert.Equal(-12m, row.Bid1);
+        Assert.Equal(-11m, row.Ask1);
+
+        var detail = runner.GetSymbolDetail(symA.Value);
+        Assert.NotNull(detail);
+        Assert.Equal(2, detail!.Bids.Count);
+        Assert.Equal(-13m, detail.Bids[1].Price);
+        Assert.Equal(100, detail.Events.Count);
+    }
+
+    [Fact]
+    public void REQ014_AC05_Runner_RunsBuiltInCalendarSpreadScannerStrategy_EndToEndInSimMode()
+    {
+        var strategy = new CalendarSpreadScannerStrategy
+        {
+            EntryBidThreshold = -10m,
+            ExitAskThreshold = -5m,
+            MaxSpreadWidth = 5m,
+            OrderLots = 1,
+            MaxOpenSymbols = 3,
+        };
+        using var runner = CreateRunnerWith(strategy);
+        var sym = new InstrumentId("TXF202607/202608");
+        runner.Start([sym]);
+
+        // Entry quote: Ask=-11 <= -10 -> fills Buy 1 @ -11
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+        var midSnap = runner.CaptureSnapshot();
+        Assert.Equal(1, midSnap.Kpi.TotalOpenLots);
+        Assert.Equal(3, midSnap.Columns.Count);
+        var midRow = Assert.Single(midSnap.Rows);
+        Assert.Equal("1", midRow.CustomColumns["spreadWidth"]);
+        Assert.Equal("-11.5", midRow.CustomColumns["midPrice"]);
+
+        // Exit quote: Bid=-5 >= -5 -> fills Sell 1 @ -5 -> (+6 * 200) - (2 * 50) = +1100m
+        runner.OnQuote(MakeQuote(sym, -5m, -4m));
+        var exitSnap = runner.CaptureSnapshot();
+        Assert.Equal(0, exitSnap.Kpi.TotalOpenLots);
+        Assert.Equal(1100m, exitSnap.Kpi.RealizedPnL);
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_RateLimitResetsAfterOneSecond_AndRestingOrdersCountTowardMaxLots()
+    {
+        var clock = new ManualTestClock(20_000_000_000L);
+        var sym = new InstrumentId("TXF202607/202608");
+
+        // Independent MaxOrdersPerSecond = 2 with generous MaxWorkingOrders = 10 & MaxTotalOpenLots = 10
+        using var rateRunner = CreateRunnerWith(
+            new BurstOrderScannerStrategy(),
+            clock: clock,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 10,
+                MaxOrdersPerSecond = 2,
+                MaxDailyLossTwd = 50_000m,
+            });
+        rateRunner.Start([sym]);
+        rateRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Equal(2, rateRunner.CaptureSnapshot().Kpi.WorkingOrders);
+
+        // Advance clock by 1001ms -> sliding window resets and 2 more resting orders are allowed
+        clock.AdvanceMs(1001);
+        rateRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Equal(4, rateRunner.CaptureSnapshot().Kpi.WorkingOrders);
+
+        // Resting orders count toward MaxTotalOpenLots (limit 2, 4 resting 1-lot bids attempted -> capped at 2)
+        using var restingLotRunner = CreateRunnerWith(
+            new BurstOrderScannerStrategy(),
+            clock: clock,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 2,
+                MaxOrdersPerSecond = 10,
+                MaxDailyLossTwd = 50_000m,
+            });
+        restingLotRunner.Start([sym]);
+        restingLotRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Equal(2, restingLotRunner.CaptureSnapshot().Kpi.WorkingOrders);
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_LiveFillDeduplication_AndIdempotentFlatten()
+    {
+        var submitted = new List<OrderRequest>();
+        var sym = new InstrumentId("TXF202607/202608");
+        var entry = new ScannerStrategyEntry
+        {
+            Id = "live-dedup",
+            StrategyId = "test-live",
+            ExecutionMode = "live",
+            AccountId = "ACC-1",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 50m,
+        };
+        using var runner = new ScannerStrategyRunner(
+            entry,
+            new RestingBidScannerStrategy(),
+            new ManualTestClock(1_000_000_000L),
+            liveOrderSubmitter: req =>
+            {
+                submitted.Add(req);
+                return req.ClientOrderId.Value;
+            });
+
+        runner.Start([sym]);
+        var fillEvt = new OrderEvent
+        {
+            Envelope = new EventEnvelope
+            {
+                EventId = EventId.New(),
+                EventTimestampNs = Now(1).Value,
+                ReceiveTimestampNs = Now(1).Value,
+                Source = "test-live",
+            },
+            Kind = OrderEventKind.Filled,
+            Order = new Order
+            {
+                OrderId = new OrderId("ORD-DUP"),
+                ClientOrderId = new ClientOrderId("LIVEDUP1"),
+                InstrumentId = sym,
+                Side = OrderSide.Buy,
+                OrderType = OrderType.Limit,
+                OriginalQuantity = new Quantity(1m),
+                FilledQuantity = new Quantity(1m),
+                LeavesQuantity = Quantity.Zero,
+                ClosedQuantity = Quantity.Zero,
+                LimitPrice = new Price(-11m),
+                TimeInForce = TimeInForce.ImmediateOrCancel,
+                Status = OrderStatus.Filled,
+                StrategyId = new StrategyId("test-live"),
+                AccountId = new AccountId("ACC-1"),
+                CreatedTimestamp = Now(1),
+                UpdatedTimestamp = Now(1),
+                SecondLeg = new OrderSpreadLeg(new InstrumentId("TXF202608"), OrderSide.Sell),
+            },
+            Fill = new Fill
+            {
+                FillId = new FillId("DUP-FILL-1"),
+                OrderId = new OrderId("ORD-DUP"),
+                InstrumentId = sym,
+                Price = new Price(-11m),
+                Quantity = new Quantity(1m),
+                Side = OrderSide.Buy,
+                Commission = new Money(50m),
+                Currency = "TWD",
+                EventTimestamp = Now(1),
+                ReceiveTimestamp = Now(1),
+            },
+        };
+
+        // Deliver the same FillId twice -> position must remain 1, not 2
+        runner.OnOrderEvent(fillEvt);
+        runner.OnOrderEvent(fillEvt);
+        Assert.Equal(1, runner.CaptureSnapshot().Kpi.TotalOpenLots);
+
+        // TriggerFlatten called twice -> emits only 1 live flattening order
+        runner.TriggerFlatten();
+        runner.TriggerFlatten();
+        Assert.Single(submitted);
+        Assert.Equal(OrderSide.Sell, submitted[0].Side);
+    }
+
+    private static ScannerStrategyRunner CreateRunnerWith(
+        ScannerStrategyBase strategy,
+        IClock? clock = null,
+        IRuntimeLogSink? logSink = null,
+        ScannerRiskLimitsDto? riskLimits = null)
+    {
+        var entry = new ScannerStrategyEntry
+        {
+            Id = "test-entry",
+            StrategyId = strategy.StrategyId,
+            ExecutionMode = "sim",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 50m,
+            RiskLimits = riskLimits ?? new ScannerRiskLimitsDto(),
+        };
+
+        return new ScannerStrategyRunner(
+            entry,
+            strategy,
+            clock ?? new ManualTestClock(1_000_000_000L),
+            logSink);
+    }
+
+    private static QuoteTick MakeQuote(InstrumentId symbol, decimal bid, decimal ask) => new()
+    {
+        InstrumentId = symbol,
+        BidPrice = new Price(bid),
+        AskPrice = new Price(ask),
+        BidSize = new Quantity(5m),
+        AskSize = new Quantity(5m),
+        EventTimestamp = Now(1),
+        ReceiveTimestamp = Now(1),
+    };
+
+    private static OrderRequest MakeSpreadOrder(
+        InstrumentId symbol,
+        OrderSide side,
+        decimal price,
+        int qty,
+        TimeInForce tif,
+        string clientOrderId)
+    {
+        var parsed = CalendarSpreadSymbol.TryParse(symbol, out var spread, out _)
+            ? spread!
+            : throw new InvalidOperationException($"Invalid spread {symbol}");
+        var secondSide = side == OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy;
+        return new OrderRequest
+        {
+            InstrumentId = symbol,
+            Side = side,
+            OrderType = OrderType.Limit,
+            Quantity = new Quantity(qty),
+            LimitPrice = new Price(price),
+            TimeInForce = tif,
+            StrategyId = new StrategyId("test-scanner"),
+            ClientOrderId = new ClientOrderId(clientOrderId),
+            SecondLeg = new OrderSpreadLeg(parsed.FarLeg, secondSide),
+        };
+    }
+
+    private static UtcNanoseconds Now(long seq) => new(1_700_000_000_000_000_000L + (seq * 1_000_000L));
+
+    private sealed class ManualTestClock : IClock
+    {
+        private long _nowNs;
+
+        public ManualTestClock(long initialNs) => _nowNs = initialNs;
+
+        public long UtcNowNs => _nowNs;
+
+        public DateTimeOffset UtcNow => DateTimeOffset.FromUnixTimeMilliseconds(_nowNs / 1_000_000L);
+
+        public void AdvanceMs(long ms) => _nowNs += ms * 1_000_000L;
+
+        public Guid Schedule(long timestampNs, Action callback) => Guid.NewGuid();
+
+        public bool Cancel(Guid timerId) => false;
+    }
+
+    private sealed class ThrowingOnQuoteScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote) =>
+            throw new InvalidOperationException("boom in scanner strategy");
+    }
+
+    private sealed class RestingBidScannerStrategy : ScannerStrategyBase
+    {
+        private bool _submitted;
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (_submitted)
+            {
+                return;
+            }
+
+            _submitted = true;
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 5m, 1, TimeInForce.Day, "rest");
+        }
+    }
+
+    private sealed class RestingBidAndLongPositionScannerStrategy : ScannerStrategyBase
+    {
+        private bool _submitted;
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (_submitted)
+            {
+                return;
+            }
+
+            _submitted = true;
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.AskPrice.Value, 1, TimeInForce.ImmediateOrCancel, "fill");
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 5m, 1, TimeInForce.Day, "rest");
+        }
+
+        public void TryForceSubmitAfterFlatten(InstrumentId symbol)
+        {
+            if (HasContext)
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, -20m, 1, TimeInForce.Day, "post-flatten");
+            }
+        }
+    }
+
+    private sealed class BurstOrderScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 10m - i, 1, TimeInForce.Day, $"burst-{i}");
+            }
+        }
+    }
+
+    private sealed class OpenLotBurstScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.AskPrice.Value, 1, TimeInForce.ImmediateOrCancel, $"lot-{i}");
+            }
+        }
+    }
+
+    private sealed class DailyLossScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.AskPrice.Value, 1, TimeInForce.ImmediateOrCancel, "buy-on-quote");
+        }
+    }
+
+    private sealed class ChattyLoggingScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            for (var i = 0; i < 125; i++)
+            {
+                Context.SetRowState(symbol, ScannerSignalState.Watching, $"tick-{i}");
+            }
+        }
+    }
+}
