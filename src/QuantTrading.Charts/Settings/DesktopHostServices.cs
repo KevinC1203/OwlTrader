@@ -3,6 +3,8 @@ namespace QuantTrading.Charts.Settings;
 using QuantTrading.Abstractions;
 using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Application;
+using QuantTrading.Charts.Scanner;
+using QuantTrading.Strategy;
 
 public sealed class DesktopHostServices
 {
@@ -25,4 +27,8 @@ public sealed class DesktopHostServices
     public BrokerProfileService? BrokerProfiles { get; init; }
 
     public SymbolMappingStore? SymbolMappings { get; init; }
+
+    public StrategyCatalog? StrategyCatalog { get; init; }
+
+    public ScannerStrategyLiveService? ScannerLive { get; init; }
 }

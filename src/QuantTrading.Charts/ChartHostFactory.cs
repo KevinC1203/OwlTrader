@@ -3,14 +3,36 @@ namespace QuantTrading.Charts;
 using QuantTrading.Abstractions;
 using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Fubon;
-using QuantTrading.Charts.Logging;
 using QuantTrading.Application;
+using QuantTrading.Charts.Logging;
+using QuantTrading.Charts.Scanner;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.Strategy;
+using QuantTrading.Strategy.Roslyn;
 using QuantTrading.TradingCalendar;
 
 public static class ChartHostFactory
 {
+    public static ScannerWsPoolHealthDto MapFubonPoolHealth(FubonWebSocketPoolHealth health)
+    {
+        ArgumentNullException.ThrowIfNull(health);
+        return new ScannerWsPoolHealthDto(
+            ActiveShards: health.ActiveShards,
+            MaxShards: health.MaxShards,
+            TotalSubscriptions: health.TotalSubscriptions,
+            CapacitySubscriptions: health.CapacitySubscriptions,
+            Shards: health.Shards
+                .Select(s => new ScannerWsShardHealthDto(
+                    s.ShardIndex,
+                    s.State,
+                    s.SubscriptionCount,
+                    s.MaxSubscriptions,
+                    s.LastMessageUtc,
+                    s.ReconnectCount))
+                .ToList());
+    }
+
     public static ChartLoopbackHost Create(
         TradingApplicationService trading,
         string repoRoot,
@@ -27,7 +49,9 @@ public static class ChartHostFactory
         INativeFileDialog fileDialog,
         IDesktopSecretStore? secretStore = null,
         string? configRootDirectory = null,
-        IFubonQuoteGateway? quoteGateway = null)
+        IFubonQuoteGateway? quoteGateway = null,
+        Func<ScannerWsPoolHealthDto?>? wsPoolHealthProvider = null,
+        bool enableLiveCalendarSpreadOrders = false)
     {
         ArgumentNullException.ThrowIfNull(fileDialog);
         var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
@@ -78,6 +102,29 @@ public static class ChartHostFactory
             gateway,
             () => trading.IsRuntimeActive);
         var brokerSymbolSpec = new FubonNeoBrokerSymbolSpecProvider(gateway);
+        var strategiesDirectory = Path.Combine(layout.RepoRoot, "strategies");
+        var strategyCatalog = new StrategyCatalog(new RoslynStrategyLoader(strategiesDirectory));
+        strategyCatalog.Refresh();
+        var scannerStore = ScannerStrategyStore.ForDirectory(layout.RootDirectory);
+        var scannerLive = new ScannerStrategyLiveService(
+            store: scannerStore,
+            strategyCatalog: strategyCatalog,
+            trading: trading,
+            catalogSymbolProvider: () => marketData.LocalCatalog.List().Select(i => i.InstrumentId).ToList(),
+            wsPoolHealthProvider: wsPoolHealthProvider,
+            enableLiveCalendarSpreadOrdersProvider: () => enableLiveCalendarSpreadOrders,
+            isAccountConnectedProvider: accountId =>
+            {
+                if (!trading.IsMultiBrokerLiveRuntimeActive)
+                {
+                    return false;
+                }
+
+                var clientId = trading.TryGetExecutionClientId(new QuantTrading.Domain.AccountId(accountId))?.Value;
+                return !string.IsNullOrWhiteSpace(clientId) && brokerProfiles.IsClientConnected(clientId);
+            },
+            logSink: runtimeLogs);
+        _ = riskAlerts.AddKillSwitchListener(reason => scannerLive.OnGlobalKillSwitchTriggered(reason));
         var desktop = new DesktopHostServices
         {
             Settings = settings,
@@ -90,6 +137,8 @@ public static class ChartHostFactory
             RuntimeLogs = runtimeLogs,
             BrokerProfiles = brokerProfiles,
             SymbolMappings = symbolMappings,
+            StrategyCatalog = strategyCatalog,
+            ScannerLive = scannerLive,
         };
         return CreateCore(
             trading,
@@ -191,7 +240,8 @@ public static class ChartHostFactory
             brokerCatalog,
             runtimeLogs,
             marketDepth ?? new ChartMarketDepthCache(),
-            sessionTemplates);
+            sessionTemplates,
+            desktop?.ScannerLive);
     }
 
     private static string? TryResolveBrokerClientId(TradingApplicationService trading, string? accountId)

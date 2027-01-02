@@ -14,6 +14,8 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
     private readonly TradingApplicationService _trading;
     private readonly DesktopSettingsService _settings;
     private readonly IRuntimeLogSink? _logs;
+    private readonly object _listenerGate = new();
+    private readonly List<Action<string>> _killSwitchListeners = [];
     private AlertDispatcher? _dispatcher;
     private KillSwitchCoordinator? _killSwitch;
 
@@ -25,6 +27,23 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
         _trading = trading;
         _settings = settings;
         _logs = logs;
+    }
+
+    public IDisposable AddKillSwitchListener(Action<string> listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        lock (_listenerGate)
+        {
+            _killSwitchListeners.Add(listener);
+        }
+
+        return new ListenerRegistration(() =>
+        {
+            lock (_listenerGate)
+            {
+                _killSwitchListeners.Remove(listener);
+            }
+        });
     }
 
     public string AlertsDocumentPath => Path.Combine(_settings.Layout.RootDirectory, "alerts.notifications.json");
@@ -84,6 +103,7 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
     public KillSwitchFlattenResult TripKillSwitch(string reason)
     {
         EnsureWired();
+        NotifyKillSwitchListeners(reason);
         if (_killSwitch is null)
         {
             throw new InvalidOperationException("Trading runtime is not active.");
@@ -98,6 +118,34 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
     {
         EnsureWired();
         _killSwitch?.Reset();
+    }
+
+    private void NotifyKillSwitchListeners(string reason)
+    {
+        Action<string>[] snapshot;
+        lock (_listenerGate)
+        {
+            snapshot = _killSwitchListeners.ToArray();
+        }
+
+        foreach (var listener in snapshot)
+        {
+            try
+            {
+                listener(reason);
+            }
+#pragma warning disable CA1031 // Kill switch listeners must be isolated so all listeners and core flatten execute.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                _logs.LogSystem(RuntimeLogLevel.Error, "KillSwitch", $"Kill switch listener failed: {ex.Message}");
+            }
+        }
+    }
+
+    private sealed class ListenerRegistration(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
     }
 
     public void PublishTestAlert()
