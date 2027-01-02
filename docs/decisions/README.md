@@ -27,6 +27,7 @@
 | ADR-006 | 狀態保存與復原 | Accepted | [ADR-006-persistence-recovery.md](ADR-006-persistence-recovery.md) |
 | ADR-007 | 單核心多帳號與多上手路由 | Accepted | [ADR-007-multi-account-broker-routing.md](ADR-007-multi-account-broker-routing.md) |
 | ADR-008 | 富邦全商品行情與本機 Parquet | Accepted | [ADR-008-fubon-all-product-market-data.md](ADR-008-fubon-all-product-market-data.md) |
+| ADR-009 | 多標的即時掃描策略與期交所跨月價差委託 | Proposed | [ADR-009-multi-symbol-scanner-and-calendar-spreads.md](ADR-009-multi-symbol-scanner-and-calendar-spreads.md) |
 
 ## 新增 ADR
 

@@ -6,9 +6,9 @@ public static class TaifexBrokerContractCodec
     private static readonly char[] MonthLetters =
         ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 
-    public static string FormatMarketDataSymbol(string productMarketDataPrefix, string expiryYyyyMm)
+    public static string FormatContractCode(string expiryYyyyMm)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(productMarketDataPrefix);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expiryYyyyMm);
         if (expiryYyyyMm.Length != 6
             || !int.TryParse(expiryYyyyMm[..4], out var year)
             || !int.TryParse(expiryYyyyMm[4..], out var month)
@@ -19,6 +19,23 @@ public static class TaifexBrokerContractCodec
 
         var letter = MonthLetters[month - 1];
         var yearDigit = year % 10;
-        return $"{productMarketDataPrefix.Trim()}{letter}{yearDigit}";
+        return $"{letter}{yearDigit}";
+    }
+
+    public static string FormatMarketDataSymbol(string productMarketDataPrefix, string expiryYyyyMm)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(productMarketDataPrefix);
+        return $"{productMarketDataPrefix.Trim()}{FormatContractCode(expiryYyyyMm)}";
+    }
+
+    public static string FormatCalendarSpreadMarketDataSymbol(
+        string productMarketDataPrefix,
+        string nearExpiryYyyyMm,
+        string farExpiryYyyyMm)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(productMarketDataPrefix);
+        var nearCode = FormatContractCode(nearExpiryYyyyMm);
+        var farCode = FormatContractCode(farExpiryYyyyMm);
+        return $"{productMarketDataPrefix.Trim()}{nearCode}/{farCode}";
     }
 }

@@ -4,8 +4,12 @@ using QuantTrading.Strategy;
 
 public static class ChartStrategyCatalogBridge
 {
-    public static IReadOnlyList<ChartRegisteredStrategyDto> FromCatalog(StrategyCatalog catalog) =>
-        catalog.Refresh().Select(Map).ToList();
+    public static IReadOnlyList<ChartRegisteredStrategyDto> FromCatalog(StrategyCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        catalog.Refresh();
+        return catalog.EntriesByKind(StrategyKind.ChartBar).Select(Map).ToList();
+    }
 
     private static ChartRegisteredStrategyDto Map(StrategyCatalogEntry entry) =>
         new(

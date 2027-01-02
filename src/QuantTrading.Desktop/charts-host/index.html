@@ -12,6 +12,7 @@
         <div class="owl-nav__primary">
           <div class="owl-brand">OwlTrader</div>
           <button type="button" class="oac-btn owl-nav-btn" data-page="chart" aria-pressed="true">圖表</button>
+          <button type="button" class="oac-btn owl-nav-btn" data-page="scanner">策略中心</button>
           <button type="button" class="oac-btn owl-nav-btn" data-page="login">登入</button>
           <button type="button" class="oac-btn" id="btn-broker-profiles">經紀商</button>
           <button type="button" class="oac-btn" id="btn-symbol-mapping">商品轉換</button>
@@ -26,8 +27,15 @@
           <div class="owl-status" id="shell-status">就緒</div>
           <label class="owl-check owl-nav__arm"><input type="checkbox" id="chart-armed" /> 啟用圖表下單</label>
           <div id="chart-trade-toggles" class="owl-nav__chart-toggles" aria-label="圖表交易顯示"></div>
-          <label class="owl-nav__account">帳號
-            <select id="chart-account"></select>
+          <label class="owl-nav__account" for="chart-account">帳號
+            <span class="oac-select owl-nav__account-select">
+              <select id="chart-account" aria-label="交易帳號"></select>
+              <span class="oac-chev owl-nav__account-chev" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 6l5 5 5-5" />
+                </svg>
+              </span>
+            </span>
           </label>
         </div>
       </nav>
@@ -37,6 +45,7 @@
             <div id="terminal"></div>
           </div>
         </section>
+        <section class="owl-page owl-hidden" data-page="scanner" id="page-scanner"></section>
         <section class="owl-page owl-hidden" data-page="login" id="page-login"></section>
         <section class="owl-page owl-hidden" data-page="backtest" id="page-backtest"></section>
         <section class="owl-page owl-hidden" data-page="instruments" id="page-instruments"></section>

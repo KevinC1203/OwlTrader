@@ -160,7 +160,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
             var response = _sdk.Stock.CancelOrder(_sdk.ResolveAccount(accountId), stockResult, unblock: false);
             if (response.data is not null)
             {
-                var clientId = new ClientOrderId(response.data.userDef ?? string.Empty);
+                var clientId = ResolveClientOrderId(orderId, response.data.userDef, response.data.orderNo);
                 _book.RememberStock(orderId, clientId, accountId, response.data);
             }
 
@@ -189,7 +189,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         var futResponse = _sdk.FutOpt.CancelOrder(_sdk.ResolveAccount(cancelAccountId), futResult, unblock: false);
         if (futResponse.data is not null)
         {
-            var clientId = new ClientOrderId(futResponse.data.userDef ?? string.Empty);
+            var clientId = ResolveClientOrderId(orderId, futResponse.data.userDef, futResponse.data.orderNo);
             _book.RememberFutOpt(orderId, clientId, cancelAccountId, futResponse.data);
         }
 
@@ -249,8 +249,13 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
             foreach (var row in response.data)
             {
-                var clientId = new ClientOrderId(row.userDef ?? string.Empty);
-                var orderId = _book.ResolveOrderId(clientId) ?? new OrderId($"broker:{row.orderNo}");
+                var orderId = _book.ResolveOrderId(
+                        row.userDef,
+                        row.orderNo,
+                        FubonBrokerOrderChannel.FutOpt,
+                        binding.AccountId)
+                    ?? new OrderId($"broker:{row.orderNo}");
+                var clientId = ResolveClientOrderId(orderId, row.userDef, row.orderNo);
                 _book.RememberFutOpt(orderId, clientId, binding.AccountId, row);
                 _router.HandleFutOptOrderResult(row, isChanged: true);
             }
@@ -259,6 +264,14 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
     private void SubmitFutOptOrder(DomainOrder order)
     {
+        if (order.IsSpreadOrder && !_session.EnableLiveCalendarSpreadOrders)
+        {
+            _postIngress(new BrokerOrderRejectedIngress(
+                order.OrderId,
+                FubonNeoOrderCodec.CalendarSpreadApprovalRequiredMessage));
+            return;
+        }
+
         FutOptOrder futOrder;
         try
         {
@@ -266,7 +279,8 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 order,
                 _sdk.FutOpt,
                 _specifications,
-                _taipeiClock);
+                _taipeiClock,
+                allowCalendarSpreadOrders: _session.EnableLiveCalendarSpreadOrders);
         }
         catch (InvalidOperationException ex)
         {
@@ -281,7 +295,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
         }
 
         var sdkAccount = _sdk.ResolveAccount(order.AccountId.Value);
-        _book.RememberPendingOrder(order.OrderId, order.ClientOrderId);
+        _book.RememberPendingOrder(order.OrderId, order.ClientOrderId, order.InstrumentId);
         var response = _sdk.FutOpt.PlaceOrder(sdkAccount, futOrder, unblock: false);
         if (response.data is not null)
         {
@@ -363,7 +377,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     {
                         _book.RememberFutOpt(
                             orderId,
-                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            ResolveClientOrderId(orderId, response.data.userDef, response.data.orderNo),
                             routeAccountId,
                             response.data);
                     }
@@ -380,7 +394,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     {
                         _book.RememberFutOpt(
                             orderId,
-                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            ResolveClientOrderId(orderId, response.data.userDef, response.data.orderNo),
                             routeAccountId,
                             response.data);
                     }
@@ -426,7 +440,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     {
                         _book.RememberStock(
                             orderId,
-                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            ResolveClientOrderId(orderId, response.data.userDef, response.data.orderNo),
                             routeAccountId,
                             response.data);
                     }
@@ -442,7 +456,7 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                     {
                         _book.RememberStock(
                             orderId,
-                            new ClientOrderId(response.data.userDef ?? string.Empty),
+                            ResolveClientOrderId(orderId, response.data.userDef, response.data.orderNo),
                             routeAccountId,
                             response.data);
                     }
@@ -477,15 +491,20 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
 
             foreach (var row in response.data)
             {
-                var clientId = new ClientOrderId(row.userDef ?? string.Empty);
+                var resolved = _book.ResolveOrderId(
+                    row.userDef,
+                    row.orderNo,
+                    FubonBrokerOrderChannel.FutOpt,
+                    binding.AccountId);
                 var match = string.Equals(row.orderNo, orderId.Value, StringComparison.Ordinal)
-                    || string.Equals(clientId.Value, orderId.Value, StringComparison.Ordinal)
-                    || _book.ResolveOrderId(clientId)?.Value == orderId.Value;
+                    || string.Equals(row.userDef, orderId.Value, StringComparison.Ordinal)
+                    || resolved?.Value == orderId.Value;
                 if (!match)
                 {
                     continue;
                 }
 
+                var clientId = ResolveClientOrderId(orderId, row.userDef, row.orderNo);
                 _book.RememberFutOpt(orderId, clientId, binding.AccountId, row);
                 return new FubonBrokerOrderHandle { Channel = FubonBrokerOrderChannel.FutOpt, FutOpt = row };
             }
@@ -522,6 +541,17 @@ public sealed class FubonNeoExecutionClient : IExecutionClient
                 _ = _session.Sdk.FutOptAccounting.QueryMarginEquity(sdkAccount);
             }
         }
+    }
+
+    private ClientOrderId ResolveClientOrderId(OrderId orderId, string? userDef, string? orderNo)
+    {
+        if (!string.IsNullOrWhiteSpace(userDef))
+        {
+            return new ClientOrderId(userDef.Trim());
+        }
+
+        return _book.ResolveClientOrderId(orderId)
+            ?? new ClientOrderId(!string.IsNullOrWhiteSpace(orderNo) ? orderNo.Trim() : orderId.Value);
     }
 
     private IEnumerable<TradingAccountBinding> BindingsForClient() =>

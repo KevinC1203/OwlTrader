@@ -19,8 +19,10 @@ using QuantTrading.DataEngine;
 using QuantTrading.Domain;
 using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Charts.Logging;
+using QuantTrading.Charts.Scanner;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.Risk;
 using QuantTrading.Risk.Alerts;
 using QuantTrading.Strategy;
 using QuantTrading.Strategy.Roslyn;
@@ -44,6 +46,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     private readonly IRuntimeLogSink _runtimeLogs;
     private readonly ChartMarketDepthCache _marketDepth;
     private readonly SessionTemplateStore? _sessionTemplates;
+    private readonly ScannerStrategyLiveService? _scannerLive;
     private WebApplication? _app;
     private Task? _runTask;
 
@@ -59,7 +62,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         BrokerSymbolCatalogService? brokerCatalog = null,
         IRuntimeLogSink? runtimeLogs = null,
         ChartMarketDepthCache? marketDepth = null,
-        SessionTemplateStore? sessionTemplates = null)
+        SessionTemplateStore? sessionTemplates = null,
+        ScannerStrategyLiveService? scannerLive = null)
     {
         _read = read;
         _trade = trade;
@@ -73,9 +77,14 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         _runtimeLogs = runtimeLogs ?? new RuntimeLogStore();
         _marketDepth = marketDepth ?? new ChartMarketDepthCache();
         _sessionTemplates = sessionTemplates;
+        _scannerLive = scannerLive ?? desktop?.ScannerLive;
     }
 
     public IRuntimeLogSink RuntimeLogs => _runtimeLogs;
+
+    public ScannerStrategyLiveService? ScannerLive => _scannerLive;
+
+    internal DesktopRiskAlertService? RiskAlerts => _desktop?.RiskAlerts;
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
 
@@ -111,6 +120,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         MapApi(app);
         MapSymbolSettingsApi(app);
         MapDesktopApi(app);
+        MapScannerApi(app);
         _app = app;
         BaseUri = new Uri($"http://127.0.0.1:{reservedPort}");
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -453,6 +463,22 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                 outbound.Writer.TryComplete();
             }
         });
+
+        IResult HandleScriptTemplate(HttpContext http)
+        {
+            try
+            {
+                var kind = http.Request.Query["kind"].ToString();
+                return WriteJson(ChartStrategyScriptService.GetTemplate(kind));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        }
+
+        app.MapGet("/api/chart/strategy-scripts/template", HandleScriptTemplate);
+        app.MapGet("/api/chart/strategies/scripts/template", HandleScriptTemplate);
     }
 
     private void MapSymbolSettingsApi(WebApplication app)
@@ -813,7 +839,29 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                         return WriteJson(riskAlerts.GetRiskStatus());
                     }
 
-                    var flatten = riskAlerts.TripKillSwitch(reason ?? "Manual kill switch");
+                    var effectiveReason = reason ?? "Manual kill switch";
+                    var activeScannersBefore = _scannerLive?.ActiveOrExposedSessionCount ?? 0;
+                    KillSwitchFlattenResult flatten;
+                    try
+                    {
+                        flatten = riskAlerts.TripKillSwitch(effectiveReason);
+                    }
+                    catch (InvalidOperationException) when (runtime.Trading.TryGetActiveKernel() is null && activeScannersBefore > 0)
+                    {
+                        var remainingActiveScanners = _scannerLive?.ActiveOrExposedSessionCount ?? 0;
+                        var flattenedScanners = Math.Max(0, activeScannersBefore - remainingActiveScanners);
+                        return WriteJson(new
+                        {
+                            risk = riskAlerts.GetRiskStatus(),
+                            flatten = new
+                            {
+                                canceledOpenOrders = 0,
+                                flattenOrders = 0,
+                            },
+                            flattenedScanners,
+                        });
+                    }
+
                     return WriteJson(new
                     {
                         risk = riskAlerts.GetRiskStatus(),
@@ -1214,8 +1262,7 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
 
         app.MapGet("/api/backtest/status", () => WriteJson(runtime.GetBacktestStatus()));
         var strategiesDirectory = Path.Combine(settings.Layout.RepoRoot, "strategies");
-        var roslynLoader = new RoslynStrategyLoader(strategiesDirectory);
-        var strategyCatalog = new StrategyCatalog(roslynLoader);
+        var strategyCatalog = _desktop.StrategyCatalog ?? new StrategyCatalog(new RoslynStrategyLoader(strategiesDirectory));
         strategyCatalog.Refresh();
         var catalogOptions = CatalogImportApplicationService.LoadCatalogOptions(
             settings.Layout.CatalogPath,
@@ -1660,10 +1707,223 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
         }
 
         await _liveHub.DisposeAsync().ConfigureAwait(false);
+        _scannerLive?.Dispose();
         if (_desktop?.MarketData is not null)
         {
             await _desktop.MarketData.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private void MapScannerApi(WebApplication app)
+    {
+        var scanner = _scannerLive;
+        if (scanner is null)
+        {
+            return;
+        }
+
+        app.MapGet("/api/scanner/bootstrap", () => WriteJson(scanner.GetBootstrap()));
+
+        app.MapPost("/api/scanner/budget", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var spec = await JsonSerializer.DeserializeAsync<ScannerUniverseSpec>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false) ?? new ScannerUniverseSpec();
+                return WriteJson(scanner.EstimateSubscriptionBudget(spec));
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/scanner/entries", async (HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var entry = await JsonSerializer.DeserializeAsync<ScannerStrategyEntry>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (entry is null)
+                {
+                    return Results.BadRequest("Scanner strategy entry body is required.");
+                }
+
+                var saved = await scanner.SaveEntryAsync(entry, ct).ConfigureAwait(false);
+                return WriteJson(saved);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPut("/api/scanner/entries/{id}", async (string id, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var entry = await JsonSerializer.DeserializeAsync<ScannerStrategyEntry>(
+                    http.Request.Body,
+                    JsonOptions,
+                    ct).ConfigureAwait(false);
+                if (entry is null)
+                {
+                    return Results.BadRequest("Scanner strategy entry body is required.");
+                }
+
+                entry.Id = id;
+                var saved = await scanner.SaveEntryAsync(entry, ct).ConfigureAwait(false);
+                return WriteJson(saved);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/scanner/entries/{id}", async (string id, CancellationToken ct) =>
+        {
+            var deleted = await scanner.DeleteEntryAsync(id, ct).ConfigureAwait(false);
+            if (!deleted)
+            {
+                return Results.Problem($"Scanner strategy entry '{id}' was not found.", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            return WriteJson(new { deleted = true, id });
+        });
+
+        app.MapPost("/api/scanner/entries/{id}/start", async (string id, CancellationToken ct) =>
+        {
+            try
+            {
+                var snapshot = await scanner.StartEntryAsync(id, ct).ConfigureAwait(false);
+                return WriteJson(snapshot);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/scanner/entries/{id}/stop", async (string id, CancellationToken ct) =>
+        {
+            try
+            {
+                var snapshot = await scanner.StopEntryAsync(id, ct).ConfigureAwait(false);
+                return WriteJson(snapshot);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/scanner/entries/{id}/flatten", async (string id, CancellationToken ct) =>
+        {
+            try
+            {
+                var snapshot = await scanner.FlattenEntryAsync(id, ct).ConfigureAwait(false);
+                return WriteJson(snapshot);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapGet("/api/scanner/entries/{id}/snapshot", (string id) =>
+        {
+            try
+            {
+                return WriteJson(scanner.GetSnapshot(id));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        });
+
+        IResult HandleSymbolDetail(string id, string rawSymbol)
+        {
+            try
+            {
+                var decoded = Uri.UnescapeDataString(rawSymbol);
+                var detail = scanner.GetSymbolDetail(id, decoded);
+                if (detail is null)
+                {
+                    return Results.Problem(
+                        $"Symbol '{decoded}' was not found in scanner entry '{id}'.",
+                        statusCode: StatusCodes.Status404NotFound);
+                }
+
+                return WriteJson(detail);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+        }
+
+        app.MapGet(
+            "/api/scanner/entries/{id}/symbols/{symbol}/detail",
+            (string id, string symbol) => HandleSymbolDetail(id, symbol));
+        app.MapGet(
+            "/api/scanner/entries/{id}/symbols/{near}/{far}/detail",
+            (string id, string near, string far) => HandleSymbolDetail(id, $"{near}/{far}"));
+
+        app.MapGet("/api/scanner/entries/{id}/stream", async (string id, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                _ = scanner.GetSnapshot(id);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+
+            http.Response.Headers.ContentType = "text/event-stream";
+            http.Response.Headers.CacheControl = "no-cache";
+            http.Response.Headers["X-Accel-Buffering"] = "no";
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, app.Lifetime.ApplicationStopping);
+            var streamCt = linked.Token;
+            await http.Response.StartAsync(streamCt).ConfigureAwait(false);
+
+            try
+            {
+                await foreach (var patch in scanner.SubscribeStream(id, streamCt).ConfigureAwait(false))
+                {
+                    var json = JsonSerializer.Serialize(patch, JsonOptions);
+                    await http.Response.WriteAsync($"data: {json}\n\n", streamCt).ConfigureAwait(false);
+                    await http.Response.Body.FlushAsync(streamCt).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+            }
+
+            return Results.Empty;
+        });
     }
 
     private void MapMarketDataApi(WebApplication app)

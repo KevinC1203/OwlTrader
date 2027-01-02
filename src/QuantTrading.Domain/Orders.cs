@@ -1,5 +1,8 @@
 namespace QuantTrading.Domain;
 
+/// <summary>Second leg of a native exchange-listed calendar spread order (REQ-014).</summary>
+public sealed record OrderSpreadLeg(InstrumentId InstrumentId, OrderSide Side);
+
 /// <summary>Strategy-facing order intent.</summary>
 public sealed record OrderRequest
 {
@@ -20,6 +23,10 @@ public sealed record OrderRequest
     public AccountId? AccountId { get; init; }
 
     public required ClientOrderId ClientOrderId { get; init; }
+
+    public OrderSpreadLeg? SecondLeg { get; init; }
+
+    public bool IsSpreadOrder => SecondLeg is not null;
 
     public IReadOnlyDictionary<string, string>? Tags { get; init; }
 }
@@ -62,6 +69,10 @@ public sealed record Order
 
     public string? RejectReason { get; init; }
 
+    public OrderSpreadLeg? SecondLeg { get; init; }
+
+    public bool IsSpreadOrder => SecondLeg is not null;
+
     public IReadOnlyDictionary<string, string>? Tags { get; init; }
 }
 
@@ -91,9 +102,30 @@ public static class OrderRequestValidation
             throw new ArgumentException("Limit orders require LimitPrice.", nameof(request));
         }
 
+        if (request.OrderType == OrderType.Limit
+            && request.LimitPrice is { } limitPrice
+            && !request.IsSpreadOrder
+            && limitPrice.Value <= 0m)
+        {
+            throw new ArgumentException("Single-leg limit orders require a positive LimitPrice.", nameof(request));
+        }
+
         if (request.OrderType == OrderType.Market && request.LimitPrice is not null)
         {
             throw new ArgumentException("Market orders must not specify LimitPrice.", nameof(request));
+        }
+
+        if (request.SecondLeg is { } secondLeg)
+        {
+            if (secondLeg.Side is OrderSide.Unknown)
+            {
+                throw new ArgumentException("Spread second leg side is required.", nameof(request));
+            }
+
+            if (secondLeg.Side == request.Side)
+            {
+                throw new ArgumentException("Spread second leg side must oppose leg 1 side.", nameof(request));
+            }
         }
     }
 }

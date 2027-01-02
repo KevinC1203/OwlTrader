@@ -76,6 +76,8 @@ public sealed class BrokerRuntimeRegistry
     public bool TryGetExecution(BrokerClientId clientId, out IExecutionClient client) =>
         _execution.TryGetValue(clientId, out client!);
 
+    public IReadOnlyCollection<IDataClient> GetMarketDataClients() => _marketData.Values;
+
     public CompositeMarginRiskSnapshotProvider CreateCompositeMarginProvider(IAccountBindingCatalog catalog) =>
         new(_marginProviders, catalog);
 

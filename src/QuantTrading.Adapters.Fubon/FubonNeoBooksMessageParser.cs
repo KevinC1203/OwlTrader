@@ -114,11 +114,15 @@ public static class FubonNeoBooksMessageParser
         var instrumentId = ResolveInstrumentId(brokerSymbol, data, specifications);
         var receive = clock();
         var eventNs = ParseMicrosTimestamp(data, receive);
-        if (!TryBestLevel(data, "bids", out var bidPrice, out var bidSize)
-            || !TryBestLevel(data, "asks", out var askPrice, out var askSize))
+        var rawBids = ParseLevels(data, "bids", MaxDepthLevels);
+        var rawAsks = ParseLevels(data, "asks", MaxDepthLevels);
+        if (rawBids.Count == 0 || rawAsks.Count == 0)
         {
             return [];
         }
+
+        var bids = ToOrderBookLevels(rawBids);
+        var asks = ToOrderBookLevels(rawAsks);
 
         return
         [
@@ -129,15 +133,28 @@ public static class FubonNeoBooksMessageParser
                 Quote = new QuoteTick
                 {
                     InstrumentId = instrumentId,
-                    BidPrice = new Price(bidPrice),
-                    AskPrice = new Price(askPrice),
-                    BidSize = new Quantity(bidSize),
-                    AskSize = new Quantity(askSize),
+                    BidPrice = bids[0].Price,
+                    AskPrice = asks[0].Price,
+                    BidSize = bids[0].Size,
+                    AskSize = asks[0].Size,
+                    Bids = bids,
+                    Asks = asks,
                     EventTimestamp = eventNs,
                     ReceiveTimestamp = receive,
                 },
             },
         ];
+    }
+
+    private static IReadOnlyList<OrderBookLevel> ToOrderBookLevels(IReadOnlyList<FubonNeoDepthLevel> levels)
+    {
+        var result = new OrderBookLevel[levels.Count];
+        for (var i = 0; i < levels.Count; i++)
+        {
+            result[i] = new OrderBookLevel(new Price(levels[i].Price), new Quantity(levels[i].Size));
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<FubonNeoDepthLevel> ParseLevels(JsonElement data, string side, int maxLevels)
@@ -160,29 +177,32 @@ public static class FubonNeoBooksMessageParser
                 continue;
             }
 
-            rows.Add(new FubonNeoDepthLevel(priceEl.GetDecimal(), sizeEl.GetDecimal()));
+            if (!TryReadDecimal(priceEl, out var price) || !TryReadDecimal(sizeEl, out var size))
+            {
+                continue;
+            }
+
+            rows.Add(new FubonNeoDepthLevel(price, size));
         }
 
         return rows;
     }
 
-    private static bool TryBestLevel(
-        JsonElement data,
-        string side,
-        out decimal price,
-        out decimal size)
+    private static bool TryReadDecimal(JsonElement element, out decimal value)
     {
-        price = 0;
-        size = 0;
-        var levels = ParseLevels(data, side, 1);
-        if (levels.Count == 0)
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out value))
         {
-            return false;
+            return true;
         }
 
-        price = levels[0].Price;
-        size = levels[0].Size;
-        return true;
+        if (element.ValueKind == JsonValueKind.String
+            && decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out value))
+        {
+            return true;
+        }
+
+        value = 0m;
+        return false;
     }
 
     private static InstrumentId ResolveInstrumentId(
@@ -191,7 +211,8 @@ public static class FubonNeoBooksMessageParser
         IInstrumentSpecificationSource? specifications)
     {
         _ = specifications;
-        if (data.TryGetProperty("expiryDate", out var expiryEl))
+        if (!brokerSymbol.Contains('/', StringComparison.Ordinal)
+            && data.TryGetProperty("expiryDate", out var expiryEl))
         {
             var expiry = expiryEl.GetString();
             if (!string.IsNullOrWhiteSpace(expiry))

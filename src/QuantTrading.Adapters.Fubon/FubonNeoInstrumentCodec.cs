@@ -23,6 +23,20 @@ public static class FubonNeoInstrumentCodec
         return new InstrumentId($"{symbol.Trim()}-{normalizedExpiry}");
     }
 
+    public static InstrumentId FromBrokerSpreadSymbol(
+        string symbolLeg1,
+        string expiryDateLeg1,
+        string symbolLeg2,
+        string expiryDateLeg2,
+        IInstrumentSpecificationSource? specifications = null)
+    {
+        var leg1 = FromBrokerSymbol(symbolLeg1, expiryDateLeg1, specifications);
+        ArgumentException.ThrowIfNullOrWhiteSpace(symbolLeg2);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expiryDateLeg2);
+        var normalizedExpiry2 = expiryDateLeg2.Replace("/", string.Empty, StringComparison.Ordinal).Trim();
+        return new InstrumentId($"{leg1.Value}/{normalizedExpiry2}");
+    }
+
     public static (string Product, string ExpiryYyyyMm) SplitOutright(InstrumentId instrumentId)
     {
         var value = instrumentId.Value;

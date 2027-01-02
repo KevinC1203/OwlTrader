@@ -430,6 +430,17 @@ public sealed class MarketDataCatalogTests
             CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
+        public Task UnsubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
+
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken) =>
@@ -500,6 +511,9 @@ public sealed class MarketDataCatalogTests
         public Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(true);
         public Task<BrokerMarginSnapshot?> GetBrokerMarginSnapshotAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<BrokerMarginSnapshot?>(null);
         public Task SubscribeMarketDataAsync(AccountId accountId, InstrumentId instrumentId, MarketDataType dataType, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task UnsubscribeMarketDataAsync(AccountId accountId, InstrumentId instrumentId, MarketDataType dataType, CancellationToken cancellationToken) => Task.CompletedTask;
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<ManualTradingResult> CancelManualOrderAsync(OrderId orderId, AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(ManualTradingResult.Accept(orderId.Value));
         public Task<ManualTradingResult> ModifyManualOrderAsync(OrderId orderId, AccountId accountId, OrderModification modification, CancellationToken cancellationToken) => Task.FromResult(ManualTradingResult.Accept(orderId.Value));
@@ -515,5 +529,14 @@ public sealed class MarketDataCatalogTests
         public ITradingKernel? TryGetActiveKernel() => null;
         public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>([]);
         public Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Fill>>([]);
+    }
+
+    private sealed class NoOpDisposable : IDisposable
+    {
+        public static NoOpDisposable Instance { get; } = new();
+
+        public void Dispose()
+        {
+        }
     }
 }

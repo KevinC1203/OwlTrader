@@ -10,7 +10,8 @@ public sealed record StrategyCatalogEntry(
     string Description,
     bool IsScript,
     string? SourceFile,
-    IReadOnlyList<StrategyParameterDescriptor> Parameters);
+    IReadOnlyList<StrategyParameterDescriptor> Parameters,
+    StrategyKind Kind = StrategyKind.ChartBar);
 
 public sealed class StrategyCatalog
 {
@@ -24,7 +25,8 @@ public sealed class StrategyCatalog
     {
         var entries = new List<StrategyCatalogEntry>
         {
-            Describe(typeof(SmaCrossStrategy), isScript: false, sourceFile: null),
+            Describe(typeof(SmaCrossStrategy), isScript: false, sourceFile: null, StrategyKind.ChartBar),
+            Describe(typeof(CalendarSpreadScannerStrategy), isScript: false, sourceFile: null, StrategyKind.MultiSymbolScanner),
         };
 
         if (_roslyn is not null)
@@ -44,7 +46,8 @@ public sealed class StrategyCatalog
                     loaded.Description,
                     true,
                     loaded.SourceFile,
-                    StrategyParameterDiscovery.DiscoverParameters(loaded.ClrType)));
+                    StrategyParameterDiscovery.DiscoverParameters(loaded.ClrType),
+                    loaded.Kind));
             }
         }
 
@@ -53,6 +56,9 @@ public sealed class StrategyCatalog
     }
 
     public IReadOnlyList<StrategyCatalogEntry> Entries => _cache.Count == 0 ? Refresh() : _cache;
+
+    public IReadOnlyList<StrategyCatalogEntry> EntriesByKind(StrategyKind kind) =>
+        Entries.Where(e => e.Kind == kind).ToList();
 
     public StrategyBase? Create(string strategyId, IReadOnlyDictionary<string, string> parameters)
     {
@@ -68,7 +74,7 @@ public sealed class StrategyCatalog
             Refresh();
         }
 
-        if (!_roslynTypes.TryGetValue(strategyId, out var loaded) || _roslyn is null)
+        if (!_roslynTypes.TryGetValue(strategyId, out var loaded) || _roslyn is null || loaded.Kind != StrategyKind.ChartBar)
         {
             return null;
         }
@@ -83,7 +89,38 @@ public sealed class StrategyCatalog
         return instance;
     }
 
-    private static StrategyCatalogEntry Describe(Type type, bool isScript, string? sourceFile)
+    public ScannerStrategyBase? CreateScanner(string strategyId, IReadOnlyDictionary<string, string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        if (string.Equals(strategyId, StrategyBase.ResolveStrategyId(typeof(CalendarSpreadScannerStrategy)), StringComparison.OrdinalIgnoreCase))
+        {
+            var builtIn = new CalendarSpreadScannerStrategy();
+            builtIn.BindParameters(parameters);
+            return builtIn;
+        }
+
+        if (_roslynTypes.Count == 0 && _roslyn is not null)
+        {
+            Refresh();
+        }
+
+        if (!_roslynTypes.TryGetValue(strategyId, out var loaded) || _roslyn is null || loaded.Kind != StrategyKind.MultiSymbolScanner)
+        {
+            return null;
+        }
+
+        var instance = _roslyn.CreateScannerInstance(loaded);
+        if (instance is null)
+        {
+            return null;
+        }
+
+        instance.BindParameters(parameters);
+        return instance;
+    }
+
+    private static StrategyCatalogEntry Describe(Type type, bool isScript, string? sourceFile, StrategyKind kind)
     {
         var attr = type.GetCustomAttributes(typeof(StrategyAttribute), false).OfType<StrategyAttribute>().FirstOrDefault();
         var id = StrategyBase.ResolveStrategyId(type);
@@ -93,6 +130,7 @@ public sealed class StrategyCatalog
             attr?.Description ?? string.Empty,
             isScript,
             sourceFile,
-            StrategyParameterDiscovery.DiscoverParameters(type));
+            StrategyParameterDiscovery.DiscoverParameters(type),
+            kind);
     }
 }

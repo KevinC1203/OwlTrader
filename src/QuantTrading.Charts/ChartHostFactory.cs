@@ -3,14 +3,72 @@ namespace QuantTrading.Charts;
 using QuantTrading.Abstractions;
 using QuantTrading.Abstractions.RuntimeLogging;
 using QuantTrading.Adapters.Fubon;
-using QuantTrading.Charts.Logging;
 using QuantTrading.Application;
+using QuantTrading.Charts.Logging;
+using QuantTrading.Charts.Scanner;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.Strategy;
+using QuantTrading.Strategy.Roslyn;
 using QuantTrading.TradingCalendar;
 
 public static class ChartHostFactory
 {
+    public static ScannerWsPoolHealthDto MapFubonPoolHealth(FubonWebSocketPoolHealth health)
+    {
+        ArgumentNullException.ThrowIfNull(health);
+        return new ScannerWsPoolHealthDto(
+            ActiveShards: health.ActiveShards,
+            MaxShards: health.MaxShards,
+            TotalSubscriptions: health.TotalSubscriptions,
+            CapacitySubscriptions: health.CapacitySubscriptions,
+            Shards: health.Shards
+                .Select(s => new ScannerWsShardHealthDto(
+                    s.ShardIndex,
+                    s.State,
+                    s.SubscriptionCount,
+                    s.MaxSubscriptions,
+                    s.LastMessageUtc,
+                    s.ReconnectCount))
+                .ToList());
+    }
+
+    public static ScannerWsPoolHealthDto MapMarketDataPoolHealth(MarketDataPoolHealthSnapshot health)
+    {
+        ArgumentNullException.ThrowIfNull(health);
+        return new ScannerWsPoolHealthDto(
+            ActiveShards: health.ActiveShards,
+            MaxShards: health.MaxShards,
+            TotalSubscriptions: health.TotalSubscriptions,
+            CapacitySubscriptions: health.CapacitySubscriptions,
+            Shards: health.Shards
+                .Select(static s => new ScannerWsShardHealthDto(
+                    s.ShardIndex,
+                    s.State,
+                    s.SubscriptionCount,
+                    s.MaxSubscriptions,
+                    s.LastMessageUtc,
+                    s.ReconnectCount))
+                .ToList());
+    }
+
+    public static Func<QuantTrading.Domain.InstrumentId, decimal> CreateScannerPointValueResolver(
+        TaifexMarketDataSpecLookup specLookup)
+    {
+        ArgumentNullException.ThrowIfNull(specLookup);
+        return instrumentId => specLookup.TryGetMultiplierForInstrument(instrumentId) ?? 0m;
+    }
+
+    public static IReadOnlyList<string> FilterScannerCatalogSymbols(IEnumerable<LocalCatalogInstrument> instruments)
+    {
+        ArgumentNullException.ThrowIfNull(instruments);
+        return instruments
+            .Where(static i => !i.Continuous
+                && string.Equals(i.AssetClass, nameof(QuantTrading.Domain.AssetClass.Future), StringComparison.OrdinalIgnoreCase))
+            .Select(static i => i.InstrumentId)
+            .ToList();
+    }
+
     public static ChartLoopbackHost Create(
         TradingApplicationService trading,
         string repoRoot,
@@ -27,8 +85,11 @@ public static class ChartHostFactory
         INativeFileDialog fileDialog,
         IDesktopSecretStore? secretStore = null,
         string? configRootDirectory = null,
-        IFubonQuoteGateway? quoteGateway = null)
+        IFubonQuoteGateway? quoteGateway = null,
+        Func<ScannerWsPoolHealthDto?>? wsPoolHealthProvider = null,
+        bool enableLiveCalendarSpreadOrders = false)
     {
+        ArgumentNullException.ThrowIfNull(trading);
         ArgumentNullException.ThrowIfNull(fileDialog);
         var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
         var settings = new DesktopSettingsService(layout);
@@ -78,6 +139,38 @@ public static class ChartHostFactory
             gateway,
             () => trading.IsRuntimeActive);
         var brokerSymbolSpec = new FubonNeoBrokerSymbolSpecProvider(gateway);
+        var strategiesDirectory = Path.Combine(layout.RepoRoot, "strategies");
+        var strategyCatalog = new StrategyCatalog(new RoslynStrategyLoader(strategiesDirectory));
+        strategyCatalog.Refresh();
+        var scannerStore = ScannerStrategyStore.ForDirectory(layout.RootDirectory);
+        var resolvedInstrumentsPath = settings.ResolveInstrumentsPath()
+            ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
+        var scannerSpecLookup = TaifexMarketDataSpecLookup.Load(resolvedInstrumentsPath);
+        Func<ScannerWsPoolHealthDto?> effectivePoolHealthProvider = wsPoolHealthProvider ?? (() =>
+        {
+            var snapshot = trading.TryGetMarketDataPoolHealth();
+            return snapshot is null ? null : MapMarketDataPoolHealth(snapshot);
+        });
+        var scannerLive = new ScannerStrategyLiveService(
+            store: scannerStore,
+            strategyCatalog: strategyCatalog,
+            trading: trading,
+            catalogSymbolProvider: () => FilterScannerCatalogSymbols(marketData.LocalCatalog.List()),
+            wsPoolHealthProvider: effectivePoolHealthProvider,
+            enableLiveCalendarSpreadOrdersProvider: () => enableLiveCalendarSpreadOrders,
+            isAccountConnectedProvider: accountId =>
+            {
+                if (!trading.IsMultiBrokerLiveRuntimeActive)
+                {
+                    return false;
+                }
+
+                var clientId = trading.TryGetExecutionClientId(new QuantTrading.Domain.AccountId(accountId))?.Value;
+                return !string.IsNullOrWhiteSpace(clientId) && brokerProfiles.IsClientConnected(clientId);
+            },
+            logSink: runtimeLogs,
+            pointValueResolver: CreateScannerPointValueResolver(scannerSpecLookup));
+        _ = riskAlerts.AddKillSwitchListener(reason => scannerLive.OnGlobalKillSwitchTriggered(reason));
         var desktop = new DesktopHostServices
         {
             Settings = settings,
@@ -90,12 +183,14 @@ public static class ChartHostFactory
             RuntimeLogs = runtimeLogs,
             BrokerProfiles = brokerProfiles,
             SymbolMappings = symbolMappings,
+            StrategyCatalog = strategyCatalog,
+            ScannerLive = scannerLive,
         };
         return CreateCore(
             trading,
             repoRoot,
             chartsDistDirectory,
-            settings.ResolveInstrumentsPath(),
+            resolvedInstrumentsPath,
             layout.CatalogPath,
             desktop,
             marketDepth);
@@ -191,7 +286,8 @@ public static class ChartHostFactory
             brokerCatalog,
             runtimeLogs,
             marketDepth ?? new ChartMarketDepthCache(),
-            sessionTemplates);
+            sessionTemplates,
+            desktop?.ScannerLive);
     }
 
     private static string? TryResolveBrokerClientId(TradingApplicationService trading, string? accountId)

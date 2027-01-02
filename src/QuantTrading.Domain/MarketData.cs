@@ -9,6 +9,8 @@ public readonly record struct BarType
     public override string ToString() => Value;
 }
 
+public readonly record struct OrderBookLevel(Price Price, Quantity Size);
+
 public sealed record QuoteTick
 {
     public required InstrumentId InstrumentId { get; init; }
@@ -20,6 +22,10 @@ public sealed record QuoteTick
     public required Quantity BidSize { get; init; }
 
     public required Quantity AskSize { get; init; }
+
+    public IReadOnlyList<OrderBookLevel>? Bids { get; init; }
+
+    public IReadOnlyList<OrderBookLevel>? Asks { get; init; }
 
     public required UtcNanoseconds EventTimestamp { get; init; }
 

@@ -1,4 +1,14 @@
+import { bringModalToFront } from './modalStack';
 import { getJson, sendJson } from './settingsApi';
+
+export type ScriptTemplateKind = 'chartBar' | 'multiSymbolScanner';
+
+export interface ScriptTemplateResponseDto {
+  kind: string;
+  suggestedFileName: string;
+  label: string;
+  source: string;
+}
 
 export const TEMPLATE_PLACEHOLDER_ID = '';
 
@@ -55,6 +65,74 @@ public sealed class TxTrendAtrStrategy : StrategyBase
 }
 `;
 
+export const TEMPLATE_SCANNER_FALLBACK = `[Strategy("custom-spread-scanner", "自訂跨月價差掃描策略", "多標的即時五檔盤口掃描起始範本")]
+public sealed class CustomSpreadScannerStrategy : ScannerStrategyBase
+{
+    private static readonly IReadOnlyList<ScannerColumnDefinition> Columns =
+    [
+        new ScannerColumnDefinition("spreadWidth", "點差", "right"),
+        new ScannerColumnDefinition("midPrice", "中價", "right"),
+    ];
+
+    [Parameter("EntryAskThreshold", "進場賣一門檻", Default = -10, Min = -1000, Max = 1000, Step = 0.5)]
+    public decimal EntryAskThreshold { get; set; } = -10m;
+
+    [Parameter("MaxSpreadWidth", "最大點差", Default = 5, Min = 0, Max = 1000, Step = 0.5)]
+    public decimal MaxSpreadWidth { get; set; } = 5m;
+
+    [Parameter("OrderLots", "每筆口數", Default = 1, Min = 1, Max = 50, Step = 1)]
+    public int OrderLots { get; set; } = 1;
+
+    public override IReadOnlyList<ScannerColumnDefinition> DeclareColumns() => Columns;
+
+    public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+    {
+        if (!HasContext || quote.BidSize.Value <= 0m || quote.AskSize.Value <= 0m) return;
+        var bid = quote.BidPrice.Value;
+        var ask = quote.AskPrice.Value;
+        var width = ask - bid;
+        var mid = (bid + ask) / 2m;
+        var metrics = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["spreadWidth"] = width.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
+            ["midPrice"] = mid.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        var pos = Context.GetPosition(symbol);
+        if (pos.NetQuantity == 0 && width >= 0m && width <= MaxSpreadWidth && ask <= EntryAskThreshold)
+        {
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, ask, OrderLots, TimeInForce.ImmediateOrCancel, "entry");
+            Context.SetRowState(symbol, ScannerSignalState.Triggered, "Ask 觸發進場門檻", metrics);
+            return;
+        }
+        Context.SetRowState(
+            symbol,
+            pos.NetQuantity != 0 ? ScannerSignalState.InPosition : ScannerSignalState.Watching,
+            pos.NetQuantity != 0 ? "持倉中" : "監控中",
+            metrics);
+    }
+}
+`;
+
+export const SCRIPT_KIND_OPTIONS: ReadonlyArray<{
+  kind: ScriptTemplateKind;
+  label: string;
+  fallbackFileName: string;
+  fallbackSource: string;
+}> = [
+  {
+    kind: 'chartBar',
+    label: '單商品線圖策略 (StrategyBase)',
+    fallbackFileName: 'CustomChartStrategy.cs',
+    fallbackSource: TEMPLATE_EMA_CROSS_MINIMAL,
+  },
+  {
+    kind: 'multiSymbolScanner',
+    label: '多標的即時掃描策略 (ScannerStrategyBase)',
+    fallbackFileName: 'CustomSpreadScannerStrategy.cs',
+    fallbackSource: TEMPLATE_SCANNER_FALLBACK,
+  },
+];
+
 export const STRATEGY_SCRIPT_TEMPLATES: Array<{
   id: string;
   label: string;
@@ -71,6 +149,32 @@ export const STRATEGY_SCRIPT_TEMPLATES: Array<{
 ];
 
 export const STRATEGY_BASE_STARTER = '';
+
+export async function fetchScriptKindTemplate(kind: ScriptTemplateKind): Promise<ScriptTemplateResponseDto> {
+  const fallback =
+    SCRIPT_KIND_OPTIONS.find((item) => item.kind === kind) ?? SCRIPT_KIND_OPTIONS[0];
+  try {
+    const dto = await getJson<ScriptTemplateResponseDto>(
+      `/api/chart/strategy-scripts/template?kind=${encodeURIComponent(kind)}`,
+    );
+    if (dto && typeof dto.source === 'string' && dto.source.trim().length > 0) {
+      return {
+        kind: dto.kind || kind,
+        suggestedFileName: dto.suggestedFileName || fallback.fallbackFileName,
+        label: dto.label || fallback.label,
+        source: dto.source,
+      };
+    }
+  } catch {
+    // Fallback to embedded template if backend endpoint is unavailable.
+  }
+  return {
+    kind,
+    suggestedFileName: fallback.fallbackFileName,
+    label: fallback.label,
+    source: fallback.fallbackSource,
+  };
+}
 
 export function suggestUniqueScriptFileName(baseName: string, existingScripts: readonly string[]): string {
   const normalized = existingScripts.map((s) => s.toLowerCase());
@@ -93,11 +197,17 @@ export type StrategyScriptModalOptions = {
   onCatalogRefresh: () => Promise<void>;
 };
 
+export type StrategyScriptOpenOptions = {
+  kind?: ScriptTemplateKind;
+  fileName?: string;
+  createNew?: boolean;
+};
+
 export function mountStrategyScriptModal(
   host: HTMLElement,
   options: StrategyScriptModalOptions,
 ): {
-  open: () => void;
+  open: (openOptions?: StrategyScriptOpenOptions) => void;
   close: () => void;
   destroy: () => void;
 } {
@@ -106,6 +216,8 @@ export function mountStrategyScriptModal(
   let selectedFile = '';
   let fileName = 'MyStrategy.cs';
   let source = '';
+  let selectedKind: ScriptTemplateKind = 'chartBar';
+  let templateRequestSeq = 0;
   let selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
   let diagnostics: Array<{ line: number; column: number; message: string; severity?: string }> = [];
   let compileOk = false;
@@ -133,6 +245,7 @@ export function mountStrategyScriptModal(
     selectedFile = payload.fileName;
     fileName = payload.fileName;
     source = payload.source;
+    selectedKind = payload.source.includes('ScannerStrategyBase') ? 'multiSymbolScanner' : 'chartBar';
     diagnostics = [];
     compileOk = false;
     hasCompiled = false;
@@ -164,6 +277,13 @@ export function mountStrategyScriptModal(
       .join('');
   }
 
+  function renderKindOptions(): string {
+    return SCRIPT_KIND_OPTIONS.map(
+      (item) =>
+        `<option value="${escapeHtml(item.kind)}" ${item.kind === selectedKind ? 'selected' : ''}>${escapeHtml(item.label)}</option>`,
+    ).join('');
+  }
+
   function renderTemplateOptions(): string {
     const placeholder = `<option value="" ${selectedTemplateId === TEMPLATE_PLACEHOLDER_ID ? 'selected' : ''}>選擇範本（建立新檔案）…</option>`;
     const items = STRATEGY_SCRIPT_TEMPLATES.map(
@@ -173,10 +293,24 @@ export function mountStrategyScriptModal(
     return placeholder + items;
   }
 
+  async function applyKindTemplate(kind: ScriptTemplateKind): Promise<void> {
+    const seq = ++templateRequestSeq;
+    selectedKind = kind;
+    selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
+    const tpl = await fetchScriptKindTemplate(kind);
+    if (!visible || seq !== templateRequestSeq) return;
+    selectedFile = '';
+    source = tpl.source;
+    fileName = suggestUniqueScriptFileName(tpl.suggestedFileName, scripts);
+    resetCompileState();
+    render();
+  }
+
   function applyTemplate(id: string): void {
     const tpl = STRATEGY_SCRIPT_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
     selectedTemplateId = id;
+    selectedKind = 'chartBar';
     selectedFile = '';
     source = tpl.source;
     fileName = suggestUniqueScriptFileName(tpl.suggestedFileName, scripts);
@@ -212,10 +346,16 @@ export function mountStrategyScriptModal(
             <div class="owl-script-list">${list || '<p class="owl-muted">尚無腳本</p>'}</div>
           </aside>
           <main class="owl-script-editor">
-            <label class="owl-field owl-script-template-field">
-              <span>範本</span>
-              <select class="owl-modal__input" data-template>${renderTemplateOptions()}</select>
-            </label>
+            <div class="owl-script-template-row">
+              <label class="owl-field owl-script-kind-field">
+                <span>策略類型範本</span>
+                <select class="owl-modal__input" data-script-kind>${renderKindOptions()}</select>
+              </label>
+              <label class="owl-field owl-script-template-field">
+                <span>內建範例</span>
+                <select class="owl-modal__input" data-template>${renderTemplateOptions()}</select>
+              </label>
+            </div>
             <label class="owl-field"><span>檔名</span><input class="owl-modal__input" data-filename value="${escapeHtml(fileName)}"/></label>
             <textarea class="owl-script-textarea" data-source spellcheck="false">${escapeHtml(source)}</textarea>
             <div class="owl-script-meta owl-muted">${lineCount()} 行</div>
@@ -277,12 +417,12 @@ export function mountStrategyScriptModal(
     overlay.querySelector('[data-compile]')?.addEventListener('click', () => void compileOnly());
     overlay.querySelector('[data-save]')?.addEventListener('click', () => void saveAndReload());
     overlay.querySelector('[data-new]')?.addEventListener('click', () => {
-      fileName = 'MyStrategy.cs';
-      selectedFile = '';
-      selectedTemplateId = TEMPLATE_PLACEHOLDER_ID;
-      source = '';
-      resetCompileState();
-      render();
+      void applyKindTemplate(selectedKind);
+    });
+    overlay.querySelector('[data-script-kind]')?.addEventListener('change', (ev) => {
+      const raw = (ev.target as HTMLSelectElement).value;
+      const nextKind: ScriptTemplateKind = raw === 'multiSymbolScanner' ? 'multiSymbolScanner' : 'chartBar';
+      void applyKindTemplate(nextKind);
     });
     overlay.querySelector('[data-template]')?.addEventListener('change', (ev) => {
       const id = (ev.target as HTMLSelectElement).value;
@@ -342,12 +482,31 @@ export function mountStrategyScriptModal(
     });
   }
 
-  function open(): void {
+  function open(openOptions?: StrategyScriptOpenOptions): void {
     visible = true;
+    bringModalToFront(overlay);
+    if (openOptions?.kind) {
+      selectedKind = openOptions.kind;
+    }
     void loadScriptList()
       .then(async () => {
+        if (openOptions?.createNew) {
+          await applyKindTemplate(openOptions.kind ?? selectedKind);
+          return;
+        }
+        if (openOptions?.fileName) {
+          const match = scripts.find((f) => f.toLowerCase() === openOptions.fileName!.toLowerCase());
+          if (match) {
+            await loadScript(match);
+            render();
+            return;
+          }
+        }
         if (scripts.length > 0 && !selectedFile) {
           await loadScript(scripts[0]);
+        } else if (scripts.length === 0 && openOptions?.kind) {
+          await applyKindTemplate(openOptions.kind);
+          return;
         }
         render();
       })

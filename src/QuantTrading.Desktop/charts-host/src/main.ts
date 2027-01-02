@@ -22,9 +22,13 @@ import type { ChartStrategyEntry, TradePointDto } from './strategyListPanel';
 import { tradePointsToMarkers } from './chartStrategyMarkers';
 import { apiBase, getJson, getText, putText, sendJson } from './settingsApi';
 import { openBrokerProfilesDialog } from './brokerProfilesDialog';
-import { formatAccountSelectorLabel, type RuntimeAccountItem } from './accountSelectorLabel';
+import {
+  populateAccountSelect,
+  type RuntimeAccountItem,
+} from './accountSelectorLabel';
 import { openSymbolMappingDialog } from './symbolMappingDialog';
 import { renderBacktestHub } from './backtestHubPage';
+import { renderScannerHub, teardownScannerHub } from './scannerHubPage';
 import { renderSymbolSettingsPage } from './symbolSettingsPage';
 import {
   chartLegendOffsetPx,
@@ -34,7 +38,7 @@ import {
   type ChartSymbolDisplayHandle,
 } from './chartSymbolDisplay';
 
-type PageId = 'chart' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
+type PageId = 'chart' | 'scanner' | 'login' | 'backtest' | 'instruments' | 'symbols' | 'system';
 
 type Manifest = {
   rootDirectory: string;
@@ -86,6 +90,9 @@ function setStatus(text: string): void {
 }
 
 function showPage(page: PageId): void {
+  if (page !== 'scanner') {
+    teardownScannerHub();
+  }
   document.querySelectorAll<HTMLElement>('.owl-page').forEach((section) => {
     section.classList.toggle('owl-hidden', section.dataset.page !== page);
   });
@@ -93,11 +100,21 @@ function showPage(page: PageId): void {
     btn.setAttribute('aria-pressed', btn.dataset.page === page ? 'true' : 'false');
   });
   if (page === 'chart') void mountChart();
+  if (page === 'scanner') void renderScanner();
   if (page === 'login') void renderLogin();
   if (page === 'backtest') void renderBacktest();
   if (page === 'instruments') void renderInstruments();
   if (page === 'symbols') void renderSymbolSettings();
   if (page === 'system') void renderSystem();
+}
+
+async function renderScanner(): Promise<void> {
+  const root = document.getElementById('page-scanner');
+  if (!root) return;
+  await renderScannerHub(root, {
+    getAccountId: accountId,
+    setStatus,
+  });
 }
 
 async function renderSymbolSettings(): Promise<void> {
@@ -356,6 +373,7 @@ async function saveLogin(
       msg.textContent = '登入設定已儲存';
     }
     setStatus('登入設定已儲存');
+    await refreshAccounts();
   } catch (err) {
     if (msg) {
       msg.className = 'owl-error';
@@ -383,6 +401,7 @@ async function testConnection(): Promise<void> {
       const summaries = res.accounts?.map(a => a.displaySummary).join(', ') ?? '';
       msg.textContent = summaries ? `測試連線成功 (Accounts: ${summaries})` : '測試連線成功';
     }
+    await refreshAccounts();
   } catch (err) {
     if (msg) {
       msg.className = 'owl-error';
@@ -424,6 +443,7 @@ async function stopRuntime(): Promise<void> {
   try {
     await sendJson('/api/runtime/stop', 'POST', {});
     setStatus('Runtime 已停止');
+    await refreshAccounts();
   } catch (err) {
     setStatus(String(err));
   }
@@ -1079,19 +1099,14 @@ async function refreshAccounts(): Promise<void> {
   if (!select) return;
   const status = await getJson<{ selectedAccountId?: string | null }>('/api/runtime/status');
   const payload = await getJson<{ accounts: RuntimeAccountItem[] }>('/api/runtime/accounts');
-  select.innerHTML = payload.accounts
-    .map((a) => {
-      const label = formatAccountSelectorLabel(a);
-      return `<option value="${escapeAttr(a.accountId)}" title="${escapeAttr(label)}">${escapeAttr(label)}</option>`;
-    })
-    .join('');
-  const selected = status.selectedAccountId ?? payload.accounts[0]?.accountId ?? '';
+  const previous = (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ ?? '';
+  const selected = populateAccountSelect(select, payload.accounts, status.selectedAccountId);
+  (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
   if (selected) {
-    select.value = selected;
-    const selectedText = select.options[select.selectedIndex]?.text ?? '';
-    select.title = selectedText;
-    (globalThis as { __OWL_CHART_ACCOUNT__?: string }).__OWL_CHART_ACCOUNT__ = selected;
     await sendJson('/api/runtime/selected-account', 'PUT', { accountId: selected });
+  }
+  if (selected !== previous) {
+    void chartTradingUi?.refreshSnapshot();
   }
 }
 
@@ -1373,7 +1388,10 @@ async function bootstrap(): Promise<void> {
     setStatus('設定 API 尚未就緒');
   }
   showPage('chart');
-  globalThis.addEventListener('beforeunload', () => chartDestroy?.());
+  globalThis.addEventListener('beforeunload', () => {
+    teardownScannerHub();
+    chartDestroy?.();
+  });
 }
 
 void bootstrap();

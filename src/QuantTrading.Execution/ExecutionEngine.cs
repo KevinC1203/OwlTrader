@@ -531,6 +531,7 @@ public sealed class ExecutionEngine : IExecutionEngine
             AccountId = request.AccountId,
             CreatedTimestamp = now,
             UpdatedTimestamp = now,
+            SecondLeg = request.SecondLeg,
             Tags = request.Tags,
         };
     }

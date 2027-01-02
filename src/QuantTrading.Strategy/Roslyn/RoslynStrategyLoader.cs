@@ -22,7 +22,8 @@ public sealed record LoadedStrategyType(
     string DisplayName,
     string Description,
     Type ClrType,
-    string SourceFile);
+    string SourceFile,
+    StrategyKind Kind = StrategyKind.ChartBar);
 
 public sealed class RoslynStrategyLoader
 {
@@ -105,14 +106,33 @@ public sealed class RoslynStrategyLoader
 
     public StrategyBase? CreateInstance(LoadedStrategyType type)
     {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type.Kind != StrategyKind.ChartBar)
+        {
+            return null;
+        }
+
         var created = Activator.CreateInstance(type.ClrType);
         return created as StrategyBase;
+    }
+
+    public ScannerStrategyBase? CreateScannerInstance(LoadedStrategyType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type.Kind != StrategyKind.MultiSymbolScanner)
+        {
+            return null;
+        }
+
+        var created = Activator.CreateInstance(type.ClrType);
+        return created as ScannerStrategyBase;
     }
 
     private RoslynStrategyLoadResult CompileInternal(string absolutePath, string source)
     {
         var diagnostics = new List<RoslynCompileDiagnostic>();
         var refs = ReferencePaths()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(static p => MetadataReference.CreateFromFile(p))
             .Cast<MetadataReference>()
             .ToList();
@@ -161,7 +181,7 @@ public sealed class RoslynStrategyLoader
         var list = new List<LoadedStrategyType>();
         foreach (var type in assembly.GetTypes().Where(static t => t.IsClass && !t.IsAbstract))
         {
-            if (!InheritsStrategyBase(type))
+            if (!TryResolveStrategyKind(type, out var kind))
             {
                 continue;
             }
@@ -172,7 +192,8 @@ public sealed class RoslynStrategyLoader
                 displayName,
                 description,
                 type,
-                fileName));
+                fileName,
+                kind));
         }
 
         return list;
@@ -212,6 +233,7 @@ public sealed class RoslynStrategyLoader
         yield return PathOfType(typeof(object));
         yield return PathOfType(typeof(StrategyBase));
         yield return PathOfType(typeof(QuantTrading.Domain.InstrumentId));
+        yield return PathOfType(typeof(QuantTrading.Abstractions.IClock));
         yield return PathOfType(typeof(System.Linq.Enumerable));
     }
 
@@ -250,7 +272,10 @@ public sealed class RoslynStrategyLoader
         var globalPath = absolutePath + ".__globals__.cs";
         var globals = """
             global using System;
+            global using System.Collections.Generic;
             global using QuantTrading.Strategy;
+            global using QuantTrading.Domain;
+            global using QuantTrading.Abstractions;
             """;
         return
         [
@@ -278,16 +303,24 @@ public sealed class RoslynStrategyLoader
     private static bool IsImplicitGlobalUsingsDiagnostic(Diagnostic diagnostic) =>
         diagnostic.Location.SourceTree?.FilePath.EndsWith(".__globals__.cs", StringComparison.Ordinal) == true;
 
-    private static bool InheritsStrategyBase(Type type)
+    private static bool TryResolveStrategyKind(Type type, out StrategyKind kind)
     {
         for (var current = type; current is not null; current = current.BaseType)
         {
             if (string.Equals(current.Name, nameof(StrategyBase), StringComparison.Ordinal))
             {
+                kind = StrategyKind.ChartBar;
+                return true;
+            }
+
+            if (string.Equals(current.Name, nameof(ScannerStrategyBase), StringComparison.Ordinal))
+            {
+                kind = StrategyKind.MultiSymbolScanner;
                 return true;
             }
         }
 
+        kind = default;
         return false;
     }
 }

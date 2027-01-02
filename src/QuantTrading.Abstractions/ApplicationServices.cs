@@ -34,6 +34,16 @@ public interface ITradingApplicationService
         MarketDataType dataType,
         CancellationToken cancellationToken);
 
+    Task UnsubscribeMarketDataAsync(
+        AccountId accountId,
+        InstrumentId instrumentId,
+        MarketDataType dataType,
+        CancellationToken cancellationToken);
+
+    IDisposable AddOrderEventListener(Action<OrderEvent> listener);
+
+    MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth();
+
     Task StopAsync(CancellationToken cancellationToken);
 
     Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken);
