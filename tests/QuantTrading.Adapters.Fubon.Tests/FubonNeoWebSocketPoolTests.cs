@@ -450,6 +450,116 @@ public sealed class FubonNeoWebSocketPoolTests
         });
     }
 
+    [Fact]
+    public async Task REQ014_AC04_Pool_SubscribeOnDegradedShardAtMaxShards_SendsSubscribeImmediately()
+    {
+        var factory = new FakeWsClientFactory();
+        var now = new DateTimeOffset(2027, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        await using var pool = new FubonNeoWebSocketPool(
+            factory.Create,
+            _ => { },
+            maxSubscriptionsPerShard: 2,
+            maxShards: 1,
+            utcClock: () => now,
+            reconnectDelayProvider: _ => TimeSpan.FromMilliseconds(2),
+            staleThreshold: TimeSpan.FromSeconds(90),
+            watchdogInterval: Timeout.InfiniteTimeSpan,
+            maxConsecutiveStaleReconnects: 1);
+        await pool.ConnectAsync(CancellationToken.None);
+        await pool.SubscribeAsync("S0", MarketDataType.Quote, false, CancellationToken.None);
+
+        // Exhaust the 1 allowed stale reconnect strike, then exceed it so the connected shard enters Degraded.
+        now = now.AddSeconds(100);
+        pool.CheckLiveness();
+        await WaitUntilAsync(() => pool.GetHealth().Shards[0].ReconnectCount == 1 && pool.GetHealth().Shards[0].State == "Connected");
+
+        now = now.AddSeconds(100);
+        pool.CheckLiveness();
+        Assert.Equal("Degraded", pool.GetHealth().Shards[0].State);
+        Assert.True(factory.Clients[0].IsConnected);
+
+        factory.Clients[0].SubscribeHistory.Clear();
+
+        // Subscribing on a connected Degraded shard at maxShards must immediately send SubscribeAsync on the socket.
+        await pool.SubscribeAsync("S1", MarketDataType.Trade, false, CancellationToken.None);
+
+        Assert.Equal(2, pool.GetHealth().TotalSubscriptions);
+        Assert.Contains(("S1", MarketDataType.Trade, false), factory.Clients[0].SubscribeHistory);
+    }
+
+    [Fact]
+    public async Task REQ014_AC04_Pool_ConcurrentDisposeWithDisconnectAndUnsubscribe_DoesNotThrowObjectDisposedException()
+    {
+        var factory = new FakeWsClientFactory();
+        var subscribeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var subscribeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pool = new FubonNeoWebSocketPool(
+            factory.Create,
+            _ => { },
+            maxSubscriptionsPerShard: 2,
+            maxShards: 1,
+            watchdogInterval: Timeout.InfiniteTimeSpan);
+        await pool.ConnectAsync(CancellationToken.None);
+        await pool.SubscribeAsync("S0", MarketDataType.Quote, false, CancellationToken.None);
+
+        var client = factory.Clients[0];
+        client.SubscribeEntered = subscribeEntered;
+        client.SubscribeGate = subscribeGate.Task;
+
+        // Hold _mutationGate while _disposed is still false so DisposeAsync, DisconnectAsync, and
+        // UnsubscribeAsync all pass their fast-path _disposed check and queue on _mutationGate.WaitAsync.
+        var subscribeTask = pool.SubscribeAsync("S1", MarketDataType.Trade, false, CancellationToken.None);
+        await subscribeEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        var disposeTask = pool.DisposeAsync().AsTask();
+        var disconnectTask = pool.DisconnectAsync(CancellationToken.None);
+        var unsubscribeTask = pool.UnsubscribeAsync("S0", MarketDataType.Quote, false, CancellationToken.None);
+
+        await Task.Delay(30);
+        subscribeGate.SetResult();
+
+        await Task.WhenAll(subscribeTask, disposeTask, disconnectTask, unsubscribeTask);
+
+        Assert.False(client.IsConnected);
+        Assert.Equal(1, client.DisconnectCount);
+    }
+
+    [Fact]
+    public async Task REQ014_AC04_Pool_DelayedDisconnectCallbackWhileReconnecting_DoesNotClobberReconnectingState()
+    {
+        var factory = new FakeWsClientFactory();
+        var connectEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connectGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var pool = new FubonNeoWebSocketPool(
+            factory.Create,
+            _ => { },
+            maxSubscriptionsPerShard: 2,
+            maxShards: 1,
+            reconnectDelayProvider: _ => TimeSpan.FromMilliseconds(2),
+            watchdogInterval: Timeout.InfiniteTimeSpan);
+        await pool.ConnectAsync(CancellationToken.None);
+        await pool.SubscribeAsync("S0", MarketDataType.Quote, false, CancellationToken.None);
+
+        var shard0 = factory.Clients[0];
+        shard0.ConnectEntered = connectEntered;
+        shard0.ConnectGate = connectGate.Task;
+
+        shard0.SimulateUnexpectedDisconnect("initial-drop");
+
+        // Wait until ReconnectShardLoopAsync has completed the intentional DisconnectAsync reset
+        // (so SetIntentionalDisconnect(false) has already executed) and is awaiting ConnectAsync.
+        await connectEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("Reconnecting", pool.GetHealth().Shards[0].State);
+
+        // Simulate a delayed SDK OnClose/OnDisconnected callback arriving after intentional disconnect reset cleared.
+        shard0.SimulateUnexpectedDisconnect("delayed-sdk-close");
+
+        Assert.Equal("Reconnecting", pool.GetHealth().Shards[0].State);
+
+        connectGate.SetResult();
+        await WaitUntilAsync(() => pool.GetHealth().Shards[0].State == "Connected" && pool.GetHealth().Shards[0].ReconnectCount == 1);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 3000)
     {
         var deadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
@@ -497,7 +607,13 @@ public sealed class FubonNeoWebSocketPoolTests
 
         public int FailNextConnectCount { get; set; }
 
+        public TaskCompletionSource? ConnectEntered { get; set; }
+
         public Task? ConnectGate { get; set; }
+
+        public TaskCompletionSource? SubscribeEntered { get; set; }
+
+        public Task? SubscribeGate { get; set; }
 
         public Action<string>? OnMessage { get; set; }
 
@@ -512,6 +628,7 @@ public sealed class FubonNeoWebSocketPoolTests
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            ConnectEntered?.TrySetResult();
             if (ConnectGate is { } gate)
             {
                 await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -536,20 +653,25 @@ public sealed class FubonNeoWebSocketPoolTests
             return Task.CompletedTask;
         }
 
-        public Task SubscribeAsync(
+        public async Task SubscribeAsync(
             string brokerSymbol,
             MarketDataType dataType,
             bool afterHours,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            SubscribeEntered?.TrySetResult();
+            if (SubscribeGate is { } gate)
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             if (!IsConnected)
             {
                 throw new InvalidOperationException("Socket is not connected.");
             }
 
             SubscribeHistory.Enqueue((brokerSymbol, dataType, afterHours));
-            return Task.CompletedTask;
         }
 
         public Task UnsubscribeAsync(

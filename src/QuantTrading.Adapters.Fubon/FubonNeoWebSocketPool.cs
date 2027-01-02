@@ -158,6 +158,11 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             await DisconnectAllShardsLockedAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -351,8 +356,10 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
         }
         finally
         {
+            // Intentionally do not dispose _mutationGate: AvailableWaitHandle is never accessed so it holds no
+            // OS handle, and keeping it alive prevents concurrent DisconnectAsync/UnsubscribeAsync callers from
+            // throwing ObjectDisposedException when releasing the semaphore after DisposeAsync completes.
             _mutationGate.Release();
-            _mutationGate.Dispose();
         }
     }
 
@@ -428,8 +435,9 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
         {
             targetShard.AddSubscription(key);
             _subscriptionToShard[key] = targetShard;
-            sendImmediately = string.Equals(targetShard.State, "Connected", StringComparison.Ordinal)
-                && targetShard.Client.IsConnected;
+            sendImmediately = !targetShard.IsReconnecting
+                && targetShard.Client.IsConnected
+                && targetShard.State is "Connected" or "Degraded";
         }
 
         if (!sendImmediately)
@@ -577,7 +585,7 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
 
     private void HandleShardDisconnected(ShardState shard, string reason)
     {
-        if (!_isConnected || _disposed || shard.IsIntentionalDisconnect)
+        if (!_isConnected || _disposed || shard.IsIntentionalDisconnect || shard.IsReconnecting)
         {
             return;
         }
