@@ -433,27 +433,35 @@ public sealed class ScannerSimulatedMatcher
         realizedPnL -= commissionTwd;
     }
 
-    internal static decimal ComputeDecimalUnrealizedPnL(
+    internal static bool TryComputeDecimalUnrealizedPnL(
         int netQuantity,
         decimal avgEntryPrice,
         decimal pointValueTwd,
-        QuoteTick? quote)
+        QuoteTick? quote,
+        out decimal unrealizedPnL)
     {
-        if (netQuantity == 0 || quote is null)
+        if (netQuantity == 0)
         {
-            return 0m;
+            unrealizedPnL = 0m;
+            return true;
+        }
+
+        if (quote is null || (quote.BidSize.Value <= 0m && quote.AskSize.Value <= 0m))
+        {
+            unrealizedPnL = 0m;
+            return false;
         }
 
         if (netQuantity > 0)
         {
             var mark = quote.BidSize.Value > 0m ? quote.BidPrice.Value : quote.AskPrice.Value;
-            return (mark - avgEntryPrice) * netQuantity * pointValueTwd;
+            unrealizedPnL = (mark - avgEntryPrice) * netQuantity * pointValueTwd;
+            return true;
         }
-        else
-        {
-            var mark = quote.AskSize.Value > 0m ? quote.AskPrice.Value : quote.BidPrice.Value;
-            return (avgEntryPrice - mark) * Math.Abs(netQuantity) * pointValueTwd;
-        }
+
+        var shortMark = quote.AskSize.Value > 0m ? quote.AskPrice.Value : quote.BidPrice.Value;
+        unrealizedPnL = (avgEntryPrice - shortMark) * Math.Abs(netQuantity) * pointValueTwd;
+        return true;
     }
 
     private static string? ValidateRequest(OrderRequest request)
@@ -595,11 +603,15 @@ public sealed class ScannerSimulatedMatcher
 
     private void UpdateUnrealizedPnL(InstrumentId symbol, MutablePosition pos, QuoteTick? quote)
     {
-        pos.UnrealizedPnL = ComputeDecimalUnrealizedPnL(
-            pos.NetQuantity,
-            pos.AvgEntryPrice,
-            ResolvePointValue(symbol),
-            quote);
+        if (TryComputeDecimalUnrealizedPnL(
+                pos.NetQuantity,
+                pos.AvgEntryPrice,
+                ResolvePointValue(symbol),
+                quote,
+                out var unrealized))
+        {
+            pos.UnrealizedPnL = unrealized;
+        }
     }
 
     private decimal ResolvePointValue(InstrumentId symbol)

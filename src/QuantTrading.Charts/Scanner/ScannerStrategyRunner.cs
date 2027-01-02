@@ -16,6 +16,7 @@ public sealed class ScannerStrategyRunner : IDisposable
     public const int MaxSymbolEventHistory = 100;
     public const int MaxRunnerLogHistory = 200;
     public const int MaxOrderBookDepthLevels = 5;
+    public const int MaxOrderEventDrainIterations = 256;
 
     private const long OneSecondNs = 1_000_000_000L;
 
@@ -42,6 +43,7 @@ public sealed class ScannerStrategyRunner : IDisposable
     private readonly Dictionary<InstrumentId, LivePositionState> _livePositions = new();
     private readonly HashSet<string> _appliedLiveFillIds = new(StringComparer.Ordinal);
 
+    private HashSet<string>? _syncOrderEventClientIds;
     private IReadOnlyList<ScannerColumnDto> _columns = [];
     private string _state = "Stopped";
     private string? _lastError;
@@ -168,13 +170,16 @@ public sealed class ScannerStrategyRunner : IDisposable
             _state = "Stopped";
             if (wasRunning)
             {
-                InvokeOnStopSafelyLocked();
+                InvokeOnStopLocked(faultOnException: true);
             }
 
-            AppendRunnerLogLocked(
-                StrategyLogLevel.Information,
-                null,
-                $"Scanner runner '{_entry.Id}' stopped.");
+            if (string.Equals(_state, "Stopped", StringComparison.Ordinal))
+            {
+                AppendRunnerLogLocked(
+                    StrategyLogLevel.Information,
+                    null,
+                    $"Scanner runner '{_entry.Id}' stopped.");
+            }
         }
     }
 
@@ -206,13 +211,15 @@ public sealed class ScannerStrategyRunner : IDisposable
 
                 DrainPendingOrderEventsLocked();
             }
-            else if (_livePositions.TryGetValue(quote.InstrumentId, out var livePos))
-            {
-                livePos.UnrealizedPnL = ScannerSimulatedMatcher.ComputeDecimalUnrealizedPnL(
+            else if (_livePositions.TryGetValue(quote.InstrumentId, out var livePos)
+                && ScannerSimulatedMatcher.TryComputeDecimalUnrealizedPnL(
                     livePos.NetQuantity,
                     livePos.AvgEntryPrice,
                     _entry.PointValueTwd,
-                    quote);
+                    quote,
+                    out var liveUnrealized))
+            {
+                livePos.UnrealizedPnL = liveUnrealized;
             }
 
             if (!string.Equals(_state, "Running", StringComparison.Ordinal))
@@ -328,7 +335,7 @@ public sealed class ScannerStrategyRunner : IDisposable
 
             if (wasRunning)
             {
-                InvokeOnStopSafelyLocked();
+                InvokeOnStopLocked(faultOnException: false);
             }
 
             AppendRunnerLogLocked(
@@ -470,7 +477,7 @@ public sealed class ScannerStrategyRunner : IDisposable
             if (string.Equals(_state, "Running", StringComparison.Ordinal))
             {
                 _state = "Stopped";
-                InvokeOnStopSafelyLocked();
+                InvokeOnStopLocked(faultOnException: false);
             }
 
             _disposed = true;
@@ -519,15 +526,23 @@ public sealed class ScannerStrategyRunner : IDisposable
                 return clientOrderId.Value;
             }
 
+            if (tif is not (TimeInForce.Day or TimeInForce.ImmediateOrCancel))
+            {
+                DenyStrategyOrderLocked(
+                    instrumentId,
+                    clientOrderId,
+                    side,
+                    price,
+                    quantity,
+                    tif,
+                    null,
+                    "Calendar spread orders only support Day (ROD) or ImmediateOrCancel (IOC) time in force.",
+                    now);
+                return clientOrderId.Value;
+            }
+
             var secondSide = side == OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy;
             secondLeg = new OrderSpreadLeg(parsedSpread!.FarLeg, secondSide);
-        }
-
-        var riskViolation = CheckRiskLimitsLocked(instrumentId, side, quantity, now.Value);
-        if (riskViolation is not null)
-        {
-            DenyStrategyOrderLocked(instrumentId, clientOrderId, side, price, quantity, tif, secondLeg, riskViolation, now);
-            return clientOrderId.Value;
         }
 
         Dictionary<string, string>? tags = null;
@@ -550,6 +565,23 @@ public sealed class ScannerStrategyRunner : IDisposable
             SecondLeg = secondLeg,
             Tags = tags,
         };
+
+        try
+        {
+            OrderRequestValidation.ValidateShape(request);
+        }
+        catch (ArgumentException ex)
+        {
+            DenyStrategyOrderLocked(instrumentId, clientOrderId, side, price, quantity, tif, secondLeg, ex.Message, now);
+            return clientOrderId.Value;
+        }
+
+        var riskViolation = CheckRiskLimitsLocked(instrumentId, side, quantity, now.Value);
+        if (riskViolation is not null)
+        {
+            DenyStrategyOrderLocked(instrumentId, clientOrderId, side, price, quantity, tif, secondLeg, riskViolation, now);
+            return clientOrderId.Value;
+        }
 
         _orderSubmissionTimestampsNs.Enqueue(now.Value);
 
@@ -576,12 +608,10 @@ public sealed class ScannerStrategyRunner : IDisposable
             return clientOrderId.Value;
         }
 
-        var returnedId = _liveOrderSubmitter(request);
-        var effectiveClientOrderId = string.IsNullOrWhiteSpace(returnedId) ? clientOrderId : new ClientOrderId(returnedId);
         var pendingOrder = new Order
         {
-            OrderId = new OrderId(string.Create(CultureInfo.InvariantCulture, $"LIVE-{effectiveClientOrderId.Value}")),
-            ClientOrderId = effectiveClientOrderId,
+            OrderId = new OrderId(string.Create(CultureInfo.InvariantCulture, $"LIVE-{clientOrderId.Value}")),
+            ClientOrderId = clientOrderId,
             InstrumentId = request.InstrumentId,
             Side = request.Side,
             OrderType = request.OrderType,
@@ -599,7 +629,45 @@ public sealed class ScannerStrategyRunner : IDisposable
             SecondLeg = request.SecondLeg,
             Tags = request.Tags,
         };
-        _liveWorkingOrders[effectiveClientOrderId.Value] = pendingOrder;
+
+        _liveWorkingOrders[clientOrderId.Value] = pendingOrder;
+        var syncEvents = new HashSet<string>(StringComparer.Ordinal);
+        _syncOrderEventClientIds = syncEvents;
+        string returnedId;
+        try
+        {
+            returnedId = _liveOrderSubmitter(request);
+        }
+        catch
+        {
+            _liveWorkingOrders.Remove(clientOrderId.Value);
+            throw;
+        }
+        finally
+        {
+            _syncOrderEventClientIds = null;
+        }
+
+        var effectiveId = string.IsNullOrWhiteSpace(returnedId) ? clientOrderId.Value : returnedId.Trim();
+        var effectiveClientOrderId = new ClientOrderId(effectiveId);
+        if (!string.Equals(effectiveId, clientOrderId.Value, StringComparison.Ordinal))
+        {
+            if (_liveWorkingOrders.TryGetValue(clientOrderId.Value, out var existing)
+                && ReferenceEquals(existing, pendingOrder))
+            {
+                _liveWorkingOrders.Remove(clientOrderId.Value);
+            }
+
+            if (!syncEvents.Contains(effectiveId) && !_liveWorkingOrders.ContainsKey(effectiveId))
+            {
+                _liveWorkingOrders[effectiveId] = pendingOrder with
+                {
+                    OrderId = new OrderId(string.Create(CultureInfo.InvariantCulture, $"LIVE-{effectiveId}")),
+                    ClientOrderId = effectiveClientOrderId,
+                };
+            }
+        }
+
         _dirtySymbols.Add(instrumentId);
         AppendSymbolEventLocked(
             instrumentId,
@@ -652,28 +720,48 @@ public sealed class ScannerStrategyRunner : IDisposable
         {
             var positions = GetAllPositionsLocked();
             var allWorking = GetAllWorkingOrdersLocked();
-            var totalOpenLots = 0;
-            foreach (var p in positions.Values)
-            {
-                totalOpenLots += Math.Abs(p.NetQuantity);
-            }
+            var exposureBySymbol = new Dictionary<InstrumentId, (int NetQty, int BuyLeaves, int SellLeaves)>();
 
-            var workingSameSideOnSym = 0;
-            foreach (var w in allWorking)
+            foreach (var (posSym, pos) in positions)
             {
-                if (w.InstrumentId == symbol && w.Side == side)
+                if (pos.NetQuantity != 0)
                 {
-                    workingSameSideOnSym += (int)Math.Truncate(w.LeavesQuantity.Value);
+                    exposureBySymbol[posSym] = (pos.NetQuantity, 0, 0);
                 }
             }
 
-            var currentSymQty = positions.TryGetValue(symbol, out var symPos) ? symPos.NetQuantity : 0;
-            var signedOrder = side == OrderSide.Buy ? quantity : -quantity;
-            var signedWorkingSameSide = side == OrderSide.Buy ? workingSameSideOnSym : -workingSameSideOnSym;
-            var projectedSymQty = currentSymQty + signedWorkingSameSide + signedOrder;
-            var isIncreasing = Math.Abs(projectedSymQty) > Math.Abs(currentSymQty);
-            var projectedTotalLots = (totalOpenLots - Math.Abs(currentSymQty)) + Math.Abs(projectedSymQty);
-            if (isIncreasing && projectedTotalLots > limits.MaxTotalOpenLots)
+            foreach (var w in allWorking)
+            {
+                var leaves = (int)Math.Truncate(w.LeavesQuantity.Value);
+                if (leaves <= 0)
+                {
+                    continue;
+                }
+
+                exposureBySymbol.TryGetValue(w.InstrumentId, out var current);
+                exposureBySymbol[w.InstrumentId] = w.Side == OrderSide.Buy
+                    ? (current.NetQty, current.BuyLeaves + leaves, current.SellLeaves)
+                    : (current.NetQty, current.BuyLeaves, current.SellLeaves + leaves);
+            }
+
+            exposureBySymbol.TryGetValue(symbol, out var targetBefore);
+            var isStrictlyReducing =
+                (targetBefore.NetQty > 0 && side == OrderSide.Sell && targetBefore.SellLeaves + quantity <= targetBefore.NetQty)
+                || (targetBefore.NetQty < 0 && side == OrderSide.Buy && targetBefore.BuyLeaves + quantity <= -targetBefore.NetQty);
+
+            exposureBySymbol[symbol] = side == OrderSide.Buy
+                ? (targetBefore.NetQty, targetBefore.BuyLeaves + quantity, targetBefore.SellLeaves)
+                : (targetBefore.NetQty, targetBefore.BuyLeaves, targetBefore.SellLeaves + quantity);
+
+            var projectedTotalLots = 0;
+            foreach (var entry in exposureBySymbol.Values)
+            {
+                var worstBuy = Math.Abs(entry.NetQty + entry.BuyLeaves);
+                var worstSell = Math.Abs(entry.NetQty - entry.SellLeaves);
+                projectedTotalLots += Math.Max(worstBuy, worstSell);
+            }
+
+            if (!isStrictlyReducing && projectedTotalLots > limits.MaxTotalOpenLots)
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
@@ -774,6 +862,8 @@ public sealed class ScannerStrategyRunner : IDisposable
         var isDuplicateLiveFill = false;
         if (!_isSimMode)
         {
+            _syncOrderEventClientIds?.Add(order.ClientOrderId.Value);
+
             if (IsWorkingStatus(order.Status))
             {
                 _liveWorkingOrders[order.ClientOrderId.Value] = order;
@@ -812,11 +902,15 @@ public sealed class ScannerStrategyRunner : IDisposable
                     livePos.NetQuantity = netQty;
                     livePos.AvgEntryPrice = avgEntry;
                     livePos.RealizedPnL = realized;
-                    livePos.UnrealizedPnL = ScannerSimulatedMatcher.ComputeDecimalUnrealizedPnL(
-                        livePos.NetQuantity,
-                        livePos.AvgEntryPrice,
-                        _entry.PointValueTwd,
-                        symState.LatestQuote);
+                    if (ScannerSimulatedMatcher.TryComputeDecimalUnrealizedPnL(
+                            livePos.NetQuantity,
+                            livePos.AvgEntryPrice,
+                            _entry.PointValueTwd,
+                            symState.LatestQuote,
+                            out var liveUnrealized))
+                    {
+                        livePos.UnrealizedPnL = liveUnrealized;
+                    }
                 }
             }
         }
@@ -852,8 +946,22 @@ public sealed class ScannerStrategyRunner : IDisposable
 
     private void DrainPendingOrderEventsLocked()
     {
+        var iterations = 0;
         while (_pendingStrategyOrderEvents.Count > 0 && string.Equals(_state, "Running", StringComparison.Ordinal))
         {
+            if (iterations >= MaxOrderEventDrainIterations)
+            {
+                HandleStrategyFaultLocked(
+                    "OnOrderEvent",
+                    null,
+                    new InvalidOperationException(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Re-entrant order-event drain exceeded {MaxOrderEventDrainIterations} iterations.")));
+                break;
+            }
+
+            iterations++;
             var evt = _pendingStrategyOrderEvents.Dequeue();
             ExecuteIsolated("OnOrderEvent", evt.Order.InstrumentId, () => _strategy.OnOrderEvent(evt));
         }
@@ -918,8 +1026,9 @@ public sealed class ScannerStrategyRunner : IDisposable
         AppendRunnerLogLocked(StrategyLogLevel.Error, symbol, errorMessage);
     }
 
-    private void InvokeOnStopSafelyLocked()
+    private void InvokeOnStopLocked(bool faultOnException)
     {
+        var startTicks = Stopwatch.GetTimestamp();
         try
         {
             _strategy.OnStop();
@@ -928,8 +1037,21 @@ public sealed class ScannerStrategyRunner : IDisposable
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            _lastError ??= $"OnStop: {ex.Message}";
-            AppendRunnerLogLocked(StrategyLogLevel.Error, null, $"Strategy '{_entry.StrategyId}' threw during OnStop: {ex.Message}");
+            if (faultOnException)
+            {
+                HandleStrategyFaultLocked("OnStop", null, ex);
+            }
+            else
+            {
+                _lastError ??= $"OnStop: {ex.Message}";
+                AppendRunnerLogLocked(StrategyLogLevel.Error, null, $"Strategy '{_entry.StrategyId}' threw during OnStop: {ex.Message}");
+            }
+        }
+        finally
+        {
+            var elapsedMicros = (Stopwatch.GetTimestamp() - startTicks) * 1_000_000.0 / Stopwatch.Frequency;
+            _callbackCount++;
+            _totalCallbackMicros += elapsedMicros;
         }
     }
 

@@ -548,6 +548,240 @@ public sealed class ScannerSimulatedMatcherTests
         Assert.Equal(OrderSide.Sell, submitted[0].Side);
     }
 
+    [Fact]
+    public void REQ014_AC06_Runner_FaultsOnInfiniteReentrantRetryInOnOrderEvent_InsteadOfHanging()
+    {
+        var logSink = new RuntimeLogStore();
+        var sym = new InstrumentId("TXF202607/202608");
+        var strategy = new InfiniteRetryOnRejectedScannerStrategy();
+        using var runner = CreateRunnerWith(
+            strategy,
+            logSink: logSink,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 10,
+                MaxOrdersPerSecond = 1,
+                MaxDailyLossTwd = 50_000m,
+            });
+        runner.Start([sym]);
+
+        // Quote places a resting order and then triggers a rate-limited rejection that loops in OnOrderEvent
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+
+        var snap = runner.CaptureSnapshot();
+        Assert.Equal("Faulted", snap.State);
+        Assert.Contains("drain exceeded", snap.LastError ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, snap.Kpi.WorkingOrders);
+        Assert.Equal(ScannerStrategyRunner.MaxOrderEventDrainIterations, strategy.OnOrderEventCalls);
+
+        // TriggerFlatten must still succeed without deadlocking or hanging
+        runner.TriggerFlatten();
+        Assert.Equal("Stopped", runner.CaptureSnapshot().State);
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_MultiSymbolMaxTotalOpenLots_AggregatesRestingOrdersAcrossAllSymbols()
+    {
+        var symA = new InstrumentId("TXF202607/202608");
+        var symB = new InstrumentId("MXF202607/202608");
+        var symC = new InstrumentId("FXF202607/202608");
+        using var runner = CreateRunnerWith(
+            new PerSymbolSingleRestingBidScannerStrategy(),
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 2,
+                MaxOrdersPerSecond = 10,
+                MaxDailyLossTwd = 50_000m,
+            });
+
+        runner.Start([symA, symB, symC]);
+        runner.OnQuote(MakeQuote(symA, -12m, -11m));
+        runner.OnQuote(MakeQuote(symB, -12m, -11m));
+        runner.OnQuote(MakeQuote(symC, -12m, -11m));
+
+        var snap = runner.CaptureSnapshot();
+        Assert.Equal(2, snap.Kpi.WorkingOrders);
+        Assert.Equal(1, snap.Rows.Single(r => r.Symbol == symA.Value).WorkingOrderCount);
+        Assert.Equal(1, snap.Rows.Single(r => r.Symbol == symB.Value).WorkingOrderCount);
+        Assert.Equal(0, snap.Rows.Single(r => r.Symbol == symC.Value).WorkingOrderCount);
+    }
+
+    [Fact]
+    public void REQ014_AC05_EmptyTwoSidedQuote_PreservesUnrealizedPnLAndDoesNotTripMaxDailyLoss()
+    {
+        var sym = new InstrumentId("TXF202607/202608");
+
+        // 1. Direct matcher check: Long 1 at +100m, bid=99 -> UnrealizedPnL = -200m
+        var matcher = new ScannerSimulatedMatcher(pointValueTwd: 200m, feePerLotTwd: 50m);
+        matcher.OnQuote(MakeQuote(sym, bid: 99m, ask: 100m));
+        matcher.SubmitOrder(MakeSpreadOrder(sym, OrderSide.Buy, 100m, 1, TimeInForce.ImmediateOrCancel, "OPEN1"), Now(1));
+        Assert.Equal(-200m, matcher.GetPosition(sym).UnrealizedPnL);
+
+        // Two-sided empty quote (prices 0m, sizes 0m) must NOT overwrite UnrealizedPnL to -20,000m
+        var emptyQuote = new QuoteTick
+        {
+            InstrumentId = sym,
+            BidPrice = Price.Zero,
+            AskPrice = Price.Zero,
+            BidSize = Quantity.Zero,
+            AskSize = Quantity.Zero,
+            EventTimestamp = Now(2),
+            ReceiveTimestamp = Now(2),
+        };
+        matcher.OnQuote(emptyQuote);
+        Assert.Equal(-200m, matcher.GetPosition(sym).UnrealizedPnL);
+
+        // 2. Runner check: empty quote must not falsely trip MaxDailyLossTwd = 1000m
+        var strategy = new TwoStepBuyScannerStrategy();
+        using var runner = CreateRunnerWith(
+            strategy,
+            riskLimits: new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 10,
+                MaxOrdersPerSecond = 10,
+                MaxDailyLossTwd = 1_000m,
+            });
+        runner.Start([sym]);
+        runner.OnQuote(MakeQuote(sym, bid: 99m, ask: 100m)); // fills lot 1 @ 100, Realized=-50, Unrealized=-200 => Total=-250
+        runner.OnQuote(emptyQuote); // must preserve Unrealized=-200 (not -20,000)
+        Assert.Equal(-200m, runner.CaptureSnapshot().Kpi.UnrealizedPnL);
+
+        // Next valid quote allows lot 2 because MaxDailyLossTwd was NOT falsely tripped
+        runner.OnQuote(MakeQuote(sym, bid: 99m, ask: 100m));
+        Assert.Equal(2, runner.CaptureSnapshot().Kpi.TotalOpenLots);
+    }
+
+    [Fact]
+    public void REQ014_AC06_Runner_StopFaultsAndCancelsSimWorkingOrders_WhenOnStopThrows()
+    {
+        var logSink = new RuntimeLogStore();
+        var sym = new InstrumentId("TXF202607/202608");
+        using var runner = CreateRunnerWith(new ThrowingOnStopWithRestingBidScannerStrategy(), logSink: logSink);
+        runner.Start([sym]);
+        runner.OnQuote(MakeQuote(sym, -12m, -11m));
+        Assert.Equal(1, runner.CaptureSnapshot().Kpi.WorkingOrders);
+
+        runner.Stop();
+
+        var snap = runner.CaptureSnapshot();
+        Assert.Equal("Faulted", snap.State);
+        Assert.Contains("stop boom", snap.LastError ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, snap.Kpi.WorkingOrders);
+        var errors = logSink.Query(new RuntimeLogQueryOptions { Category = RuntimeLogCategory.Strategy, MinLevel = RuntimeLogLevel.Error });
+        Assert.Contains(errors, l => l.Message.Contains("stop boom", StringComparison.OrdinalIgnoreCase));
+
+        // By contrast, TriggerFlatten with a throwing OnStop still ends in Stopped with 0 working orders
+        using var flattenRunner = CreateRunnerWith(new ThrowingOnStopWithRestingBidScannerStrategy(), logSink: logSink);
+        flattenRunner.Start([sym]);
+        flattenRunner.OnQuote(MakeQuote(sym, -12m, -11m));
+        flattenRunner.TriggerFlatten();
+        Assert.Equal("Stopped", flattenRunner.CaptureSnapshot().State);
+        Assert.Equal(0, flattenRunner.CaptureSnapshot().Kpi.WorkingOrders);
+    }
+
+    [Fact]
+    public void REQ014_AC07_Runner_LiveSyncTerminalCallbackLeavesNoGhostOrder_AndRejectsInvalidSingleLegPrice()
+    {
+        var symSpread = new InstrumentId("TXF202607/202608");
+        var symSingle = new InstrumentId("TXF202607");
+        var submitted = new List<OrderRequest>();
+        var entry = new ScannerStrategyEntry
+        {
+            Id = "live-sync",
+            StrategyId = "test-live-sync",
+            ExecutionMode = "live",
+            AccountId = "ACC-1",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 50m,
+            RiskLimits = new ScannerRiskLimitsDto
+            {
+                MaxWorkingOrders = 10,
+                MaxTotalOpenLots = 10,
+                MaxOrdersPerSecond = 1,
+                MaxDailyLossTwd = 50_000m,
+            },
+        };
+
+        // Sub-case A: synchronous terminal Rejected callback inside liveOrderSubmitter must NOT leave ghost PendingSubmit order
+        ScannerStrategyRunner? syncRunner = null;
+        var strategyA = new RestingBidScannerStrategy();
+        syncRunner = new ScannerStrategyRunner(
+            entry,
+            strategyA,
+            new ManualTestClock(1_000_000_000L),
+            liveOrderSubmitter: req =>
+            {
+                submitted.Add(req);
+                var rejectedOrder = new Order
+                {
+                    OrderId = new OrderId("BRK-REJ-1"),
+                    ClientOrderId = req.ClientOrderId,
+                    InstrumentId = req.InstrumentId,
+                    Side = req.Side,
+                    OrderType = req.OrderType,
+                    OriginalQuantity = req.Quantity,
+                    FilledQuantity = Quantity.Zero,
+                    LeavesQuantity = Quantity.Zero,
+                    ClosedQuantity = req.Quantity,
+                    LimitPrice = req.LimitPrice,
+                    TimeInForce = req.TimeInForce,
+                    Status = OrderStatus.Rejected,
+                    StrategyId = req.StrategyId,
+                    AccountId = req.AccountId,
+                    CreatedTimestamp = Now(1),
+                    UpdatedTimestamp = Now(1),
+                    RejectReason = "Broker rejected synchronously",
+                    SecondLeg = req.SecondLeg,
+                };
+                syncRunner!.OnOrderEvent(new OrderEvent
+                {
+                    Envelope = new EventEnvelope
+                    {
+                        EventId = EventId.New(),
+                        EventTimestampNs = Now(1).Value,
+                        ReceiveTimestampNs = Now(1).Value,
+                        Source = "test-live-sync",
+                    },
+                    Kind = OrderEventKind.Rejected,
+                    Order = rejectedOrder,
+                    Reason = rejectedOrder.RejectReason,
+                });
+                return req.ClientOrderId.Value;
+            });
+
+        using (syncRunner)
+        {
+            syncRunner.Start([symSpread]);
+            syncRunner.OnQuote(MakeQuote(symSpread, -12m, -11m));
+            Assert.Single(submitted);
+            Assert.Equal(0, syncRunner.CaptureSnapshot().Kpi.WorkingOrders);
+            Assert.Empty(syncRunner.GetSymbolDetail(symSpread.Value)!.WorkingOrders);
+        }
+
+        // Sub-case B: invalid single-leg limit price (<= 0m) is denied before rate-limit bucket or liveOrderSubmitter
+        var liveSingleSubmitted = new List<OrderRequest>();
+        var singleStrategy = new InvalidThenValidSingleLegLiveScannerStrategy();
+        using var singleRunner = new ScannerStrategyRunner(
+            entry,
+            singleStrategy,
+            new ManualTestClock(2_000_000_000L),
+            liveOrderSubmitter: req =>
+            {
+                liveSingleSubmitted.Add(req);
+                return req.ClientOrderId.Value;
+            });
+        singleRunner.Start([symSingle]);
+        singleRunner.OnQuote(MakeQuote(symSingle, 20_000m, 20_001m));
+
+        // 0m and -5m single-leg orders were denied locally; the 20,000m order succeeded despite MaxOrdersPerSecond = 1
+        var acceptedReq = Assert.Single(liveSingleSubmitted);
+        Assert.Equal(20_000m, acceptedReq.LimitPrice!.Value.Value);
+        Assert.Equal(2, singleStrategy.RejectedReasons.Count);
+    }
+
     private static ScannerStrategyRunner CreateRunnerWith(
         ScannerStrategyBase strategy,
         IClock? clock = null,
@@ -711,6 +945,89 @@ public sealed class ScannerSimulatedMatcherTests
             for (var i = 0; i < 125; i++)
             {
                 Context.SetRowState(symbol, ScannerSignalState.Watching, $"tick-{i}");
+            }
+        }
+    }
+
+    private sealed class InfiniteRetryOnRejectedScannerStrategy : ScannerStrategyBase
+    {
+        public int OnOrderEventCalls { get; private set; }
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            // First order succeeds and rests; second order hits MaxOrdersPerSecond=1 -> Rejected -> infinite retry loop
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 5m, 1, TimeInForce.Day, "rest");
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 6m, 1, TimeInForce.Day, "rate-limit-trigger");
+        }
+
+        public override void OnOrderEvent(OrderEvent orderEvent)
+        {
+            OnOrderEventCalls++;
+            if (orderEvent.Kind == OrderEventKind.Rejected)
+            {
+                Context.SubmitSpreadLimitOrder(orderEvent.Order.InstrumentId, OrderSide.Buy, -20m, 1, TimeInForce.Day, "retry");
+            }
+        }
+    }
+
+    private sealed class PerSymbolSingleRestingBidScannerStrategy : ScannerStrategyBase
+    {
+        private readonly HashSet<InstrumentId> _submitted = [];
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (_submitted.Add(symbol))
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 5m, 1, TimeInForce.Day, "multi-rest");
+            }
+        }
+    }
+
+    private sealed class TwoStepBuyScannerStrategy : ScannerStrategyBase
+    {
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (quote.AskSize.Value <= 0m)
+            {
+                return;
+            }
+
+            Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.AskPrice.Value, 1, TimeInForce.ImmediateOrCancel, "step-buy");
+        }
+    }
+
+    private sealed class ThrowingOnStopWithRestingBidScannerStrategy : ScannerStrategyBase
+    {
+        private bool _submitted;
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (!_submitted)
+            {
+                _submitted = true;
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.BidPrice.Value - 5m, 1, TimeInForce.Day, "rest-before-stop");
+            }
+        }
+
+        public override void OnStop() => throw new InvalidOperationException("stop boom");
+    }
+
+    private sealed class InvalidThenValidSingleLegLiveScannerStrategy : ScannerStrategyBase
+    {
+        public List<string> RejectedReasons { get; } = [];
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            Context.SubmitSingleLimitOrder(symbol, OrderSide.Buy, 0m, 1, TimeInForce.Day, "bad-zero");
+            Context.SubmitSingleLimitOrder(symbol, OrderSide.Buy, -5m, 1, TimeInForce.Day, "bad-neg");
+            Context.SubmitSingleLimitOrder(symbol, OrderSide.Buy, 20_000m, 1, TimeInForce.Day, "valid");
+        }
+
+        public override void OnOrderEvent(OrderEvent orderEvent)
+        {
+            if (orderEvent.Kind == OrderEventKind.Rejected && orderEvent.Reason is not null)
+            {
+                RejectedReasons.Add(orderEvent.Reason);
             }
         }
     }
