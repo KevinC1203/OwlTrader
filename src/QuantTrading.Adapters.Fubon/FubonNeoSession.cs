@@ -102,6 +102,28 @@ public sealed class FubonNeoSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Initializes a new realtime market-data client set and returns its futures/options WebSocket client.
+    /// Callers MUST retain references to previously returned clients and disconnect them on shutdown so
+    /// no orphaned connections consume the 7-connection quota.
+    /// </summary>
+    public FugleWebsocketFutOptClient CreateFutOptWebSocketClient()
+    {
+        lock (_gate)
+        {
+            if (_sdk is null)
+            {
+                throw new InvalidOperationException("Fubon session is not connected.");
+            }
+
+            var baseUrl = NormalizeRealtimeWebSocketBaseUrl(_options.RealtimeWebSocketBaseUrl);
+            _sdk.InitRealtime(Mode.Normal, new WebsocketVersionOptions(), baseUrl);
+            _realtimeInitialized = true;
+            return _sdk.MarketData?.WebSocketClient?.FutureOption
+                ?? throw new InvalidOperationException("Fubon market data WebSocket is unavailable after login.");
+        }
+    }
+
     public void WireTradingCallbacks(
         Action<FutOptOrderResult> onFutOptOrder,
         Action<FutOptOrderResult> onFutOptOrderChanged,
