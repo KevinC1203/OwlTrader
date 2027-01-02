@@ -618,6 +618,7 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
 
     private async Task ReconnectShardLoopAsync(ShardState shard, CancellationToken cancellationToken)
     {
+        var reconnectEnded = false;
         try
         {
             for (var attempt = 1; attempt <= _maxReconnectAttempts; attempt++)
@@ -682,6 +683,8 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
                             if (remaining.Count == 0)
                             {
                                 shard.MarkReconnected(_utcClock());
+                                shard.EndReconnect();
+                                reconnectEnded = true;
                                 return;
                             }
                         }
@@ -724,7 +727,11 @@ public sealed class FubonNeoWebSocketPool : IAsyncDisposable
         }
         finally
         {
-            shard.EndReconnect();
+            if (!reconnectEnded)
+            {
+                shard.EndReconnect();
+            }
+
             if (_isConnected
                 && !_disposed
                 && !cancellationToken.IsCancellationRequested
