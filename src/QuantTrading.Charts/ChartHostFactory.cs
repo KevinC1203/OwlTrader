@@ -33,6 +33,16 @@ public static class ChartHostFactory
                 .ToList());
     }
 
+    public static IReadOnlyList<string> FilterScannerCatalogSymbols(IEnumerable<LocalCatalogInstrument> instruments)
+    {
+        ArgumentNullException.ThrowIfNull(instruments);
+        return instruments
+            .Where(static i => !i.Continuous
+                && string.Equals(i.AssetClass, nameof(QuantTrading.Domain.AssetClass.Future), StringComparison.OrdinalIgnoreCase))
+            .Select(static i => i.InstrumentId)
+            .ToList();
+    }
+
     public static ChartLoopbackHost Create(
         TradingApplicationService trading,
         string repoRoot,
@@ -110,7 +120,7 @@ public static class ChartHostFactory
             store: scannerStore,
             strategyCatalog: strategyCatalog,
             trading: trading,
-            catalogSymbolProvider: () => marketData.LocalCatalog.List().Select(i => i.InstrumentId).ToList(),
+            catalogSymbolProvider: () => FilterScannerCatalogSymbols(marketData.LocalCatalog.List()),
             wsPoolHealthProvider: wsPoolHealthProvider,
             enableLiveCalendarSpreadOrdersProvider: () => enableLiveCalendarSpreadOrders,
             isAccountConnectedProvider: accountId =>

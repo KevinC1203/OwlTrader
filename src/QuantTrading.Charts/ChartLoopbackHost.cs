@@ -22,6 +22,7 @@ using QuantTrading.Charts.Logging;
 using QuantTrading.Charts.Scanner;
 using QuantTrading.Charts.Settings;
 using QuantTrading.DataCatalog;
+using QuantTrading.Risk;
 using QuantTrading.Risk.Alerts;
 using QuantTrading.Strategy;
 using QuantTrading.Strategy.Roslyn;
@@ -82,6 +83,8 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
     public IRuntimeLogSink RuntimeLogs => _runtimeLogs;
 
     public ScannerStrategyLiveService? ScannerLive => _scannerLive;
+
+    internal DesktopRiskAlertService? RiskAlerts => _desktop?.RiskAlerts;
 
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:8765");
 
@@ -837,25 +840,28 @@ public sealed class ChartLoopbackHost : IAsyncDisposable
                     }
 
                     var effectiveReason = reason ?? "Manual kill switch";
-                    if (runtime.Trading.TryGetActiveKernel() is null && _scannerLive is not null)
+                    var activeScannersBefore = _scannerLive?.ActiveOrExposedSessionCount ?? 0;
+                    KillSwitchFlattenResult flatten;
+                    try
                     {
-                        var flattenedScanners = _scannerLive.OnGlobalKillSwitchTriggered(effectiveReason);
-                        if (flattenedScanners > 0)
+                        flatten = riskAlerts.TripKillSwitch(effectiveReason);
+                    }
+                    catch (InvalidOperationException) when (runtime.Trading.TryGetActiveKernel() is null && activeScannersBefore > 0)
+                    {
+                        var remainingActiveScanners = _scannerLive?.ActiveOrExposedSessionCount ?? 0;
+                        var flattenedScanners = Math.Max(0, activeScannersBefore - remainingActiveScanners);
+                        return WriteJson(new
                         {
-                            return WriteJson(new
+                            risk = riskAlerts.GetRiskStatus(),
+                            flatten = new
                             {
-                                risk = riskAlerts.GetRiskStatus(),
-                                flatten = new
-                                {
-                                    canceledOpenOrders = 0,
-                                    flattenOrders = 0,
-                                },
-                                flattenedScanners,
-                            });
-                        }
+                                canceledOpenOrders = 0,
+                                flattenOrders = 0,
+                            },
+                            flattenedScanners,
+                        });
                     }
 
-                    var flatten = riskAlerts.TripKillSwitch(effectiveReason);
                     return WriteJson(new
                     {
                         risk = riskAlerts.GetRiskStatus(),

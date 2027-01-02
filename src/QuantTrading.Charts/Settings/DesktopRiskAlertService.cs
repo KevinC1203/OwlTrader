@@ -103,14 +103,15 @@ public sealed class DesktopRiskAlertService : IAsyncDisposable
     public KillSwitchFlattenResult TripKillSwitch(string reason)
     {
         EnsureWired();
-        NotifyKillSwitchListeners(reason);
         if (_killSwitch is null)
         {
+            NotifyKillSwitchListeners(reason);
             throw new InvalidOperationException("Trading runtime is not active.");
         }
 
         var result = _killSwitch.Trip(reason);
         _logs.LogSystem(RuntimeLogLevel.Error, "KillSwitch", "Kill switch tripped.", new { reason });
+        NotifyKillSwitchListeners(reason);
         return result;
     }
 

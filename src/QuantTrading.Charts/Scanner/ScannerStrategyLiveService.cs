@@ -447,9 +447,26 @@ public sealed class ScannerStrategyLiveService : IDisposable
 
             Func<OrderRequest, string>? liveSubmitter = null;
             Action<string>? liveCanceler = null;
+            ConcurrentDictionary<string, byte>? ownedLiveClientOrderIds = null;
             if (isLive)
             {
-                liveSubmitter = _liveOrderSubmitterOverride ?? SubmitLiveOrderToKernel;
+                ownedLiveClientOrderIds = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+                var innerSubmitter = _liveOrderSubmitterOverride ?? SubmitLiveOrderToKernel;
+                liveSubmitter = req =>
+                {
+                    if (!string.IsNullOrWhiteSpace(req.ClientOrderId.Value))
+                    {
+                        ownedLiveClientOrderIds[req.ClientOrderId.Value] = 0;
+                    }
+
+                    var submittedId = innerSubmitter(req);
+                    if (!string.IsNullOrWhiteSpace(submittedId))
+                    {
+                        ownedLiveClientOrderIds[submittedId] = 0;
+                    }
+
+                    return submittedId;
+                };
                 liveCanceler = _liveOrderCancelerOverride ?? CancelLiveOrderInKernel;
             }
 
@@ -462,7 +479,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
                 liveOrderCanceler: liveCanceler);
             runner.Start(universe);
 
-            newSession = new RunnerSession(entry, runner, universe, requestedSubs, _clock);
+            newSession = new RunnerSession(entry, runner, universe, requestedSubs, _clock, ownedLiveClientOrderIds);
             _sessions[entry.Id] = newSession;
             TryEnsureMarketDataListenerLocked();
         }
@@ -563,6 +580,28 @@ public sealed class ScannerStrategyLiveService : IDisposable
         return Task.FromResult(GetSnapshot(trimmed));
     }
 
+    public int ActiveOrExposedSessionCount
+    {
+        get
+        {
+            if (_disposed)
+            {
+                return 0;
+            }
+
+            var count = 0;
+            foreach (var session in _sessions.Values)
+            {
+                if (IsSessionRunningOrExposed(session))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
+
     /// <summary>
     /// Immediately flattens and stops all running scanner instances in response to a global Kill Switch trigger (REQ014_AC07).
     /// </summary>
@@ -577,14 +616,9 @@ public sealed class ScannerStrategyLiveService : IDisposable
         foreach (var pair in _sessions)
         {
             var session = pair.Value;
-            var isRunning = string.Equals(session.Runner.State, "Running", StringComparison.Ordinal);
-            if (!isRunning)
+            if (!IsSessionRunningOrExposed(session))
             {
-                var snap = session.Runner.CaptureSnapshot();
-                if (snap.Kpi.OpenPositions <= 0 && snap.Kpi.WorkingOrders <= 0)
-                {
-                    continue;
-                }
+                continue;
             }
 
             session.StopTimer();
@@ -601,6 +635,17 @@ public sealed class ScannerStrategyLiveService : IDisposable
                 $"Global Kill Switch triggered ({reason}): flattened/stopped {flattenedCount} running scanner instance(s)."));
 
         return flattenedCount;
+    }
+
+    private static bool IsSessionRunningOrExposed(RunnerSession session)
+    {
+        if (string.Equals(session.Runner.State, "Running", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var snap = session.Runner.CaptureSnapshot();
+        return snap.Kpi.OpenPositions > 0 || snap.Kpi.WorkingOrders > 0;
     }
 
     public ScannerRunnerSnapshotDto GetSnapshot(string id)
@@ -765,14 +810,52 @@ public sealed class ScannerStrategyLiveService : IDisposable
             return;
         }
 
+        var order = orderEvent.Order;
+        var deliveredByOwnership = false;
         foreach (var session in _sessions.Values)
         {
-            if (session.ContainsSymbol(orderEvent.Order.InstrumentId)
-                && string.Equals(session.Entry.StrategyId, orderEvent.Order.StrategyId.Value, StringComparison.OrdinalIgnoreCase))
+            if (!session.IsLive)
+            {
+                continue;
+            }
+
+            if (session.OwnsLiveOrder(order) && MatchesOrderAccount(session, order))
+            {
+                session.Runner.OnOrderEvent(orderEvent);
+                deliveredByOwnership = true;
+            }
+        }
+
+        if (deliveredByOwnership)
+        {
+            return;
+        }
+
+        foreach (var session in _sessions.Values)
+        {
+            if (!session.IsLive)
+            {
+                continue;
+            }
+
+            if (session.ContainsSymbol(order.InstrumentId)
+                && string.Equals(session.Entry.StrategyId, order.StrategyId.Value, StringComparison.OrdinalIgnoreCase)
+                && MatchesOrderAccount(session, order))
             {
                 session.Runner.OnOrderEvent(orderEvent);
             }
         }
+    }
+
+    private static bool MatchesOrderAccount(RunnerSession session, Order order)
+    {
+        if (order.AccountId is not { } orderAccount)
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(session.Entry.AccountId)
+            && string.Equals(session.Entry.AccountId.Trim(), orderAccount.Value, StringComparison.OrdinalIgnoreCase);
     }
 
     public IReadOnlyList<InstrumentId> ResolveUniverse(
@@ -1359,6 +1442,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
     {
         private readonly HashSet<InstrumentId> _symbolSet;
         private readonly IClock _clock;
+        private readonly ConcurrentDictionary<string, byte>? _ownedLiveClientOrderIds;
         private readonly object _timerGate = new();
         private CancellationTokenSource? _timerCts;
         private bool _disposed;
@@ -1368,13 +1452,16 @@ public sealed class ScannerStrategyLiveService : IDisposable
             ScannerStrategyRunner runner,
             IReadOnlyList<InstrumentId> universe,
             int subscriptionCount,
-            IClock clock)
+            IClock clock,
+            ConcurrentDictionary<string, byte>? ownedLiveClientOrderIds = null)
         {
             Entry = entry;
             Runner = runner;
             SubscriptionCount = subscriptionCount;
+            IsLive = string.Equals(entry.ExecutionMode, "live", StringComparison.OrdinalIgnoreCase);
             _symbolSet = new HashSet<InstrumentId>(universe);
             _clock = clock;
+            _ownedLiveClientOrderIds = ownedLiveClientOrderIds;
         }
 
         public ScannerStrategyEntry Entry { get; }
@@ -1383,7 +1470,22 @@ public sealed class ScannerStrategyLiveService : IDisposable
 
         public int SubscriptionCount { get; }
 
+        public bool IsLive { get; }
+
         public bool ContainsSymbol(InstrumentId symbol) => _symbolSet.Contains(symbol);
+
+        public bool OwnsLiveOrder(Order order)
+        {
+            if (_ownedLiveClientOrderIds is null)
+            {
+                return false;
+            }
+
+            return (!string.IsNullOrWhiteSpace(order.ClientOrderId.Value)
+                    && _ownedLiveClientOrderIds.ContainsKey(order.ClientOrderId.Value))
+                || (!string.IsNullOrWhiteSpace(order.OrderId.Value)
+                    && _ownedLiveClientOrderIds.ContainsKey(order.OrderId.Value));
+        }
 
         public void StartTimerIfConfigured(CancellationToken serviceToken)
         {

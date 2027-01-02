@@ -385,6 +385,44 @@ public sealed class ChartLoopbackHostScannerApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task REQ014_AC07_ScannerApi_GlobalKillSwitch_TripsCoreBeforeNotifyingListeners_AndNeverDoubleInvokesOnInactiveKernel()
+    {
+        Assert.NotNull(_client);
+        Assert.NotNull(_trading);
+        Assert.NotNull(_host?.RiskAlerts);
+
+        // 1. Inactive kernel + 0 running scanners: listener must fire ONCE (never twice) and return 400
+        var inactiveCalls = 0;
+        using var inactiveReg = _host.RiskAlerts.AddKillSwitchListener(_ => inactiveCalls++);
+
+        var inactiveResp = await _client.PostAsJsonAsync(
+            "/api/risk/kill-switch",
+            new { action = "trip", reason = "Inactive kernel no-scanner test" },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, inactiveResp.StatusCode);
+        Assert.Equal(1, inactiveCalls);
+
+        // 2. Active kernel: core KillSwitchCoordinator must trip BEFORE listeners execute
+        await _trading.StartSimulationAsync(CancellationToken.None);
+        var activeCalls = 0;
+        var observedTrippedInListener = false;
+        using var activeReg = _host.RiskAlerts.AddKillSwitchListener(_ =>
+        {
+            activeCalls++;
+            var kernel = _trading.TryGetActiveKernel() as QuantTrading.Core.Kernel.TradingKernel;
+            observedTrippedInListener = kernel is not null && kernel.RiskEngine.KillSwitch.IsTripped;
+        });
+
+        var activeResp = await _client.PostAsJsonAsync(
+            "/api/risk/kill-switch",
+            new { action = "trip", reason = "Active kernel ordering test" },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, activeResp.StatusCode);
+        Assert.Equal(1, activeCalls);
+        Assert.True(observedTrippedInListener);
+    }
+
+    [Fact]
     public async Task REQ014_AC02_ScannerApi_ScriptTemplates_ReturnCompilableChartBarAndScannerStarters()
     {
         Assert.NotNull(_client);

@@ -255,6 +255,185 @@ public sealed class ScannerStrategyLiveServiceTests
         Assert.Equal(2, dto.Shards[1].ReconnectCount);
     }
 
+    [Fact]
+    public async Task REQ014_AC07_OnOrderEvent_IsolatesSimAndCrossAccountAndOwnedLiveSessions()
+    {
+        var submittedOrders = new List<OrderRequest>();
+        using var env = new ScannerTestEnv(
+            enableLiveCalendarSpreadOrders: true,
+            connectedAccounts: ["ACC-A", "ACC-B"],
+            onLiveOrderSubmitted: req => submittedOrders.Add(req));
+
+        const string symbol = "TXF202607/202608";
+        var simA = env.CreateEntry(executionMode: "sim", accountId: "ACC-A", symbols: [symbol]);
+        var liveA = env.CreateEntry(executionMode: "live", accountId: "ACC-A", symbols: [symbol]);
+        var liveB1 = env.CreateEntry(executionMode: "live", accountId: "ACC-B", symbols: [symbol]);
+        var liveB2 = env.CreateEntry(executionMode: "live", accountId: "ACC-B", symbols: [symbol]);
+
+        await env.Service.StartEntryAsync(simA.Id, CancellationToken.None);
+        await env.Service.StartEntryAsync(liveA.Id, CancellationToken.None);
+        await env.Service.StartEntryAsync(liveB1.Id, CancellationToken.None);
+
+        // 1. Untracked external live OrderEvent for ACC-A must route ONLY to liveA,
+        //    never to simA (same StrategyId/AccountId/symbol) or liveB1 (different AccountId).
+        env.Service.OnOrderEvent(BuildFilledOrderEvent(
+            clientOrderId: "EXT-ACC-A-1",
+            orderId: "ORD-EXT-A-1",
+            fillId: "FILL-EXT-A-1",
+            symbol: symbol,
+            strategyId: "calendar-spread-scanner",
+            accountId: "ACC-A"));
+
+        Assert.Equal(0, env.Service.GetSnapshot(simA.Id).Kpi.OpenPositions);
+        Assert.Empty(env.Service.GetSymbolDetail(simA.Id, symbol)!.RecentFills);
+        Assert.Equal(0, env.Service.GetSnapshot(liveB1.Id).Kpi.OpenPositions);
+        Assert.Empty(env.Service.GetSymbolDetail(liveB1.Id, symbol)!.RecentFills);
+        Assert.Equal(1, env.Service.GetSnapshot(liveA.Id).Kpi.OpenPositions);
+
+        // 2. Live order submitted by liveB1 (tracked ClientOrderId) must route ONLY to liveB1,
+        //    not to liveB2 even though liveB2 shares ACC-B, StrategyId, and symbol.
+        //    Start liveB2 AFTER triggering quote on liveB1 so only liveB1 submits an order.
+        env.Service.OnQuote(BuildQuote(symbol, bid: -12m, ask: -11m, bidQty: 5m, askQty: 8m));
+        var liveB1Order = Assert.Single(
+            submittedOrders,
+            o => string.Equals(o.AccountId?.Value, "ACC-B", StringComparison.OrdinalIgnoreCase));
+
+        await env.Service.StartEntryAsync(liveB2.Id, CancellationToken.None);
+        env.Service.OnOrderEvent(BuildFilledOrderEvent(
+            clientOrderId: liveB1Order.ClientOrderId.Value,
+            orderId: "ORD-B1-OWNED",
+            fillId: "FILL-B1-OWNED",
+            symbol: symbol,
+            strategyId: "calendar-spread-scanner",
+            accountId: "ACC-B"));
+
+        Assert.Equal(1, env.Service.GetSnapshot(liveB1.Id).Kpi.OpenPositions);
+        Assert.Equal(0, env.Service.GetSnapshot(liveB2.Id).Kpi.OpenPositions);
+        Assert.Empty(env.Service.GetSymbolDetail(liveB2.Id, symbol)!.RecentFills);
+        Assert.Equal(1, env.Service.GetSnapshot(liveA.Id).Kpi.OpenPositions);
+    }
+
+    [Fact]
+    public void REQ014_AC09_FilterScannerCatalogSymbols_ExcludesStocksOptionsAndContinuousContracts()
+    {
+        var catalog = new QuantTrading.Application.LocalCatalogInstrument[]
+        {
+            new()
+            {
+                InstrumentId = "TXF202607",
+                AssetClass = nameof(AssetClass.Future),
+                BrokerSymbol = "TXFG6",
+                Name = "TXF 202607",
+                Continuous = false,
+            },
+            new()
+            {
+                InstrumentId = "TXF202608",
+                AssetClass = nameof(AssetClass.Future),
+                BrokerSymbol = "TXFH6",
+                Name = "TXF 202608",
+                Continuous = false,
+            },
+            new()
+            {
+                InstrumentId = "TXF",
+                AssetClass = nameof(AssetClass.Future),
+                BrokerSymbol = "TXF",
+                Name = "TXF Continuous",
+                Continuous = true,
+            },
+            new()
+            {
+                InstrumentId = "2330",
+                AssetClass = nameof(AssetClass.Stock),
+                BrokerSymbol = "2330",
+                Name = "TSMC",
+                Continuous = false,
+            },
+            new()
+            {
+                InstrumentId = "TXO202607",
+                AssetClass = nameof(AssetClass.Option),
+                BrokerSymbol = "TXO202607",
+                Name = "TXO 202607",
+                Continuous = false,
+            },
+            new()
+            {
+                InstrumentId = "TXO202608",
+                AssetClass = nameof(AssetClass.Option),
+                BrokerSymbol = "TXO202608",
+                Name = "TXO 202608",
+                Continuous = false,
+            },
+        };
+
+        var filtered = ChartHostFactory.FilterScannerCatalogSymbols(catalog);
+        Assert.Equal(["TXF202607", "TXF202608"], filtered);
+
+        using var env = new ScannerTestEnv(enableLiveCalendarSpreadOrders: false, catalogSymbols: filtered);
+        var universe = env.Service.ResolveUniverse(
+            "taifex-all-calendar-spreads",
+            new ScannerUniverseFilterDto { SpreadsOnly = true });
+        Assert.Equal([new InstrumentId("TXF202607/202608")], universe);
+    }
+
+    private static OrderEvent BuildFilledOrderEvent(
+        string clientOrderId,
+        string orderId,
+        string fillId,
+        string symbol,
+        string strategyId,
+        string accountId)
+    {
+        var now = new UtcNanoseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L);
+        var sym = new InstrumentId(symbol);
+        return new OrderEvent
+        {
+            Envelope = new EventEnvelope
+            {
+                EventId = EventId.New(),
+                EventTimestampNs = now.Value,
+                ReceiveTimestampNs = now.Value,
+                Source = "test-live",
+            },
+            Kind = OrderEventKind.Filled,
+            Order = new Order
+            {
+                OrderId = new OrderId(orderId),
+                ClientOrderId = new ClientOrderId(clientOrderId),
+                InstrumentId = sym,
+                Side = OrderSide.Buy,
+                OrderType = OrderType.Limit,
+                OriginalQuantity = new Quantity(1m),
+                FilledQuantity = new Quantity(1m),
+                LeavesQuantity = Quantity.Zero,
+                ClosedQuantity = Quantity.Zero,
+                LimitPrice = new Price(-11m),
+                TimeInForce = TimeInForce.ImmediateOrCancel,
+                Status = OrderStatus.Filled,
+                StrategyId = new StrategyId(strategyId),
+                AccountId = new AccountId(accountId),
+                CreatedTimestamp = now,
+                UpdatedTimestamp = now,
+                SecondLeg = new OrderSpreadLeg(new InstrumentId("TXF202608"), OrderSide.Sell),
+            },
+            Fill = new Fill
+            {
+                FillId = new FillId(fillId),
+                OrderId = new OrderId(orderId),
+                InstrumentId = sym,
+                Price = new Price(-11m),
+                Quantity = new Quantity(1m),
+                Side = OrderSide.Buy,
+                Commission = new Money(50m),
+                Currency = "TWD",
+                EventTimestamp = now,
+                ReceiveTimestamp = now,
+            },
+        };
+    }
+
     private static QuoteTick BuildQuote(string symbol, decimal bid, decimal ask, decimal bidQty, decimal askQty)
     {
         var nowNs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000L;
@@ -282,7 +461,8 @@ public sealed class ScannerStrategyLiveServiceTests
             IEnumerable<string>? connectedAccounts = null,
             IReadOnlyList<string>? catalogSymbols = null,
             ScannerWsPoolHealthDto? poolHealth = null,
-            TimeSpan? streamThrottleInterval = null)
+            TimeSpan? streamThrottleInterval = null,
+            Action<OrderRequest>? onLiveOrderSubmitted = null)
         {
             _tempDir = Path.Combine(Path.GetTempPath(), $"owl-scanner-svc-{Guid.NewGuid():N}");
             Directory.CreateDirectory(_tempDir);
@@ -301,7 +481,11 @@ public sealed class ScannerStrategyLiveServiceTests
                 enableLiveCalendarSpreadOrdersProvider: () => enableLiveCalendarSpreadOrders,
                 isAccountConnectedProvider: accountId => _connectedAccounts.Contains(accountId),
                 streamThrottleInterval: streamThrottleInterval,
-                liveOrderSubmitterOverride: req => req.ClientOrderId.Value,
+                liveOrderSubmitterOverride: req =>
+                {
+                    onLiveOrderSubmitted?.Invoke(req);
+                    return req.ClientOrderId.Value;
+                },
                 liveOrderCancelerOverride: _ => { });
         }
 
