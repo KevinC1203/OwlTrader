@@ -735,4 +735,203 @@ describe('REQ014_AC08 strategyScriptModal script kind template picker', () => {
     expect(root.querySelector('.owl-scanner-kpi')?.textContent).toContain('+5,500');
     expect(root.querySelector('.owl-scanner-table-host')?.textContent).toContain('-15 (9)');
   });
+
+  it('clears previous symbol detail while loading a newly clicked symbol and avoids flashing loading when refreshing the same symbol', async () => {
+    const simEntry = makeEntry({ id: 'spread-sim', executionMode: 'sim' });
+    const bootstrap = makeBootstrap([simEntry]);
+
+    let resolveSecondDetail: ((res: Response) => void) | null = null;
+    let resolveSameSymbolRefresh: ((res: Response) => void) | null = null;
+    let secondSymbolCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/scanner/bootstrap')) return jsonResponse(bootstrap);
+      if (url.endsWith('/api/scanner/entries/spread-sim/snapshot')) {
+        return jsonResponse(makeSnapshot('spread-sim', 'sim', 'Running'));
+      }
+      if (url.includes('/symbols/TX202701%2F202702/detail')) {
+        return jsonResponse(makeSymbolDetail());
+      }
+      if (url.includes('/symbols/MX001%2F02/detail')) {
+        secondSymbolCalls += 1;
+        if (secondSymbolCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveSecondDetail = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSameSymbolRefresh = resolve;
+        });
+      }
+      return jsonResponse({ detail: `Unexpected URL: ${url}` }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const root = document.createElement('section');
+    document.body.append(root);
+    await renderScannerHub(root, { getAccountId: () => 'FUBON-01', setStatus: vi.fn() });
+    await flushUi();
+
+    // Open first symbol drawer and verify its detail renders
+    const firstRow = root.querySelector<HTMLElement>('.owl-scanner-row[data-symbol="TX202701/202702"]')!;
+    firstRow.click();
+    await flushUi();
+
+    const drawer = root.querySelector<HTMLElement>('.owl-scanner-drawer')!;
+    expect(drawer.textContent).toContain('CL-001');
+    expect(drawer.textContent).toContain('-16');
+
+    // Click second symbol while its fetch is still pending
+    const secondRow = root.querySelector<HTMLElement>('.owl-scanner-row[data-symbol="MX001/02"]')!;
+    secondRow.click();
+    await Promise.resolve();
+
+    // Must show new symbol header + loading state and NEVER bleed old symbol's depth/orders/fills/logs
+    expect(drawer.hidden).toBe(false);
+    expect(drawer.textContent).toContain('MX001/02');
+    expect(drawer.textContent).toContain('載入五檔盤口與委託詳情');
+    expect(drawer.textContent).not.toContain('CL-001');
+    expect(drawer.textContent).not.toContain('FILL-001');
+    expect(drawer.textContent).not.toContain('-16');
+    expect(drawer.textContent).not.toContain('TX202701');
+
+    // Resolve second symbol detail
+    resolveSecondDetail!(
+      jsonResponse({
+        symbol: 'MX001/02',
+        nearLeg: 'MX001',
+        farLeg: 'MX202702',
+        bids: [{ price: -25, size: 7 }],
+        asks: [{ price: -24, size: 9 }],
+        lastPrice: -25,
+        lastQty: 2,
+        position: { netQuantity: -2, avgEntryPrice: -24, realizedPnL: 0, unrealizedPnL: 300 },
+        workingOrders: [],
+        recentFills: [],
+        events: [{ timestampMs: 1_700_000_000_000, level: 'Information', symbol: 'MX001/02', message: 'MX001 詳情完成' }],
+        updatedAtMs: 1_700_000_000_000,
+      } satisfies ScannerSymbolDetailDto),
+    );
+    await flushUi();
+
+    expect(drawer.textContent).toContain('MX001 詳情完成');
+    expect(drawer.textContent).toContain('-25');
+
+    // Same-symbol SSE patch refresh must keep existing detail visible without flashing loading state
+    const es = MockEventSource.instances[0];
+    es.onmessage?.(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          entryId: 'spread-sim',
+          state: 'Running',
+          lastError: null,
+          kpi: makeSnapshot('spread-sim', 'sim', 'Running').kpi,
+          updatedRows: [
+            {
+              symbol: 'MX001/02',
+              bid1: -26,
+              bid1Qty: 11,
+              ask1: -25,
+              ask1Qty: 4,
+              lastPrice: -26,
+              lastQty: 1,
+              signalState: 'Watching',
+              signalReason: '',
+              positionQty: -2,
+              workingOrderCount: 0,
+              unrealizedPnL: 350,
+              customColumns: { spreadWidth: '1.0' },
+              updatedAtMs: 1_700_000_010_000,
+            },
+          ],
+          logs: [],
+          timestampMs: 1_700_000_010_000,
+        }),
+      }),
+    );
+    await Promise.resolve();
+
+    expect(secondSymbolCalls).toBe(2);
+    expect(drawer.textContent).toContain('MX001 詳情完成');
+    expect(drawer.textContent).not.toContain('載入五檔盤口與委託詳情');
+
+    resolveSameSymbolRefresh!(
+      jsonResponse({
+        symbol: 'MX001/02',
+        nearLeg: 'MX001',
+        farLeg: 'MX202702',
+        bids: [{ price: -26, size: 11 }],
+        asks: [{ price: -25, size: 4 }],
+        lastPrice: -26,
+        lastQty: 1,
+        position: { netQuantity: -2, avgEntryPrice: -24, realizedPnL: 0, unrealizedPnL: 350 },
+        workingOrders: [],
+        recentFills: [],
+        events: [{ timestampMs: 1_700_000_010_000, level: 'Information', symbol: 'MX001/02', message: 'MX001 已更新' }],
+        updatedAtMs: 1_700_000_010_000,
+      } satisfies ScannerSymbolDetailDto),
+    );
+    await flushUi();
+    expect(drawer.textContent).toContain('MX001 已更新');
+  });
+
+  it('preserves user column-header sort and viewport scrollTop across repeated snapshot updates and polling fallback', async () => {
+    const simEntry = makeEntry({ id: 'spread-sim', executionMode: 'sim' });
+    const bootstrap = makeBootstrap([simEntry]);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/scanner/bootstrap')) return jsonResponse(bootstrap);
+      if (url.endsWith('/api/scanner/entries/spread-sim/snapshot')) {
+        return jsonResponse(makeSnapshot('spread-sim', 'sim', 'Running'));
+      }
+      if (url.endsWith('/api/scanner/entries/spread-sim/stop') && init?.method === 'POST') {
+        return jsonResponse(makeSnapshot('spread-sim', 'sim', 'Stopped'));
+      }
+      return jsonResponse({ detail: `Unexpected URL: ${url}` }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const root = document.createElement('section');
+    document.body.append(root);
+    await renderScannerHub(root, { getAccountId: () => 'FUBON-01', setStatus: vi.fn() });
+    await flushUi();
+
+    // User sorts by symbol descending via column header click
+    const getSymbolSortBtn = () =>
+      root.querySelector<HTMLButtonElement>('.owl-scanner-sort-btn[data-sort-key="symbol"]')!;
+    getSymbolSortBtn().click(); // asc
+    getSymbolSortBtn().click(); // desc
+
+    const symbolHeaderCell = getSymbolSortBtn().closest('[role="columnheader"]')!;
+    expect(symbolHeaderCell.getAttribute('aria-sort')).toBe('descending');
+
+    // User scrolls table viewport down
+    const viewport = root.querySelector<HTMLElement>('.owl-scanner-vtable__viewport')!;
+    viewport.scrollTop = 560;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(viewport.scrollTop).toBe(560);
+
+    // Trigger a snapshot update via Stop button (calls applySnapshot)
+    const toggleBtn = root.querySelector<HTMLButtonElement>('[data-action="toggle-run"]')!;
+    toggleBtn.click();
+    await flushUi();
+
+    expect(viewport.scrollTop).toBe(560);
+    expect(
+      root.querySelector('.owl-scanner-sort-btn[data-sort-key="symbol"]')?.closest('[role="columnheader"]')?.getAttribute('aria-sort'),
+    ).toBe('descending');
+
+    // Trigger SSE error -> polling fallback tick (fetches /snapshot and applies update once)
+    const es = MockEventSource.instances[0];
+    es.readyState = MockEventSource.CLOSED;
+    es.onerror?.(new Event('error'));
+    await flushUi();
+
+    expect(viewport.scrollTop).toBe(560);
+    expect(
+      root.querySelector('.owl-scanner-sort-btn[data-sort-key="symbol"]')?.closest('[role="columnheader"]')?.getAttribute('aria-sort'),
+    ).toBe('descending');
+  });
 });

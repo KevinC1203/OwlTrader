@@ -784,7 +784,7 @@ export async function renderScannerHub(
     });
   }
 
-  function renderSortOptions(columns: ScannerColumnDto[]): void {
+  function renderSortOptions(columns: ScannerColumnDto[]): boolean {
     const baseOptions: Array<{ value: string; label: string }> = [
       { value: 'priority', label: '排序：優先顯示訊號與持倉' },
       { value: 'symbol', label: '排序：標的代號' },
@@ -798,8 +798,10 @@ export async function renderScannerHub(
     for (const col of columns) {
       baseOptions.push({ value: `custom:${col.key}`, label: `排序：${col.label}` });
     }
+    let sortKeyReset = false;
     if (!baseOptions.some((o) => o.value === sortKey)) {
       sortKey = 'priority';
+      sortKeyReset = true;
     }
     sortSelect.innerHTML = baseOptions
       .map(
@@ -807,6 +809,7 @@ export async function renderScannerHub(
           `<option value="${escapeHtml(o.value)}" ${o.value === sortKey ? 'selected' : ''}>${escapeHtml(o.label)}</option>`,
       )
       .join('');
+    return sortKeyReset;
   }
 
   function renderDrawer(): void {
@@ -960,10 +963,16 @@ export async function renderScannerHub(
     if (!selectedEntryId || disposed) return;
     const entryId = selectedEntryId;
     const seq = ++detailLoadSeq;
+    const symbolChanged = selectedSymbol !== symbol;
     selectedSymbol = symbol;
     detailLoading = true;
     detailError = null;
-    renderDrawer();
+    if (symbolChanged) {
+      selectedDetail = null;
+      renderDrawer();
+    } else if (!selectedDetail) {
+      renderDrawer();
+    }
 
     try {
       const detail = await fetchScannerSymbolDetail(entryId, symbol);
@@ -1006,6 +1015,7 @@ export async function renderScannerHub(
       showBanner(snapshot.lastError, 'error');
     }
 
+    const isFirstMount = !tableHandle;
     if (!tableHandle) {
       tableHandle = mountScannerVirtualTable(tableHostEl, {
         viewportHeightPx: 420,
@@ -1018,11 +1028,15 @@ export async function renderScannerHub(
     }
 
     const columns = snapshot.columns ?? [];
-    renderSortOptions(columns);
+    const sortKeyReset = renderSortOptions(columns);
     tableHandle.setColumns(columns);
-    tableHandle.setFilter(activeFilter);
-    tableHandle.setSearch(searchQuery);
-    tableHandle.setSort(sortKey);
+    if (isFirstMount) {
+      tableHandle.setFilter(activeFilter);
+      tableHandle.setSearch(searchQuery);
+      tableHandle.setSort(sortKey);
+    } else if (sortKeyReset) {
+      tableHandle.setSort(sortKey);
+    }
     tableHandle.setRows(snapshot.rows ?? []);
     if (selectedSymbol) {
       tableHandle.selectSymbol(selectedSymbol);
@@ -1078,11 +1092,6 @@ export async function renderScannerHub(
 
     activeStream = openScannerStream(entryId, {
       onPatch: (patch) => applyStreamPatch(patch),
-      onSnapshot: (snap) => {
-        if (!disposed && selectedEntryId === entryId) {
-          applySnapshot(snap);
-        }
-      },
       onStatusChange: (status) => {
         streamStatus = status;
         const el = headerEl.querySelector<HTMLElement>('[data-role="stream-status"]');
