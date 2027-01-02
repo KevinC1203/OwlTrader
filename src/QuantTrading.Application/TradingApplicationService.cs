@@ -27,6 +27,8 @@ public sealed class TradingApplicationService : ITradingApplicationService
     private CompositeBrokerPositionQuery? _positionQuery;
     private bool _requireAccountIdOnOrders;
     private KernelIngressHolder? _ingressHolder;
+    private readonly object _orderListenerGate = new();
+    private readonly List<Action<OrderEvent>> _orderEventListeners = [];
 
     public IRuntimeLogSink? RuntimeLogs { get; set; }
 
@@ -43,7 +45,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
         _marketDataClient = null;
         _requireAccountIdOnOrders = false;
         _live = LiveRuntime.Create(
-            new Strategies.NoOpLiveStrategy(),
+            new Strategies.NoOpLiveStrategy(DispatchOrderEvent),
             DefaultRiskLimits(),
             [SampleTradeEvent()]);
         return _live.RunAsync(cancellationToken);
@@ -119,7 +121,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
         fubonConnections ??= ResolveFubonConnections(paths);
         var components = MultiBrokerLiveBootstrap.Create(
             livePaths,
-            new Strategies.NoOpLiveStrategy(),
+            new Strategies.NoOpLiveStrategy(DispatchOrderEvent),
             holder.PostExecution,
             holder.PostMarket,
             fubonConnections,
@@ -323,6 +325,89 @@ public sealed class TradingApplicationService : ITradingApplicationService
         return client.SubscribeAsync(accountId, instrumentId, dataType, cancellationToken);
     }
 
+    public Task UnsubscribeMarketDataAsync(
+        AccountId accountId,
+        InstrumentId instrumentId,
+        MarketDataType dataType,
+        CancellationToken cancellationToken)
+    {
+        var client = _marketDataClient;
+        return client is null
+            ? Task.CompletedTask
+            : client.UnsubscribeAsync(accountId, instrumentId, dataType, cancellationToken);
+    }
+
+    public IDisposable AddOrderEventListener(Action<OrderEvent> listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        lock (_orderListenerGate)
+        {
+            _orderEventListeners.Add(listener);
+        }
+
+        return new OrderEventListenerRegistration(() =>
+        {
+            lock (_orderListenerGate)
+            {
+                _orderEventListeners.Remove(listener);
+            }
+        });
+    }
+
+    public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() =>
+        _brokerRegistry is null
+            ? null
+            : AggregateMarketDataPoolHealth(_brokerRegistry.GetMarketDataClients());
+
+    public static MarketDataPoolHealthSnapshot? AggregateMarketDataPoolHealth(IEnumerable<IDataClient> clients)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        List<MarketDataPoolHealthSnapshot>? snapshots = null;
+        foreach (var client in clients)
+        {
+            if (client is IMarketDataPoolHealthProvider provider)
+            {
+                snapshots ??= [];
+                snapshots.Add(provider.GetMarketDataPoolHealth());
+            }
+        }
+
+        if (snapshots is null || snapshots.Count == 0)
+        {
+            return null;
+        }
+
+        if (snapshots.Count == 1)
+        {
+            return snapshots[0];
+        }
+
+        var activeShards = 0;
+        var maxShards = 0;
+        var totalSubscriptions = 0;
+        var capacitySubscriptions = 0;
+        var shards = new List<MarketDataShardHealthSnapshot>();
+        var nextIndex = 0;
+        foreach (var snapshot in snapshots)
+        {
+            activeShards += snapshot.ActiveShards;
+            maxShards += snapshot.MaxShards;
+            totalSubscriptions += snapshot.TotalSubscriptions;
+            capacitySubscriptions += snapshot.CapacitySubscriptions;
+            foreach (var shard in snapshot.Shards)
+            {
+                shards.Add(shard with { ShardIndex = nextIndex++ });
+            }
+        }
+
+        return new MarketDataPoolHealthSnapshot(
+            ActiveShards: activeShards,
+            MaxShards: maxShards,
+            TotalSubscriptions: totalSubscriptions,
+            CapacitySubscriptions: capacitySubscriptions,
+            Shards: shards);
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (_simulation is not null)
@@ -363,6 +448,38 @@ public sealed class TradingApplicationService : ITradingApplicationService
         }
 
         return _ingressHolder.AddMarketDataListener(listener);
+    }
+
+    private void DispatchOrderEvent(OrderEvent orderEvent)
+    {
+        Action<OrderEvent>[] snapshot;
+        lock (_orderListenerGate)
+        {
+            if (_orderEventListeners.Count == 0)
+            {
+                return;
+            }
+
+            snapshot = _orderEventListeners.ToArray();
+        }
+
+        foreach (var listener in snapshot)
+        {
+            try
+            {
+                listener(orderEvent);
+            }
+#pragma warning disable CA1031 // Listener failure must not disrupt TradingKernel order event processing.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
+        }
+    }
+
+    private sealed class OrderEventListenerRegistration(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
     }
 
     private static IReadOnlyDictionary<BrokerClientId, FubonNeoConnectionOptions>? ResolveFubonConnections(
@@ -643,7 +760,7 @@ public sealed class TradingApplicationService : ITradingApplicationService
             mode,
             trades,
             trade,
-            new Strategies.NoOpLiveStrategy(),
+            new Strategies.NoOpLiveStrategy(DispatchOrderEvent),
             DefaultRiskLimits());
         await _simulation.RunAsync(cancellationToken).ConfigureAwait(false);
     }

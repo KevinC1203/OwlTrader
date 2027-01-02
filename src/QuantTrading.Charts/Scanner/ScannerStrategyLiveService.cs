@@ -144,13 +144,18 @@ public sealed class ScannerStrategyLiveService : IDisposable
     private readonly Func<Action<MarketDataEvent>, IDisposable>? _marketDataListenerRegistrar;
     private readonly Func<OrderRequest, string>? _liveOrderSubmitterOverride;
     private readonly Action<string>? _liveOrderCancelerOverride;
+    private readonly Func<InstrumentId, decimal>? _pointValueResolver;
 
     private readonly object _lifecycleGate = new();
+    private readonly object _subscriptionGate = new();
+    private readonly Dictionary<MarketDataSubscriptionKey, int> _subscriptionRefCounts =
+        new(MarketDataSubscriptionKeyComparer.Instance);
     private readonly ConcurrentDictionary<string, RunnerSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, EntryStreamHub> _streamHubs = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _disposeCts = new();
     private IDisposable? _marketListener;
     private ITradingKernel? _marketListenerKernel;
+    private IDisposable? _orderEventListener;
     private bool _disposed;
 
     public ScannerStrategyLiveService(
@@ -166,7 +171,8 @@ public sealed class ScannerStrategyLiveService : IDisposable
         TimeSpan? streamThrottleInterval = null,
         Func<Action<MarketDataEvent>, IDisposable>? marketDataListenerRegistrar = null,
         Func<OrderRequest, string>? liveOrderSubmitterOverride = null,
-        Action<string>? liveOrderCancelerOverride = null)
+        Action<string>? liveOrderCancelerOverride = null,
+        Func<InstrumentId, decimal>? pointValueResolver = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _strategyCatalog = strategyCatalog ?? throw new ArgumentNullException(nameof(strategyCatalog));
@@ -183,6 +189,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
         _marketDataListenerRegistrar = marketDataListenerRegistrar;
         _liveOrderSubmitterOverride = liveOrderSubmitterOverride;
         _liveOrderCancelerOverride = liveOrderCancelerOverride;
+        _pointValueResolver = pointValueResolver;
     }
 
     public static ScannerSubscriptionBudgetDto EstimateSubscriptionBudget(
@@ -353,7 +360,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
         }
     }
 
-    public Task<bool> DeleteEntryAsync(string id, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteEntryAsync(string id, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         cancellationToken.ThrowIfCancellationRequested();
@@ -377,13 +384,18 @@ public sealed class ScannerStrategyLiveService : IDisposable
             _sessions.TryRemove(trimmed, out removedSession);
         }
 
-        removedSession?.Dispose();
+        if (removedSession is not null)
+        {
+            removedSession.Dispose();
+            await ReleaseSessionSubscriptionsAsync(removedSession, cancellationToken).ConfigureAwait(false);
+        }
+
         if (_streamHubs.TryRemove(trimmed, out var hub))
         {
             hub.Dispose();
         }
 
-        return Task.FromResult(deleted);
+        return deleted;
     }
 
     public async Task<ScannerRunnerSnapshotDto> StartEntryAsync(
@@ -476,24 +488,31 @@ public sealed class ScannerStrategyLiveService : IDisposable
                 clock: _clock,
                 logSink: _logSink,
                 liveOrderSubmitter: liveSubmitter,
-                liveOrderCanceler: liveCanceler);
+                liveOrderCanceler: liveCanceler,
+                pointValueResolver: _pointValueResolver);
             runner.Start(universe);
 
             newSession = new RunnerSession(entry, runner, universe, requestedSubs, _clock, ownedLiveClientOrderIds);
             _sessions[entry.Id] = newSession;
-            TryEnsureMarketDataListenerLocked();
+            TryEnsureEventListenersLocked();
         }
 
         previousSession?.Dispose();
 
         try
         {
-            await TrySubscribeMarketDataAsync(entry, universe, cancellationToken).ConfigureAwait(false);
+            await TrySubscribeMarketDataAsync(newSession, universe, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _sessions.TryRemove(KeyValuePair.Create(entry.Id, newSession));
             newSession.Dispose();
+            await ReleaseSessionSubscriptionsAsync(newSession, CancellationToken.None).ConfigureAwait(false);
+            if (previousSession is not null)
+            {
+                await ReleaseSessionSubscriptionsAsync(previousSession, CancellationToken.None).ConfigureAwait(false);
+            }
+
             throw;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or OperationCanceledException)
@@ -502,6 +521,12 @@ public sealed class ScannerStrategyLiveService : IDisposable
             {
                 _sessions.TryRemove(KeyValuePair.Create(entry.Id, newSession));
                 newSession.Dispose();
+                await ReleaseSessionSubscriptionsAsync(newSession, CancellationToken.None).ConfigureAwait(false);
+                if (previousSession is not null)
+                {
+                    await ReleaseSessionSubscriptionsAsync(previousSession, CancellationToken.None).ConfigureAwait(false);
+                }
+
                 throw;
             }
 
@@ -509,6 +534,11 @@ public sealed class ScannerStrategyLiveService : IDisposable
                 RuntimeLogLevel.Warn,
                 "ScannerLive",
                 $"Market data subscription warning for sim scanner '{entry.Id}': {ex.Message}");
+        }
+
+        if (previousSession is not null)
+        {
+            await ReleaseSessionSubscriptionsAsync(previousSession, cancellationToken).ConfigureAwait(false);
         }
 
         newSession.StartTimerIfConfigured(_disposeCts.Token);
@@ -522,7 +552,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
         return newSession.Runner.CaptureSnapshot();
     }
 
-    public Task<ScannerRunnerSnapshotDto> StopEntryAsync(
+    public async Task<ScannerRunnerSnapshotDto> StopEntryAsync(
         string id,
         CancellationToken cancellationToken = default)
     {
@@ -535,12 +565,13 @@ public sealed class ScannerStrategyLiveService : IDisposable
         {
             session.StopTimer();
             session.Runner.Stop();
+            await ReleaseSessionSubscriptionsAsync(session, cancellationToken).ConfigureAwait(false);
             NotifyStreamHub(trimmed);
             _logSink.LogStrategy(
                 RuntimeLogLevel.Info,
                 "ScannerLive",
                 $"Scanner entry '{trimmed}' stopped.");
-            return Task.FromResult(session.Runner.CaptureSnapshot());
+            return session.Runner.CaptureSnapshot();
         }
 
         if (FindStoredEntry(trimmed) is null)
@@ -548,10 +579,10 @@ public sealed class ScannerStrategyLiveService : IDisposable
             throw new KeyNotFoundException($"Scanner strategy entry '{trimmed}' was not found.");
         }
 
-        return Task.FromResult(GetSnapshot(trimmed));
+        return GetSnapshot(trimmed);
     }
 
-    public Task<ScannerRunnerSnapshotDto> FlattenEntryAsync(
+    public async Task<ScannerRunnerSnapshotDto> FlattenEntryAsync(
         string id,
         CancellationToken cancellationToken = default)
     {
@@ -564,12 +595,13 @@ public sealed class ScannerStrategyLiveService : IDisposable
         {
             session.StopTimer();
             session.Runner.TriggerFlatten();
+            await ReleaseSessionSubscriptionsAsync(session, cancellationToken).ConfigureAwait(false);
             NotifyStreamHub(trimmed);
             _logSink.LogStrategy(
                 RuntimeLogLevel.Warn,
                 "ScannerLive",
                 $"Scanner entry '{trimmed}' flattened.");
-            return Task.FromResult(session.Runner.CaptureSnapshot());
+            return session.Runner.CaptureSnapshot();
         }
 
         if (FindStoredEntry(trimmed) is null)
@@ -577,7 +609,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
             throw new KeyNotFoundException($"Scanner strategy entry '{trimmed}' was not found.");
         }
 
-        return Task.FromResult(GetSnapshot(trimmed));
+        return GetSnapshot(trimmed);
     }
 
     public int ActiveOrExposedSessionCount
@@ -974,15 +1006,21 @@ public sealed class ScannerStrategyLiveService : IDisposable
 
         _streamHubs.Clear();
 
-        foreach (var session in _sessions.Values)
+        var remainingSessions = _sessions.Values.ToList();
+        _sessions.Clear();
+
+        foreach (var session in remainingSessions)
         {
             session.Dispose();
         }
 
-        _sessions.Clear();
+        ReleaseAllSubscriptionsOnDispose(remainingSessions);
+
         _marketListener?.Dispose();
         _marketListener = null;
         _marketListenerKernel = null;
+        _orderEventListener?.Dispose();
+        _orderEventListener = null;
         _disposeCts.Dispose();
     }
 
@@ -1117,8 +1155,13 @@ public sealed class ScannerStrategyLiveService : IDisposable
         });
     }
 
-    private void TryEnsureMarketDataListenerLocked()
+    private void TryEnsureEventListenersLocked()
     {
+        if (_trading is not null && _orderEventListener is null)
+        {
+            _orderEventListener = _trading.AddOrderEventListener(OnOrderEvent);
+        }
+
         if (_marketDataListenerRegistrar is not null)
         {
             _marketListener ??= _marketDataListenerRegistrar(OnMarketDataEvent);
@@ -1140,7 +1183,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
     }
 
     private async Task TrySubscribeMarketDataAsync(
-        ScannerStrategyEntry entry,
+        RunnerSession session,
         IReadOnlyList<InstrumentId> universe,
         CancellationToken cancellationToken)
     {
@@ -1149,6 +1192,7 @@ public sealed class ScannerStrategyLiveService : IDisposable
             return;
         }
 
+        var entry = session.Entry;
         var accountIdStr = !string.IsNullOrWhiteSpace(entry.AccountId)
             ? entry.AccountId.Trim()
             : _trading.GetTradingAccounts().FirstOrDefault()?.AccountId.Value;
@@ -1157,19 +1201,204 @@ public sealed class ScannerStrategyLiveService : IDisposable
             return;
         }
 
-        var accountId = new AccountId(accountIdStr);
         foreach (var symbol in universe)
         {
             if (entry.SubscribeBooks)
             {
-                await _trading.SubscribeMarketDataAsync(accountId, symbol, MarketDataType.Quote, cancellationToken)
+                await AcquireSubscriptionAsync(
+                        session,
+                        new MarketDataSubscriptionKey(accountIdStr, symbol, MarketDataType.Quote),
+                        cancellationToken)
                     .ConfigureAwait(false);
             }
 
             if (entry.SubscribeTrades)
             {
-                await _trading.SubscribeMarketDataAsync(accountId, symbol, MarketDataType.Trade, cancellationToken)
+                await AcquireSubscriptionAsync(
+                        session,
+                        new MarketDataSubscriptionKey(accountIdStr, symbol, MarketDataType.Trade),
+                        cancellationToken)
                     .ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task AcquireSubscriptionAsync(
+        RunnerSession session,
+        MarketDataSubscriptionKey key,
+        CancellationToken cancellationToken)
+    {
+        bool shouldSubscribeWire;
+        lock (_subscriptionGate)
+        {
+            if (!session.AddActiveSubscriptionLocked(key))
+            {
+                return;
+            }
+
+            _subscriptionRefCounts.TryGetValue(key, out var prev);
+            _subscriptionRefCounts[key] = prev + 1;
+            shouldSubscribeWire = prev == 0;
+        }
+
+        if (!shouldSubscribeWire)
+        {
+            return;
+        }
+
+        try
+        {
+            await _trading!.SubscribeMarketDataAsync(
+                    new AccountId(key.AccountId),
+                    key.InstrumentId,
+                    key.DataType,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_subscriptionGate)
+            {
+                if (session.RemoveActiveSubscriptionLocked(key)
+                    && _subscriptionRefCounts.TryGetValue(key, out var current))
+                {
+                    if (current <= 1)
+                    {
+                        _subscriptionRefCounts.Remove(key);
+                    }
+                    else
+                    {
+                        _subscriptionRefCounts[key] = current - 1;
+                    }
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private async Task ReleaseSessionSubscriptionsAsync(
+        RunnerSession session,
+        CancellationToken cancellationToken)
+    {
+        List<MarketDataSubscriptionKey> keysToUnsubscribe;
+        lock (_subscriptionGate)
+        {
+            var held = session.TakeActiveSubscriptionsLocked();
+            if (held.Count == 0)
+            {
+                return;
+            }
+
+            keysToUnsubscribe = [];
+            foreach (var key in held)
+            {
+                if (!_subscriptionRefCounts.TryGetValue(key, out var count))
+                {
+                    continue;
+                }
+
+                if (count <= 1)
+                {
+                    _subscriptionRefCounts.Remove(key);
+                    keysToUnsubscribe.Add(key);
+                }
+                else
+                {
+                    _subscriptionRefCounts[key] = count - 1;
+                }
+            }
+        }
+
+        if (_trading is null || !_trading.IsMultiBrokerLiveRuntimeActive || keysToUnsubscribe.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var key in keysToUnsubscribe)
+        {
+            try
+            {
+                await _trading.UnsubscribeMarketDataAsync(
+                        new AccountId(key.AccountId),
+                        key.InstrumentId,
+                        key.DataType,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // Best-effort unsubscribe during stop/delete/dispose must not crash caller.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                _logSink.LogStrategy(
+                    RuntimeLogLevel.Warn,
+                    "ScannerLive",
+                    $"Market data unsubscribe warning for '{key.InstrumentId.Value}' ({key.DataType}): {ex.Message}");
+            }
+        }
+    }
+
+    private void ReleaseAllSubscriptionsOnDispose(IReadOnlyList<RunnerSession> sessions)
+    {
+        List<MarketDataSubscriptionKey> keysToUnsubscribe;
+        lock (_subscriptionGate)
+        {
+            keysToUnsubscribe = [];
+            foreach (var session in sessions)
+            {
+                var held = session.TakeActiveSubscriptionsLocked();
+                foreach (var key in held)
+                {
+                    if (!_subscriptionRefCounts.TryGetValue(key, out var count))
+                    {
+                        continue;
+                    }
+
+                    if (count <= 1)
+                    {
+                        _subscriptionRefCounts.Remove(key);
+                        keysToUnsubscribe.Add(key);
+                    }
+                    else
+                    {
+                        _subscriptionRefCounts[key] = count - 1;
+                    }
+                }
+            }
+
+            if (_subscriptionRefCounts.Count > 0)
+            {
+                foreach (var remaining in _subscriptionRefCounts.Keys)
+                {
+                    keysToUnsubscribe.Add(remaining);
+                }
+
+                _subscriptionRefCounts.Clear();
+            }
+        }
+
+        if (_trading is null || !_trading.IsMultiBrokerLiveRuntimeActive || keysToUnsubscribe.Count == 0)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        foreach (var key in keysToUnsubscribe)
+        {
+            try
+            {
+                _trading.UnsubscribeMarketDataAsync(
+                        new AccountId(key.AccountId),
+                        key.InstrumentId,
+                        key.DataType,
+                        cts.Token)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+#pragma warning disable CA1031 // Best-effort unsubscribe during Dispose must not throw.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
             }
         }
     }
@@ -1438,11 +1667,34 @@ public sealed class ScannerStrategyLiveService : IDisposable
             ? 0
             : (totalSubscriptions + MaxSubscriptionsPerShard - 1) / MaxSubscriptionsPerShard;
 
+    private readonly record struct MarketDataSubscriptionKey(
+        string AccountId,
+        InstrumentId InstrumentId,
+        MarketDataType DataType);
+
+    private sealed class MarketDataSubscriptionKeyComparer : IEqualityComparer<MarketDataSubscriptionKey>
+    {
+        public static MarketDataSubscriptionKeyComparer Instance { get; } = new();
+
+        public bool Equals(MarketDataSubscriptionKey x, MarketDataSubscriptionKey y) =>
+            string.Equals(x.AccountId, y.AccountId, StringComparison.OrdinalIgnoreCase)
+            && x.InstrumentId == y.InstrumentId
+            && x.DataType == y.DataType;
+
+        public int GetHashCode(MarketDataSubscriptionKey obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.AccountId),
+                obj.InstrumentId,
+                obj.DataType);
+    }
+
     private sealed class RunnerSession : IDisposable
     {
         private readonly HashSet<InstrumentId> _symbolSet;
         private readonly IClock _clock;
         private readonly ConcurrentDictionary<string, byte>? _ownedLiveClientOrderIds;
+        private readonly HashSet<MarketDataSubscriptionKey> _activeSubscriptions =
+            new(MarketDataSubscriptionKeyComparer.Instance);
         private readonly object _timerGate = new();
         private CancellationTokenSource? _timerCts;
         private bool _disposed;
@@ -1473,6 +1725,24 @@ public sealed class ScannerStrategyLiveService : IDisposable
         public bool IsLive { get; }
 
         public bool ContainsSymbol(InstrumentId symbol) => _symbolSet.Contains(symbol);
+
+        public bool AddActiveSubscriptionLocked(MarketDataSubscriptionKey key) =>
+            _activeSubscriptions.Add(key);
+
+        public bool RemoveActiveSubscriptionLocked(MarketDataSubscriptionKey key) =>
+            _activeSubscriptions.Remove(key);
+
+        public List<MarketDataSubscriptionKey> TakeActiveSubscriptionsLocked()
+        {
+            if (_activeSubscriptions.Count == 0)
+            {
+                return [];
+            }
+
+            var copy = _activeSubscriptions.ToList();
+            _activeSubscriptions.Clear();
+            return copy;
+        }
 
         public bool OwnsLiveOrder(Order order)
         {

@@ -378,6 +378,242 @@ public sealed class ScannerStrategyLiveServiceTests
         Assert.Equal([new InstrumentId("TXF202607/202608")], universe);
     }
 
+    [Fact]
+    public async Task REQ014_AC07_TradingApplicationService_OrderEventFanout_ReachesScannerStrategyLiveService()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"owl-scanner-ordfanout-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var trading = new QuantTrading.Application.TradingApplicationService();
+        try
+        {
+            await trading.StartMultiBrokerDemoAsync(CancellationToken.None);
+
+            var store = ScannerStrategyStore.ForDirectory(tempDir);
+            var catalog = new StrategyCatalog();
+            catalog.Refresh();
+            using var service = new ScannerStrategyLiveService(
+                store: store,
+                strategyCatalog: catalog,
+                trading: trading,
+                enableLiveCalendarSpreadOrdersProvider: () => true,
+                isAccountConnectedProvider: _ => true);
+
+            const string symbol = "TX-202701/202702";
+            var entry = await service.SaveEntryAsync(
+                new ScannerStrategyEntry
+                {
+                    Id = "live-fanout-1",
+                    DisplayName = "Live Order Fanout Test",
+                    StrategyId = "calendar-spread-scanner",
+                    ExecutionMode = "live",
+                    AccountId = "demo-a",
+                    UniverseSource = "custom-list",
+                    UniverseFilter = new ScannerUniverseFilterDto
+                    {
+                        ExplicitSymbols = [symbol],
+                        SpreadsOnly = true,
+                    },
+                    TimerIntervalMs = 0,
+                },
+                CancellationToken.None);
+
+            await service.StartEntryAsync(entry.Id, CancellationToken.None);
+
+            // Submit a real order through TradingApplicationService -> TradingKernel -> NoOpLiveStrategy -> OrderEvent listener
+            var clientOrderId = new ClientOrderId("SCFANOUT001");
+            await trading.SubmitManualOrderAsync(
+                new OrderRequest
+                {
+                    InstrumentId = new InstrumentId(symbol),
+                    Side = OrderSide.Buy,
+                    OrderType = OrderType.Limit,
+                    Quantity = new Quantity(1m),
+                    LimitPrice = new Price(-10m),
+                    TimeInForce = TimeInForce.ImmediateOrCancel,
+                    StrategyId = new StrategyId("calendar-spread-scanner"),
+                    AccountId = new AccountId("demo-a"),
+                    ClientOrderId = clientOrderId,
+                    SecondLeg = new OrderSpreadLeg(new InstrumentId("TX-202702"), OrderSide.Sell),
+                },
+                CancellationToken.None);
+
+            var detail = service.GetSymbolDetail(entry.Id, symbol);
+            Assert.NotNull(detail);
+            Assert.Contains(detail!.Events, e => e.Message.Contains(clientOrderId.Value, StringComparison.Ordinal));
+        }
+        finally
+        {
+            await trading.StopAsync(CancellationToken.None);
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task REQ014_AC09_RefCountedMarketDataSubscriptions_UnsubscribesOnStopDeleteDispose_AndPreservesSharedSymbols()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"owl-scanner-unsub-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var fakeTrading = new RecordingMarketDataTradingService("ACC-01");
+            var store = ScannerStrategyStore.ForDirectory(tempDir);
+            var catalog = new StrategyCatalog();
+            catalog.Refresh();
+
+            var txSpread = new InstrumentId("TX-202701/202702");
+            var mxSpread = new InstrumentId("MX-202701/202702");
+            var tmxSpread = new InstrumentId("TMX-202701/202702");
+
+            using (var service = new ScannerStrategyLiveService(
+                store: store,
+                strategyCatalog: catalog,
+                trading: fakeTrading,
+                enableLiveCalendarSpreadOrdersProvider: () => false))
+            {
+                var entryA = await service.SaveEntryAsync(
+                    new ScannerStrategyEntry
+                    {
+                        Id = "scanner-a",
+                        StrategyId = "calendar-spread-scanner",
+                        ExecutionMode = "sim",
+                        AccountId = "ACC-01",
+                        UniverseSource = "custom-list",
+                        UniverseFilter = new ScannerUniverseFilterDto
+                        {
+                            ExplicitSymbols = [txSpread.Value, mxSpread.Value],
+                            SpreadsOnly = true,
+                        },
+                        SubscribeBooks = true,
+                        SubscribeTrades = true,
+                        TimerIntervalMs = 0,
+                    },
+                    CancellationToken.None);
+
+                var entryB = await service.SaveEntryAsync(
+                    new ScannerStrategyEntry
+                    {
+                        Id = "scanner-b",
+                        StrategyId = "calendar-spread-scanner",
+                        ExecutionMode = "sim",
+                        AccountId = "ACC-01",
+                        UniverseSource = "custom-list",
+                        UniverseFilter = new ScannerUniverseFilterDto
+                        {
+                            ExplicitSymbols = [txSpread.Value],
+                            SpreadsOnly = true,
+                        },
+                        SubscribeBooks = true,
+                        SubscribeTrades = true,
+                        TimerIntervalMs = 0,
+                    },
+                    CancellationToken.None);
+
+                await service.StartEntryAsync(entryA.Id, CancellationToken.None);
+                Assert.Equal(4, fakeTrading.Subscribes.Count);
+
+                // Starting B sharing TX must NOT duplicate wire subscriptions (refcount 1 -> 2)
+                await service.StartEntryAsync(entryB.Id, CancellationToken.None);
+                Assert.Equal(4, fakeTrading.Subscribes.Count);
+
+                // Stopping A unsubscribes MX (refcount 1 -> 0) but preserves TX (refcount 2 -> 1)
+                await service.StopEntryAsync(entryA.Id, CancellationToken.None);
+                Assert.Equal(2, fakeTrading.Unsubscribes.Count);
+                Assert.All(fakeTrading.Unsubscribes, u => Assert.Equal(mxSpread, u.InstrumentId));
+                Assert.DoesNotContain(fakeTrading.Unsubscribes, u => u.InstrumentId == txSpread);
+
+                // Deleting B drops TX refcount 1 -> 0 and unsubscribes TX Quote + Trade
+                await service.DeleteEntryAsync(entryB.Id, CancellationToken.None);
+                Assert.Equal(4, fakeTrading.Unsubscribes.Count);
+                Assert.Contains(fakeTrading.Unsubscribes, u => u.InstrumentId == txSpread && u.DataType == MarketDataType.Quote);
+                Assert.Contains(fakeTrading.Unsubscribes, u => u.InstrumentId == txSpread && u.DataType == MarketDataType.Trade);
+
+                // Starting C then disposing service unsubscribes TMX on Dispose
+                var entryC = await service.SaveEntryAsync(
+                    new ScannerStrategyEntry
+                    {
+                        Id = "scanner-c",
+                        StrategyId = "calendar-spread-scanner",
+                        ExecutionMode = "sim",
+                        AccountId = "ACC-01",
+                        UniverseSource = "custom-list",
+                        UniverseFilter = new ScannerUniverseFilterDto
+                        {
+                            ExplicitSymbols = [tmxSpread.Value],
+                            SpreadsOnly = true,
+                        },
+                        SubscribeBooks = true,
+                        SubscribeTrades = true,
+                        TimerIntervalMs = 0,
+                    },
+                    CancellationToken.None);
+                await service.StartEntryAsync(entryC.Id, CancellationToken.None);
+                Assert.DoesNotContain(fakeTrading.Unsubscribes, u => u.InstrumentId == tmxSpread);
+            }
+
+            Assert.Contains(fakeTrading.Unsubscribes, u => u.InstrumentId == tmxSpread && u.DataType == MarketDataType.Quote);
+            Assert.Contains(fakeTrading.Unsubscribes, u => u.InstrumentId == tmxSpread && u.DataType == MarketDataType.Trade);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public void REQ014_AC09_LivePoolHealth_AggregatesDataClientProvidersAndMapsToScannerDto()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var providerA = new StubPoolHealthDataClient(
+            new MarketDataPoolHealthSnapshot(
+                ActiveShards: 1,
+                MaxShards: 7,
+                TotalSubscriptions: 200,
+                CapacitySubscriptions: 2100,
+                Shards: [new MarketDataShardHealthSnapshot(0, "Connected", 200, 300, now, 0)]));
+        var providerB = new StubPoolHealthDataClient(
+            new MarketDataPoolHealthSnapshot(
+                ActiveShards: 1,
+                MaxShards: 7,
+                TotalSubscriptions: 120,
+                CapacitySubscriptions: 2100,
+                Shards: [new MarketDataShardHealthSnapshot(0, "Reconnecting", 120, 300, now, 3)]));
+
+        var single = QuantTrading.Application.TradingApplicationService.AggregateMarketDataPoolHealth([providerA]);
+        Assert.NotNull(single);
+        Assert.Equal(1, single!.ActiveShards);
+        Assert.Equal(200, single.TotalSubscriptions);
+
+        var combined = QuantTrading.Application.TradingApplicationService.AggregateMarketDataPoolHealth([providerA, providerB]);
+        Assert.NotNull(combined);
+        var mapped = ChartHostFactory.MapMarketDataPoolHealth(combined!);
+        Assert.Equal(2, mapped.ActiveShards);
+        Assert.Equal(320, mapped.TotalSubscriptions);
+        Assert.Equal(2, mapped.Shards.Count);
+        Assert.Equal(0, mapped.Shards[0].ShardIndex);
+        Assert.Equal("Connected", mapped.Shards[0].State);
+        Assert.Equal(1, mapped.Shards[1].ShardIndex);
+        Assert.Equal("Reconnecting", mapped.Shards[1].State);
+        Assert.Equal(3, mapped.Shards[1].ReconnectCount);
+    }
+
     private static OrderEvent BuildFilledOrderEvent(
         string clientOrderId,
         string orderId,
@@ -532,5 +768,120 @@ public sealed class ScannerStrategyLiveServiceTests
             {
             }
         }
+    }
+
+    private sealed class RecordingMarketDataTradingService(string accountId) : ITradingApplicationService
+    {
+        public List<(AccountId AccountId, InstrumentId InstrumentId, MarketDataType DataType)> Subscribes { get; } = [];
+
+        public List<(AccountId AccountId, InstrumentId InstrumentId, MarketDataType DataType)> Unsubscribes { get; } = [];
+
+        public bool IsRuntimeActive => true;
+
+        public bool IsMultiBrokerLiveRuntimeActive => true;
+
+        public ITradingKernel? TryGetActiveKernel() => null;
+
+        public Task StartSimulationAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartLiveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartMultiBrokerDemoAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartMultiBrokerAsync(MultiBrokerApplicationPaths paths, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartFubonNeoLiveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<bool> ReconcileBrokerPositionsAsync(AccountId accountId, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<BrokerMarginSnapshot?> GetBrokerMarginSnapshotAsync(AccountId accountId, CancellationToken cancellationToken) =>
+            Task.FromResult<BrokerMarginSnapshot?>(null);
+
+        public Task SubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken)
+        {
+            Subscribes.Add((accountId, instrumentId, dataType));
+            return Task.CompletedTask;
+        }
+
+        public Task UnsubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken)
+        {
+            Unsubscribes.Add((accountId, instrumentId, dataType));
+            return Task.CompletedTask;
+        }
+
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(request.ClientOrderId.Value));
+
+        public Task<ManualTradingResult> CancelManualOrderAsync(OrderId orderId, AccountId accountId, CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+
+        public Task<ManualTradingResult> ModifyManualOrderAsync(OrderId orderId, AccountId accountId, OrderModification modification, CancellationToken cancellationToken) =>
+            Task.FromResult(ManualTradingResult.Accept(orderId.Value));
+
+        public Task<BrokerTradingSyncResult> SyncBrokerTradingStateAsync(AccountId accountId, CancellationToken cancellationToken) =>
+            Task.FromResult(new BrokerTradingSyncResult(true));
+
+        public IReadOnlyList<Fill> GetRecordedFills(AccountId accountId) => [];
+
+        public IReadOnlyList<TradingAccountBinding> GetTradingAccounts() =>
+        [
+            new TradingAccountBinding
+            {
+                AccountId = new AccountId(accountId),
+                ExecutionClientId = new BrokerClientId("test-broker"),
+                DataClientId = new BrokerClientId("test-broker"),
+                DisplayName = "Test Account",
+            },
+        ];
+
+        public IReadOnlyList<Position> GetPositions(AccountId accountId) => [];
+
+        public AccountSnapshot? GetAccountSnapshot(AccountId accountId) => null;
+
+        public IReadOnlyList<Order> GetOpenOrders(AccountId accountId) => [];
+
+        public IReadOnlyList<Order> GetOrdersWithFills(AccountId accountId) => [];
+
+        public Task<IReadOnlyList<BrokerWorkingOrderSnapshot>> QueryBrokerWorkingOrdersAsync(AccountId accountId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<BrokerWorkingOrderSnapshot>>([]);
+
+        public Task<IReadOnlyList<Fill>> QueryBrokerRecentFillsAsync(AccountId accountId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Fill>>([]);
+
+        private sealed class NoOpDisposable : IDisposable
+        {
+            public static NoOpDisposable Instance { get; } = new();
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private sealed class StubPoolHealthDataClient(MarketDataPoolHealthSnapshot snapshot) : IDataClient, IMarketDataPoolHealthProvider
+    {
+        public Task ConnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DisconnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task SubscribeAsync(InstrumentId instrumentId, MarketDataType dataType, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task UnsubscribeAsync(InstrumentId instrumentId, MarketDataType dataType, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public MarketDataPoolHealthSnapshot GetMarketDataPoolHealth() => snapshot;
     }
 }

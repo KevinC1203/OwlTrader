@@ -287,6 +287,104 @@ public sealed class FubonNeoWebSocketPoolTests
     }
 
     [Fact]
+    public async Task REQ014_AC04_MarketDataClient_CalendarSpread_SubscribesUniqueTaifexSpreadSymbolsAndNormalizesInboundToCanonical()
+    {
+        var instrumentsPath = Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "config", "instruments.taifex.json"));
+        var specs = QuantTrading.TradingCalendar.TaifexInstrumentSpecificationSource.LoadFromFile(instrumentsPath);
+
+        var txSpread1 = new InstrumentId("TX-202701/202702");
+        var txSpread2 = new InstrumentId("TX-202701/202703");
+        var mxSpread = new InstrumentId("MX-202701/202702");
+
+        Assert.Equal("TXFA7/B7", FubonInstrumentSymbols.ResolveMarketDataSymbol(specs, txSpread1));
+        Assert.Equal("TXFA7/C7", FubonInstrumentSymbols.ResolveMarketDataSymbol(specs, txSpread2));
+        Assert.Equal("MXFA7/B7", FubonInstrumentSymbols.ResolveMarketDataSymbol(specs, mxSpread));
+
+        var factory = new FakeWsClientFactory();
+        var ingressEvents = new List<MarketDataEvent>();
+        await using var client = new FubonNeoMarketDataClient(
+            factory.Create,
+            evt => ingressEvents.Add(evt),
+            clock: () => new UtcNanoseconds(1_700_000_000_000_000_000L),
+            specifications: specs);
+
+        await client.ConnectAsync(CancellationToken.None);
+        await client.SubscribeAsync(txSpread1, MarketDataType.Quote, CancellationToken.None);
+        await client.SubscribeAsync(txSpread1, MarketDataType.Trade, CancellationToken.None);
+        await client.SubscribeAsync(txSpread2, MarketDataType.Quote, CancellationToken.None);
+        await client.SubscribeAsync(mxSpread, MarketDataType.Quote, CancellationToken.None);
+
+        var wireSubs = factory.Clients[0].SubscribeHistory.ToArray();
+        Assert.Contains(wireSubs, s => s.Symbol == "TXFA7/B7" && s.Type == MarketDataType.Quote);
+        Assert.Contains(wireSubs, s => s.Symbol == "TXFA7/B7" && s.Type == MarketDataType.Trade);
+        Assert.Contains(wireSubs, s => s.Symbol == "TXFA7/C7" && s.Type == MarketDataType.Quote);
+        Assert.Contains(wireSubs, s => s.Symbol == "MXFA7/B7" && s.Type == MarketDataType.Quote);
+        Assert.DoesNotContain(wireSubs, s => s.Symbol == "TXF");
+
+        var providerHealth = ((QuantTrading.Abstractions.IMarketDataPoolHealthProvider)client).GetMarketDataPoolHealth();
+        Assert.Equal(1, providerHealth.ActiveShards);
+        Assert.Equal(4, providerHealth.TotalSubscriptions);
+
+        const string txBooksJson = """
+            {
+              "data": {
+                "symbol": "TXFA7/B7",
+                "bids": [ { "price": -15, "size": 6 } ],
+                "asks": [ { "price": -14, "size": 4 } ]
+              }
+            }
+            """;
+        const string txTradesJson = """
+            {
+              "data": {
+                "symbol": "TXFA7/B7",
+                "serial": 101,
+                "trades": [ { "price": -14, "size": 2 } ]
+              }
+            }
+            """;
+        const string mxBooksJson = """
+            {
+              "data": {
+                "symbol": "MXFA7/B7",
+                "bids": [ { "price": -8, "size": 3 } ],
+                "asks": [ { "price": -7, "size": 5 } ]
+              }
+            }
+            """;
+
+        factory.Clients[0].EmitMessage(txBooksJson);
+        factory.Clients[0].EmitMessage(txTradesJson);
+        factory.Clients[0].EmitMessage(mxBooksJson);
+
+        Assert.Equal(3, ingressEvents.Count);
+        var txQuote = Assert.IsType<QuoteMarketDataEvent>(ingressEvents[0]);
+        Assert.Equal(txSpread1, txQuote.Quote.InstrumentId);
+        Assert.Equal(-15m, txQuote.Quote.BidPrice.Value);
+
+        var txTrade = Assert.IsType<TradeMarketDataEvent>(ingressEvents[1]);
+        Assert.Equal(txSpread1, txTrade.Trade.InstrumentId);
+        Assert.Equal(-14m, txTrade.Trade.Price.Value);
+
+        var mxQuote = Assert.IsType<QuoteMarketDataEvent>(ingressEvents[2]);
+        Assert.Equal(mxSpread, mxQuote.Quote.InstrumentId);
+
+        // Unsubscribing Trade keeps Quote canonical mapping active
+        await client.UnsubscribeAsync(txSpread1, MarketDataType.Trade, CancellationToken.None);
+        ingressEvents.Clear();
+        factory.Clients[0].EmitMessage(txBooksJson);
+        Assert.Equal(txSpread1, Assert.IsType<QuoteMarketDataEvent>(Assert.Single(ingressEvents)).Quote.InstrumentId);
+
+        // Unsubscribing Quote removes the wire subscription and canonical mapping
+        await client.UnsubscribeAsync(txSpread1, MarketDataType.Quote, CancellationToken.None);
+        Assert.Contains(factory.Clients[0].UnsubscribeHistory, u => u.Symbol == "TXFA7/B7" && u.Type == MarketDataType.Quote);
+        ingressEvents.Clear();
+        factory.Clients[0].EmitMessage(txBooksJson);
+        Assert.Equal(new InstrumentId("TXFA7/B7"), Assert.IsType<QuoteMarketDataEvent>(Assert.Single(ingressEvents)).Quote.InstrumentId);
+    }
+
+    [Fact]
     public async Task REQ014_AC04_Pool_DisconnectCallbackReturnsImmediately_ReconnectRunsOffCallbackThread()
     {
         var factory = new FakeWsClientFactory();

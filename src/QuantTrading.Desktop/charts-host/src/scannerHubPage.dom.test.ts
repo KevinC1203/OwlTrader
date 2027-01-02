@@ -7,7 +7,7 @@ import type {
   ScannerSubscriptionBudgetDto,
   ScannerSymbolDetailDto,
 } from './scannerApi';
-import { renderScannerHub, teardownScannerHub } from './scannerHubPage';
+import { renderScannerHub, resolveWsShardStatusLabel, teardownScannerHub } from './scannerHubPage';
 import { openScannerUniverseModal } from './scannerUniverseModal';
 import { mountStrategyScriptModal } from './strategyScriptModal';
 
@@ -933,5 +933,115 @@ describe('REQ014_AC08 strategyScriptModal script kind template picker', () => {
     expect(
       root.querySelector('.owl-scanner-sort-btn[data-sort-key="symbol"]')?.closest('[role="columnheader"]')?.getAttribute('aria-sort'),
     ).toBe('descending');
+  });
+
+  it('derives KPI WS shard status label accurately from pool.shards states and defaults create-modal feePerLotTwd to 50', async () => {
+    expect(
+      resolveWsShardStatusLabel({
+        activeShards: 0,
+        maxShards: 7,
+        totalSubscriptions: 0,
+        capacitySubscriptions: 2100,
+        shards: [],
+      }),
+    ).toBe('待機');
+
+    expect(
+      resolveWsShardStatusLabel({
+        activeShards: 2,
+        maxShards: 7,
+        totalSubscriptions: 400,
+        capacitySubscriptions: 2100,
+        shards: [
+          { shardIndex: 0, state: 'Simulated', subscriptionCount: 300, maxSubscriptions: 300, reconnectCount: 0 },
+          { shardIndex: 1, state: 'Simulated', subscriptionCount: 100, maxSubscriptions: 300, reconnectCount: 0 },
+        ],
+      }),
+    ).toBe('模擬');
+
+    expect(
+      resolveWsShardStatusLabel({
+        activeShards: 2,
+        maxShards: 7,
+        totalSubscriptions: 400,
+        capacitySubscriptions: 2100,
+        shards: [
+          { shardIndex: 0, state: 'Connected', subscriptionCount: 300, maxSubscriptions: 300, reconnectCount: 0 },
+          { shardIndex: 1, state: 'Connected', subscriptionCount: 100, maxSubscriptions: 300, reconnectCount: 0 },
+        ],
+      }),
+    ).toBe('正常');
+
+    expect(
+      resolveWsShardStatusLabel({
+        activeShards: 2,
+        maxShards: 7,
+        totalSubscriptions: 400,
+        capacitySubscriptions: 2100,
+        shards: [
+          { shardIndex: 0, state: 'Connected', subscriptionCount: 300, maxSubscriptions: 300, reconnectCount: 0 },
+          { shardIndex: 1, state: 'Reconnecting', subscriptionCount: 100, maxSubscriptions: 300, reconnectCount: 1 },
+        ],
+      }),
+    ).toBe('降級');
+
+    expect(
+      resolveWsShardStatusLabel({
+        activeShards: 2,
+        maxShards: 7,
+        totalSubscriptions: 400,
+        capacitySubscriptions: 2100,
+        shards: [
+          { shardIndex: 0, state: 'Connected', subscriptionCount: 300, maxSubscriptions: 300, reconnectCount: 0 },
+          { shardIndex: 1, state: 'Faulted', subscriptionCount: 100, maxSubscriptions: 300, reconnectCount: 5 },
+        ],
+      }),
+    ).toBe('異常');
+
+    // Verify KPI displays '模擬' for simulated shards and create modal submits feePerLotTwd: 50
+    const simEntry = makeEntry({ id: 'spread-sim', executionMode: 'sim' });
+    const bootstrap = makeBootstrap([simEntry]);
+    bootstrap.poolHealth = {
+      activeShards: 1,
+      maxShards: 7,
+      totalSubscriptions: 120,
+      capacitySubscriptions: 2100,
+      shards: [
+        { shardIndex: 0, state: 'Simulated', subscriptionCount: 120, maxSubscriptions: 300, reconnectCount: 0 },
+      ],
+    };
+
+    let createdPayload: Partial<ScannerStrategyEntry> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/scanner/bootstrap')) return jsonResponse(bootstrap);
+      if (url.endsWith('/api/scanner/entries/spread-sim/snapshot')) {
+        return jsonResponse(makeSnapshot('spread-sim', 'sim', 'Running'));
+      }
+      if (url.endsWith('/api/scanner/entries') && init?.method === 'POST') {
+        createdPayload = JSON.parse(String(init.body)) as Partial<ScannerStrategyEntry>;
+        return jsonResponse(makeEntry({ id: 'created-50', ...createdPayload }));
+      }
+      if (url.endsWith('/api/scanner/entries/created-50/snapshot')) {
+        return jsonResponse(makeSnapshot('created-50', 'sim', 'Stopped'));
+      }
+      return jsonResponse({ detail: `Unexpected URL: ${url}` }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const root = document.createElement('section');
+    document.body.append(root);
+    await renderScannerHub(root, { getAccountId: () => 'FUBON-01', setStatus: vi.fn() });
+    await flushUi();
+
+    expect(root.querySelector('[data-role="kpi"]')?.textContent).toContain('1/7 模擬 (120/2100)');
+
+    root.querySelector<HTMLButtonElement>('[data-action="add-strategy"]')?.click();
+    await flushUi();
+    document.querySelector<HTMLButtonElement>('.owl-scanner-create-modal [data-create]')?.click();
+    await flushUi();
+
+    expect(createdPayload).not.toBeNull();
+    expect(createdPayload!.feePerLotTwd).toBe(50);
   });
 });

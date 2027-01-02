@@ -33,6 +33,32 @@ public static class ChartHostFactory
                 .ToList());
     }
 
+    public static ScannerWsPoolHealthDto MapMarketDataPoolHealth(MarketDataPoolHealthSnapshot health)
+    {
+        ArgumentNullException.ThrowIfNull(health);
+        return new ScannerWsPoolHealthDto(
+            ActiveShards: health.ActiveShards,
+            MaxShards: health.MaxShards,
+            TotalSubscriptions: health.TotalSubscriptions,
+            CapacitySubscriptions: health.CapacitySubscriptions,
+            Shards: health.Shards
+                .Select(static s => new ScannerWsShardHealthDto(
+                    s.ShardIndex,
+                    s.State,
+                    s.SubscriptionCount,
+                    s.MaxSubscriptions,
+                    s.LastMessageUtc,
+                    s.ReconnectCount))
+                .ToList());
+    }
+
+    public static Func<QuantTrading.Domain.InstrumentId, decimal> CreateScannerPointValueResolver(
+        TaifexMarketDataSpecLookup specLookup)
+    {
+        ArgumentNullException.ThrowIfNull(specLookup);
+        return instrumentId => specLookup.TryGetMultiplierForInstrument(instrumentId) ?? 0m;
+    }
+
     public static IReadOnlyList<string> FilterScannerCatalogSymbols(IEnumerable<LocalCatalogInstrument> instruments)
     {
         ArgumentNullException.ThrowIfNull(instruments);
@@ -63,6 +89,7 @@ public static class ChartHostFactory
         Func<ScannerWsPoolHealthDto?>? wsPoolHealthProvider = null,
         bool enableLiveCalendarSpreadOrders = false)
     {
+        ArgumentNullException.ThrowIfNull(trading);
         ArgumentNullException.ThrowIfNull(fileDialog);
         var layout = new DesktopConfigLayout(configRootDirectory ?? DesktopConfigLayout.DefaultRootDirectory(), repoRoot);
         var settings = new DesktopSettingsService(layout);
@@ -116,12 +143,20 @@ public static class ChartHostFactory
         var strategyCatalog = new StrategyCatalog(new RoslynStrategyLoader(strategiesDirectory));
         strategyCatalog.Refresh();
         var scannerStore = ScannerStrategyStore.ForDirectory(layout.RootDirectory);
+        var resolvedInstrumentsPath = settings.ResolveInstrumentsPath()
+            ?? Path.Combine(repoRoot, "docs", "config", "instruments.taifex.json");
+        var scannerSpecLookup = TaifexMarketDataSpecLookup.Load(resolvedInstrumentsPath);
+        Func<ScannerWsPoolHealthDto?> effectivePoolHealthProvider = wsPoolHealthProvider ?? (() =>
+        {
+            var snapshot = trading.TryGetMarketDataPoolHealth();
+            return snapshot is null ? null : MapMarketDataPoolHealth(snapshot);
+        });
         var scannerLive = new ScannerStrategyLiveService(
             store: scannerStore,
             strategyCatalog: strategyCatalog,
             trading: trading,
             catalogSymbolProvider: () => FilterScannerCatalogSymbols(marketData.LocalCatalog.List()),
-            wsPoolHealthProvider: wsPoolHealthProvider,
+            wsPoolHealthProvider: effectivePoolHealthProvider,
             enableLiveCalendarSpreadOrdersProvider: () => enableLiveCalendarSpreadOrders,
             isAccountConnectedProvider: accountId =>
             {
@@ -133,7 +168,8 @@ public static class ChartHostFactory
                 var clientId = trading.TryGetExecutionClientId(new QuantTrading.Domain.AccountId(accountId))?.Value;
                 return !string.IsNullOrWhiteSpace(clientId) && brokerProfiles.IsClientConnected(clientId);
             },
-            logSink: runtimeLogs);
+            logSink: runtimeLogs,
+            pointValueResolver: CreateScannerPointValueResolver(scannerSpecLookup));
         _ = riskAlerts.AddKillSwitchListener(reason => scannerLive.OnGlobalKillSwitchTriggered(reason));
         var desktop = new DesktopHostServices
         {
@@ -154,7 +190,7 @@ public static class ChartHostFactory
             trading,
             repoRoot,
             chartsDistDirectory,
-            settings.ResolveInstrumentsPath(),
+            resolvedInstrumentsPath,
             layout.CatalogPath,
             desktop,
             marketDepth);

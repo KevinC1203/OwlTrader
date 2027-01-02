@@ -211,7 +211,8 @@ public static class FubonNeoBooksMessageParser
         IInstrumentSpecificationSource? specifications)
     {
         _ = specifications;
-        if (data.TryGetProperty("expiryDate", out var expiryEl))
+        if (!brokerSymbol.Contains('/', StringComparison.Ordinal)
+            && data.TryGetProperty("expiryDate", out var expiryEl))
         {
             var expiry = expiryEl.GetString();
             if (!string.IsNullOrWhiteSpace(expiry))

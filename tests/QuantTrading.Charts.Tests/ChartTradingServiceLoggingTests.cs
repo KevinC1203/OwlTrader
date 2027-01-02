@@ -155,6 +155,16 @@ public sealed class ChartTradingServiceLoggingTests
             MarketDataType dataType,
             CancellationToken cancellationToken) => throw new NotImplementedException();
 
+        public Task UnsubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
+
         public Task StopAsync(CancellationToken cancellationToken) => throw new NotImplementedException();
     }
 
@@ -242,6 +252,25 @@ public sealed class ChartTradingServiceLoggingTests
             MarketDataType dataType,
             CancellationToken cancellationToken) => throw new NotImplementedException();
 
+        public Task UnsubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
+
         public Task StopAsync(CancellationToken cancellationToken) => throw new NotImplementedException();
+    }
+
+    private sealed class NoOpDisposable : IDisposable
+    {
+        public static NoOpDisposable Instance { get; } = new();
+
+        public void Dispose()
+        {
+        }
     }
 }

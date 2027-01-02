@@ -1031,4 +1031,201 @@ public sealed class ScannerSimulatedMatcherTests
             }
         }
     }
+
+    [Fact]
+    public void REQ014_AC05_MultiProductScanner_UsesPerProductPointValue_InBothSimAndLiveAccounting()
+    {
+        var instrumentsPath = Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "config", "instruments.taifex.json"));
+        var specLookup = QuantTrading.TradingCalendar.TaifexMarketDataSpecLookup.Load(instrumentsPath);
+        var pointValueResolver = ChartHostFactory.CreateScannerPointValueResolver(specLookup);
+
+        var txSpread = new InstrumentId("TX-202701/202702");
+        var mxSpread = new InstrumentId("MX-202701/202702");
+        var tmxSpread = new InstrumentId("TMX-202701/202702");
+        var customSpread = new InstrumentId("CUSTOM-202701/202702");
+
+        Assert.Equal(200m, pointValueResolver(txSpread));
+        Assert.Equal(50m, pointValueResolver(mxSpread));
+        Assert.Equal(10m, pointValueResolver(tmxSpread));
+        Assert.Equal(0m, pointValueResolver(customSpread));
+
+        // 1. Simulated mode: +1 TX (+200 TWD/pt) and +1 MX (+50 TWD/pt) both move +1 pt -> +250 TWD gross (not +400 TWD)
+        var simEntry = new ScannerStrategyEntry
+        {
+            Id = "multi-prod-sim",
+            StrategyId = "multi-prod-test",
+            ExecutionMode = "sim",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 0m,
+        };
+        var simStrategy = new BuyOnceThenCloseOnTargetScannerStrategy();
+        using var simRunner = new ScannerStrategyRunner(
+            simEntry,
+            simStrategy,
+            pointValueResolver: pointValueResolver);
+        simRunner.Start([txSpread, mxSpread]);
+
+        // Enter long 1 lot each at ask = -10
+        simRunner.OnQuote(CreateQuote(txSpread, bid: -11m, ask: -10m, bidSize: 5m, askSize: 5m));
+        simRunner.OnQuote(CreateQuote(mxSpread, bid: -11m, ask: -10m, bidSize: 5m, askSize: 5m));
+
+        // Move bid up +1 pt to -9 -> TX unrealized = +200m, MX unrealized = +50m, total = +250m
+        simRunner.OnQuote(CreateQuote(txSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+        simRunner.OnQuote(CreateQuote(mxSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+
+        var simMidSnap = simRunner.CaptureSnapshot();
+        Assert.Equal(250m, simMidSnap.Kpi.UnrealizedPnL);
+        Assert.Equal(200m, Assert.Single(simMidSnap.Rows, r => r.Symbol == txSpread.Value).UnrealizedPnL);
+        Assert.Equal(50m, Assert.Single(simMidSnap.Rows, r => r.Symbol == mxSpread.Value).UnrealizedPnL);
+
+        // Close both at bid = -9 -> realized = +250m (200m + 50m)
+        simStrategy.ShouldClose = true;
+        simRunner.OnQuote(CreateQuote(txSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+        simRunner.OnQuote(CreateQuote(mxSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+
+        var simClosedSnap = simRunner.CaptureSnapshot();
+        Assert.Equal(250m, simClosedSnap.Kpi.RealizedPnL);
+        Assert.Equal(0m, simClosedSnap.Kpi.UnrealizedPnL);
+        Assert.Equal(200m, Assert.Single(simClosedSnap.Rows, r => r.Symbol == txSpread.Value).RealizedPnL);
+        Assert.Equal(50m, Assert.Single(simClosedSnap.Rows, r => r.Symbol == mxSpread.Value).RealizedPnL);
+
+        // 2. Live mode accounting: same +1 pt move on TX & MX -> +250m unrealized and +250m realized
+        var liveEntry = new ScannerStrategyEntry
+        {
+            Id = "multi-prod-live",
+            StrategyId = "multi-prod-test",
+            ExecutionMode = "live",
+            AccountId = "ACC-01",
+            PointValueTwd = 200m,
+            FeePerLotTwd = 0m,
+        };
+        using var liveRunner = new ScannerStrategyRunner(
+            liveEntry,
+            new PassiveScannerStrategy(),
+            liveOrderSubmitter: req => req.ClientOrderId.Value,
+            liveOrderCanceler: _ => { },
+            pointValueResolver: pointValueResolver);
+        liveRunner.Start([txSpread, mxSpread]);
+
+        liveRunner.OnOrderEvent(CreateLiveFillEvent(txSpread, OrderSide.Buy, -10m, "L-TX-1", "F-TX-1"));
+        liveRunner.OnOrderEvent(CreateLiveFillEvent(mxSpread, OrderSide.Buy, -10m, "L-MX-1", "F-MX-1"));
+        liveRunner.OnQuote(CreateQuote(txSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+        liveRunner.OnQuote(CreateQuote(mxSpread, bid: -9m, ask: -8m, bidSize: 5m, askSize: 5m));
+
+        var liveMidSnap = liveRunner.CaptureSnapshot();
+        Assert.Equal(250m, liveMidSnap.Kpi.UnrealizedPnL);
+        Assert.Equal(200m, Assert.Single(liveMidSnap.Rows, r => r.Symbol == txSpread.Value).UnrealizedPnL);
+        Assert.Equal(50m, Assert.Single(liveMidSnap.Rows, r => r.Symbol == mxSpread.Value).UnrealizedPnL);
+
+        liveRunner.OnOrderEvent(CreateLiveFillEvent(txSpread, OrderSide.Sell, -9m, "L-TX-2", "F-TX-2"));
+        liveRunner.OnOrderEvent(CreateLiveFillEvent(mxSpread, OrderSide.Sell, -9m, "L-MX-2", "F-MX-2"));
+
+        var liveClosedSnap = liveRunner.CaptureSnapshot();
+        Assert.Equal(250m, liveClosedSnap.Kpi.RealizedPnL);
+        Assert.Equal(0m, liveClosedSnap.Kpi.UnrealizedPnL);
+        Assert.Equal(200m, Assert.Single(liveClosedSnap.Rows, r => r.Symbol == txSpread.Value).RealizedPnL);
+        Assert.Equal(50m, Assert.Single(liveClosedSnap.Rows, r => r.Symbol == mxSpread.Value).RealizedPnL);
+    }
+
+    private static QuoteTick CreateQuote(InstrumentId symbol, decimal bid, decimal ask, decimal bidSize, decimal askSize)
+    {
+        var ts = new UtcNanoseconds(1_700_000_000_000_000_000L);
+        return new QuoteTick
+        {
+            InstrumentId = symbol,
+            BidPrice = new Price(bid),
+            BidSize = new Quantity(bidSize),
+            AskPrice = new Price(ask),
+            AskSize = new Quantity(askSize),
+            Bids = [new OrderBookLevel(new Price(bid), new Quantity(bidSize))],
+            Asks = [new OrderBookLevel(new Price(ask), new Quantity(askSize))],
+            EventTimestamp = ts,
+            ReceiveTimestamp = ts,
+        };
+    }
+
+    private static OrderEvent CreateLiveFillEvent(
+        InstrumentId symbol,
+        OrderSide side,
+        decimal price,
+        string clientOrderId,
+        string fillId)
+    {
+        var ts = new UtcNanoseconds(1_700_000_000_000_000_000L);
+        CalendarSpreadSymbol.TryParse(symbol, out var spread, out _);
+        var orderId = new OrderId($"ORD-{clientOrderId}");
+        return new OrderEvent
+        {
+            Envelope = new EventEnvelope
+            {
+                EventId = EventId.New(),
+                EventTimestampNs = ts.Value,
+                ReceiveTimestampNs = ts.Value,
+                Source = "test-live",
+            },
+            Kind = OrderEventKind.Filled,
+            Order = new Order
+            {
+                OrderId = orderId,
+                ClientOrderId = new ClientOrderId(clientOrderId),
+                InstrumentId = symbol,
+                Side = side,
+                OrderType = OrderType.Limit,
+                OriginalQuantity = new Quantity(1m),
+                FilledQuantity = new Quantity(1m),
+                LeavesQuantity = Quantity.Zero,
+                ClosedQuantity = Quantity.Zero,
+                LimitPrice = new Price(price),
+                TimeInForce = TimeInForce.ImmediateOrCancel,
+                Status = OrderStatus.Filled,
+                StrategyId = new StrategyId("multi-prod-test"),
+                AccountId = new AccountId("ACC-01"),
+                CreatedTimestamp = ts,
+                UpdatedTimestamp = ts,
+                SecondLeg = new OrderSpreadLeg(
+                    spread!.FarLeg,
+                    side == OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy),
+            },
+            Fill = new Fill
+            {
+                FillId = new FillId(fillId),
+                OrderId = orderId,
+                InstrumentId = symbol,
+                Price = new Price(price),
+                Quantity = new Quantity(1m),
+                Side = side,
+                Commission = Money.Zero,
+                Currency = "TWD",
+                EventTimestamp = ts,
+                ReceiveTimestamp = ts,
+            },
+        };
+    }
+
+    private sealed class BuyOnceThenCloseOnTargetScannerStrategy : ScannerStrategyBase
+    {
+        private readonly HashSet<InstrumentId> _entered = [];
+        private readonly HashSet<InstrumentId> _closed = [];
+
+        public bool ShouldClose { get; set; }
+
+        public override void OnQuote(InstrumentId symbol, QuoteTick quote)
+        {
+            if (!ShouldClose && _entered.Add(symbol))
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Buy, quote.AskPrice.Value, 1, TimeInForce.ImmediateOrCancel, "enter");
+                return;
+            }
+
+            if (ShouldClose && _entered.Contains(symbol) && _closed.Add(symbol))
+            {
+                Context.SubmitSpreadLimitOrder(symbol, OrderSide.Sell, quote.BidPrice.Value, 1, TimeInForce.ImmediateOrCancel, "exit");
+            }
+        }
+    }
+
+    private sealed class PassiveScannerStrategy : ScannerStrategyBase
+    {
+    }
 }

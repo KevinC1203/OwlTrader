@@ -146,6 +146,28 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+export function resolveWsShardStatusLabel(pool: ScannerWsPoolHealthDto): string {
+  const shards = pool.shards ?? [];
+  if (shards.length === 0) {
+    return '待機';
+  }
+
+  const states = shards.map((s) => (s.state ?? '').trim().toLowerCase());
+  if (states.some((s) => s === 'faulted')) {
+    return '異常';
+  }
+  if (states.some((s) => s === 'degraded' || s === 'reconnecting' || s === 'disconnected')) {
+    return '降級';
+  }
+  if (states.every((s) => s === 'simulated')) {
+    return '模擬';
+  }
+  if (states.every((s) => s === 'connected')) {
+    return '正常';
+  }
+  return '降級';
+}
+
 function computeFilterCounts(rows: Map<string, ScannerRowSnapshotDto>): Record<ScannerFilterMode, number> {
   let triggered = 0;
   let working = 0;
@@ -288,7 +310,7 @@ function openCreateScannerEntryModal(
         subscribeTrades: true,
         timerIntervalMs: 1000,
         pointValueTwd: 200,
-        feePerLotTwd: 40,
+        feePerLotTwd: 50,
         strategyParameters,
         riskLimits: {
           maxWorkingOrders: 20,
@@ -724,7 +746,7 @@ export async function renderScannerHub(
   function renderKpi(): void {
     const kpi = activeSnapshot?.kpi ?? DEFAULT_KPI;
     const pool = bootstrap?.poolHealth ?? DEFAULT_POOL_HEALTH;
-    const shardStatus = pool.activeShards > 0 ? '正常' : '待機';
+    const shardStatus = resolveWsShardStatusLabel(pool);
 
     kpiEl.innerHTML = `
       <div class="owl-scanner-kpi__item">

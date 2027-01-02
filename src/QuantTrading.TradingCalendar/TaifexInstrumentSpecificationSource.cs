@@ -128,6 +128,21 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
 
     public string? TryGetBrokerMarketDataSymbol(InstrumentId instrumentId)
     {
+        if (CalendarSpreadSymbol.TryParse(instrumentId, out var spread, out _))
+        {
+            var spreadRules = ResolveProductRulesForRoot(spread!.ProductRoot);
+            var spreadPrefix = spreadRules?.BrokerMarketDataSymbol ?? spreadRules?.BrokerOrderSymbol;
+            if (!string.IsNullOrWhiteSpace(spreadPrefix))
+            {
+                return TaifexBrokerContractCodec.FormatCalendarSpreadMarketDataSymbol(
+                    spreadPrefix,
+                    spread.NearExpiryYyyyMm,
+                    spread.FarExpiryYyyyMm);
+            }
+
+            return null;
+        }
+
         if (!TryResolveProductCode(instrumentId, out var productCode)
             || !_products.TryGetValue(productCode, out var rules))
         {
@@ -150,6 +165,28 @@ public sealed class TaifexInstrumentSpecificationSource : IInstrumentSpecificati
         }
 
         return rules.BrokerMarketDataSymbol ?? rules.BrokerOrderSymbol;
+    }
+
+    private ProductRules? ResolveProductRulesForRoot(string productRoot)
+    {
+        if (string.IsNullOrWhiteSpace(productRoot))
+        {
+            return null;
+        }
+
+        var normalized = productRoot.Trim().ToUpperInvariant();
+        if (_products.TryGetValue(normalized, out var direct))
+        {
+            return direct;
+        }
+
+        var canonical = TryResolveCanonicalProductFromBrokerPrefix(normalized);
+        if (!string.IsNullOrWhiteSpace(canonical) && _products.TryGetValue(canonical, out var mapped))
+        {
+            return mapped;
+        }
+
+        return null;
     }
 
     public bool TryGetSupportsNightSession(string productCode, out bool supportsNight)

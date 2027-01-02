@@ -1,15 +1,20 @@
 namespace QuantTrading.TradingCalendar;
 
 using System.Text.Json;
+using QuantTrading.Domain;
 
 public sealed class TaifexMarketDataSpecLookup
 {
     private static readonly Dictionary<string, string> FubonPrefixToProductCode = new(StringComparer.OrdinalIgnoreCase)
     {
         ["TXF"] = "TX",
+        ["FITX"] = "TX",
         ["MXF"] = "MTX",
         ["MTX"] = "MTX",
+        ["MX"] = "MTX",
+        ["FIMTX"] = "MTX",
         ["TMF"] = "TMF",
+        ["TMX"] = "TMF",
         ["EXF"] = "TE",
         ["ZEF"] = "ZEF",
         ["FXF"] = "TF",
@@ -126,6 +131,48 @@ public sealed class TaifexMarketDataSpecLookup
         }
 
         return _byProductCode.TryGetValue(prefix, out var direct) ? direct : null;
+    }
+
+    public decimal? TryGetMultiplierForInstrument(InstrumentId instrumentId)
+    {
+        var value = instrumentId.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        string root;
+        if (CalendarSpreadSymbol.TryParse(instrumentId, out var spread, out _))
+        {
+            root = spread!.ProductRoot;
+        }
+        else if (CalendarSpreadSymbol.TryExtractLegComponents(instrumentId, out var legRoot, out _))
+        {
+            root = legRoot;
+        }
+        else
+        {
+            var slash = value.IndexOf('/', StringComparison.Ordinal);
+            var head = slash > 0 ? value[..slash].Trim() : value;
+            var dash = head.IndexOf('-', StringComparison.Ordinal);
+            if (dash > 0)
+            {
+                root = head[..dash].Trim();
+            }
+            else if (head.Length >= 5
+                && char.IsAsciiLetter(head[^2])
+                && char.IsAsciiDigit(head[^1]))
+            {
+                root = head[..^2];
+            }
+            else
+            {
+                root = head;
+            }
+        }
+
+        var spec = TryGetForProductCode(root) ?? TryGetForFubonProductPrefix(root);
+        return spec?.Multiplier is { } mult && mult > 0m ? mult : null;
     }
 
     public static string? ExtractFubonProductPrefix(string? brokerSymbol)

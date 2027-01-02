@@ -1,10 +1,11 @@
 namespace QuantTrading.Adapters.Fubon;
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using QuantTrading.Abstractions;
 using QuantTrading.Domain;
 
-public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
+public sealed class FubonNeoMarketDataClient : IDataClient, IMarketDataPoolHealthProvider, IAsyncDisposable
 {
     private readonly FubonNeoSession? _session;
     private readonly Action<MarketDataEvent> _postIngress;
@@ -12,6 +13,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
     private readonly Func<UtcNanoseconds> _clock;
     private readonly FubonNeoWebSocketPool _pool;
     private readonly HashSet<(InstrumentId Id, MarketDataType Type, bool AfterHours)> _subscriptions = new();
+    private readonly ConcurrentDictionary<string, InstrumentId> _canonicalByBrokerSymbol = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private volatile bool _connected;
 
@@ -54,6 +56,25 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
 
     public FubonWebSocketPoolHealth GetPoolHealth() => _pool.GetHealth();
 
+    public MarketDataPoolHealthSnapshot GetMarketDataPoolHealth()
+    {
+        var health = _pool.GetHealth();
+        return new MarketDataPoolHealthSnapshot(
+            ActiveShards: health.ActiveShards,
+            MaxShards: health.MaxShards,
+            TotalSubscriptions: health.TotalSubscriptions,
+            CapacitySubscriptions: health.CapacitySubscriptions,
+            Shards: health.Shards
+                .Select(static s => new MarketDataShardHealthSnapshot(
+                    s.ShardIndex,
+                    s.State,
+                    s.SubscriptionCount,
+                    s.MaxSubscriptions,
+                    s.LastMessageUtc,
+                    s.ReconnectCount))
+                .ToList());
+    }
+
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {
         _session?.Connect();
@@ -86,6 +107,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
         lock (_gate)
         {
             added = _subscriptions.Add((instrumentId, dataType, afterHours));
+            _canonicalByBrokerSymbol[brokerSymbol] = instrumentId;
         }
 
         if (!_connected || dataType is not (MarketDataType.Trade or MarketDataType.Quote))
@@ -104,6 +126,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
                 lock (_gate)
                 {
                     _subscriptions.Remove((instrumentId, dataType, afterHours));
+                    RefreshBrokerSymbolMappingLocked(brokerSymbol);
                 }
             }
 
@@ -137,6 +160,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
             _subscriptions.RemoveWhere(s => s.Id == instrumentId
                 && s.Type == dataType
                 && (afterHours is null || s.AfterHours == afterHours.Value));
+            RefreshBrokerSymbolMappingLocked(brokerSymbol);
 
             sessionsToRemove = removedSessions
                 .Where(sessionFlag => !_subscriptions.Any(other =>
@@ -145,7 +169,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
                     && string.Equals(
                         FubonInstrumentSymbols.ResolveMarketDataSymbol(_specifications, other.Id) ?? other.Id.Value,
                         brokerSymbol,
-                        StringComparison.Ordinal)))
+                        StringComparison.OrdinalIgnoreCase)))
                 .ToList();
         }
 
@@ -163,6 +187,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         _connected = false;
+        _canonicalByBrokerSymbol.Clear();
         return _pool.DisposeAsync();
     }
 
@@ -177,18 +202,61 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
         {
             foreach (var evt in FubonNeoTradeMessageParser.ParseTradesMessage(message, _specifications, _clock))
             {
-                _postIngress(evt);
+                _postIngress(NormalizeCanonicalInstrument(evt));
             }
 
             foreach (var evt in FubonNeoBooksMessageParser.ParseBooksMessage(message, _specifications, _clock))
             {
-                _postIngress(evt);
+                _postIngress(NormalizeCanonicalInstrument(evt));
             }
         }
         catch (JsonException)
         {
             // Ignore malformed JSON frames without crashing the WebSocket receive thread.
         }
+    }
+
+    private TradeMarketDataEvent NormalizeCanonicalInstrument(TradeMarketDataEvent evt)
+    {
+        if (_canonicalByBrokerSymbol.TryGetValue(evt.Trade.InstrumentId.Value, out var canonical)
+            && canonical != evt.Trade.InstrumentId)
+        {
+            return evt with
+            {
+                Trade = evt.Trade with { InstrumentId = canonical },
+            };
+        }
+
+        return evt;
+    }
+
+    private QuoteMarketDataEvent NormalizeCanonicalInstrument(QuoteMarketDataEvent evt)
+    {
+        if (_canonicalByBrokerSymbol.TryGetValue(evt.Quote.InstrumentId.Value, out var canonical)
+            && canonical != evt.Quote.InstrumentId)
+        {
+            return evt with
+            {
+                Quote = evt.Quote with { InstrumentId = canonical },
+            };
+        }
+
+        return evt;
+    }
+
+    private void RefreshBrokerSymbolMappingLocked(string brokerSymbol)
+    {
+        foreach (var sub in _subscriptions)
+        {
+            var mapped = FubonInstrumentSymbols.ResolveMarketDataSymbol(_specifications, sub.Id) ?? sub.Id.Value;
+            if (string.Equals(mapped, brokerSymbol, StringComparison.OrdinalIgnoreCase))
+            {
+                _canonicalByBrokerSymbol[brokerSymbol] = sub.Id;
+                return;
+            }
+        }
+
+        _canonicalByBrokerSymbol.TryRemove(brokerSymbol, out _);
     }
 
     private async Task ResubscribeAllAsync(CancellationToken cancellationToken)
@@ -209,6 +277,7 @@ public sealed class FubonNeoMarketDataClient : IDataClient, IAsyncDisposable
 
             var brokerSymbol = FubonInstrumentSymbols.ResolveMarketDataSymbol(_specifications, id)
                 ?? id.Value;
+            _canonicalByBrokerSymbol[brokerSymbol] = id;
             await _pool.SubscribeAsync(brokerSymbol, type, afterHours, cancellationToken).ConfigureAwait(false);
         }
     }

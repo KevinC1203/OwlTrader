@@ -131,7 +131,27 @@ public sealed class ChartStrategyLiveServiceRuntimeTests
             CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
+        public Task UnsubscribeMarketDataAsync(
+            AccountId accountId,
+            InstrumentId instrumentId,
+            MarketDataType dataType,
+            CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public IDisposable AddOrderEventListener(Action<OrderEvent> listener) => NoOpDisposable.Instance;
+
+        public MarketDataPoolHealthSnapshot? TryGetMarketDataPoolHealth() => null;
+
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        private sealed class NoOpDisposable : IDisposable
+        {
+            public static NoOpDisposable Instance { get; } = new();
+
+            public void Dispose()
+            {
+            }
+        }
 
         public Task<ManualTradingResult> SubmitManualOrderAsync(OrderRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(ManualTradingResult.Reject("NO_KERNEL", "no kernel"));

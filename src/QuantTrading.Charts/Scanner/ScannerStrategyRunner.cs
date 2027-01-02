@@ -29,6 +29,7 @@ public sealed class ScannerStrategyRunner : IDisposable
     private readonly ScannerSimulatedMatcher? _matcher;
     private readonly Func<OrderRequest, string>? _liveOrderSubmitter;
     private readonly Action<string>? _liveOrderCanceler;
+    private readonly Func<InstrumentId, decimal>? _pointValueResolver;
     private readonly RunnerStrategyContext _context;
 
     private readonly List<InstrumentId> _universe = [];
@@ -63,7 +64,8 @@ public sealed class ScannerStrategyRunner : IDisposable
         IRuntimeLogSink? logSink = null,
         ScannerSimulatedMatcher? simulatedMatcher = null,
         Func<OrderRequest, string>? liveOrderSubmitter = null,
-        Action<string>? liveOrderCanceler = null)
+        Action<string>? liveOrderCanceler = null,
+        Func<InstrumentId, decimal>? pointValueResolver = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(strategy);
@@ -73,8 +75,12 @@ public sealed class ScannerStrategyRunner : IDisposable
         _clock = clock ?? SystemUtcClock.Instance;
         _logSink = logSink;
         _isSimMode = !string.Equals(entry.ExecutionMode, "live", StringComparison.OrdinalIgnoreCase);
+        _pointValueResolver = pointValueResolver;
         _matcher = _isSimMode
-            ? simulatedMatcher ?? new ScannerSimulatedMatcher(entry.PointValueTwd, entry.FeePerLotTwd)
+            ? simulatedMatcher ?? new ScannerSimulatedMatcher(
+                entry.PointValueTwd,
+                entry.FeePerLotTwd,
+                pointValueResolver: ResolvePointValue)
             : null;
         _liveOrderSubmitter = liveOrderSubmitter;
         _liveOrderCanceler = liveOrderCanceler;
@@ -215,7 +221,7 @@ public sealed class ScannerStrategyRunner : IDisposable
                 && ScannerSimulatedMatcher.TryComputeDecimalUnrealizedPnL(
                     livePos.NetQuantity,
                     livePos.AvgEntryPrice,
-                    _entry.PointValueTwd,
+                    ResolvePointValue(quote.InstrumentId),
                     quote,
                     out var liveUnrealized))
             {
@@ -887,6 +893,7 @@ public sealed class ScannerStrategyRunner : IDisposable
                         _livePositions[symbol] = livePos;
                     }
 
+                    var pointValue = ResolvePointValue(symbol);
                     var netQty = livePos.NetQuantity;
                     var avgEntry = livePos.AvgEntryPrice;
                     var realized = livePos.RealizedPnL;
@@ -897,7 +904,7 @@ public sealed class ScannerStrategyRunner : IDisposable
                         liveFill.Side,
                         (int)Math.Truncate(liveFill.Quantity.Value),
                         liveFill.Price.Value,
-                        _entry.PointValueTwd,
+                        pointValue,
                         liveFill.Commission.Value);
                     livePos.NetQuantity = netQty;
                     livePos.AvgEntryPrice = avgEntry;
@@ -905,7 +912,7 @@ public sealed class ScannerStrategyRunner : IDisposable
                     if (ScannerSimulatedMatcher.TryComputeDecimalUnrealizedPnL(
                             livePos.NetQuantity,
                             livePos.AvgEntryPrice,
-                            _entry.PointValueTwd,
+                            pointValue,
                             symState.LatestQuote,
                             out var liveUnrealized))
                     {
@@ -1380,6 +1387,12 @@ public sealed class ScannerStrategyRunner : IDisposable
             _ => RuntimeLogLevel.Info,
         };
         _logSink.Append(RuntimeLogCategory.Strategy, runtimeLevel, $"ScannerRunner:{_entry.Id}", message);
+    }
+
+    private decimal ResolvePointValue(InstrumentId symbol)
+    {
+        var resolved = _pointValueResolver?.Invoke(symbol) ?? 0m;
+        return resolved > 0m ? resolved : _entry.PointValueTwd;
     }
 
     private AccountId? ParseAccountIdOrNull() =>
